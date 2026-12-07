@@ -13,6 +13,8 @@ const MAX_IMAGE_CHARS = 200 * 1024;
 const MONOPOLY_AROUND = [0, 1, 6, 7, 4, 5, 2, 3]; // turn order goes around the table
 const EMOTES = ['wave', 'dance', 'laugh', 'facepalm', 'cheer', 'clap'];
 const BLINDS = [[5, 10], [10, 20], [25, 50], [50, 100]];
+const GO_OPTIONS = [100, 200, 300, 400];
+const THEMES = ['classic', 'night', 'casino'];
 
 // ---------- avatar schema ----------
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -62,6 +64,8 @@ function sanitizeSettings(s = {}) {
     smallBlind: blinds[0],
     bigBlind: blinds[1],
     blindsLevel: BLINDS.indexOf(blinds),
+    goSalary: GO_OPTIONS.includes(Number(s.goSalary)) ? Number(s.goSalary) : B.GO_SALARY,
+    theme: THEMES.includes(s.theme) ? s.theme : 'classic',
   };
 }
 
@@ -180,7 +184,7 @@ class Room {
       .filter((o) => o.table === 'monopoly' && o.connected)
       .sort((a, b) => MONOPOLY_AROUND.indexOf(a.seat) - MONOPOLY_AROUND.indexOf(b.seat));
     if (list.length < 2) throw new Error('Need at least 2 players at the Monopoly table');
-    this.monopoly = new Game(list.map((o) => ({ id: o.id, name: o.name, seat: o.seat })), { startingCash: this.settings.startingCash });
+    this.monopoly = new Game(list.map((o) => ({ id: o.id, name: o.name, seat: o.seat })), { startingCash: this.settings.startingCash, goSalary: this.settings.goSalary });
     this.broadcastRoom();
     this.broadcastMonopoly();
   }
@@ -204,6 +208,7 @@ class Room {
     p.voice = false;
     this.poker.setConnected(id, false);
     this.lastActive = Date.now();
+    if (p.removeTimer) clearTimeout(p.removeTimer);
     p.removeTimer = setTimeout(() => {
       if (!p.connected && !this.inMonopoly(id)) this.remove(id);
     }, LOBBY_GRACE_MS);

@@ -265,6 +265,7 @@ export class World {
     const end = this.monopoly.sync(state, fresh, animate, (id) => this.avatarOf(id));
     const seat = this.mySeat();
     if (animate && this.autoCam && seat && seat.table === 'monopoly' && fresh.some((e) => e.t === 'dice')) {
+      if (!this.isOverview(performance.now())) sfx.play('swoosh');
       this.autoViewUntil = Math.max(this.autoViewUntil, end + 900);
     }
     // Reactions and table sounds (heard by everyone in the room, from the table).
@@ -314,6 +315,18 @@ export class World {
       }
     });
   }
+
+  /** Table-room mood picked by the host: 'classic' | 'night' | 'casino'. */
+  setTheme(name) {
+    if (!name || name === this.theme) return;
+    this.theme = name;
+    const T = this.room.setTheme(name);
+    this.monopoly.setFelt(T.felt.monopoly);
+    this.poker.setFelt(T.felt.poker);
+  }
+
+  /** True while the dice or a token are still showing the last roll. */
+  isBusy() { return this.monopoly.isBusy(); }
 
   toggleTableView(force) {
     this.tableView = typeof force === 'boolean' ? force : !this.tableView;

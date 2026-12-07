@@ -127,7 +127,7 @@ export class Hud {
       <div class="tables">
         <div class="tcard m">
           <div class="tt">🎲 Monopoly <span class="muted small">${atM}/8 seated</span></div>
-          <div class="muted small">${room.monopolyStarted ? 'Game in progress' : `Start money ${this.money(S.startingCash)}`}</div>
+          <div class="muted small">${room.monopolyStarted ? 'Game in progress' : `Start money ${this.money(S.startingCash)} · GO +${S.goSalary || 200}`}</div>
           ${me && me.table === 'monopoly'
             ? (room.monopolyStarted ? '' : `<button class="btn small primary" id="lp-start" ${atM < 2 ? 'disabled' : ''}>▶ Start Monopoly${atM < 2 ? ' (need 2)' : ` (${atM})`}</button>`)
             : (room.monopolyStarted ? '' : '<button class="btn small" data-sit="monopoly">Take a seat</button>')}

@@ -61,6 +61,7 @@ export class PokerTable {
     felt.position.y = TOP + 0.001;
     felt.receiveShadow = true;
     r.add(felt);
+    this.feltMat = felt.material;
     // Padded leather rail
     const pts = [];
     for (let i = 0; i < 96; i++) { const a = (i / 96) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * (A + 0.08), 0, Math.sin(a) * (B + 0.08))); }
@@ -302,6 +303,16 @@ export class PokerTable {
       this.potMesh = this.stack(potTotal, new THREE.Vector3(0, TOP, 0.3), 5);
       this.chipGroup.add(this.potMesh);
     }
+  }
+
+  /** Repaint the felt (room themes). */
+  setFelt(color) {
+    if (color === this.feltColor) return;
+    this.feltColor = color;
+    const old = this.feltMat.map;
+    this.feltMat.map = TX.felt(color, 'MITROPOLY', "TEXAS HOLD'EM");
+    this.feltMat.needsUpdate = true;
+    if (old) old.dispose();
   }
 
   /** Build a stack (several columns) for an amount, by denomination. */

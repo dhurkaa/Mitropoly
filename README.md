@@ -7,7 +7,8 @@ Features:
 - Animated characters: they walk, breathe and blink, their hoods swing, their mouths move while they talk on voice, and they do six emotes (keys 1–6). They also react by themselves when they buy property, go to jail or win.
 - Dice rolls: the roller's character shakes the dice in their hand and throws them, and the camera swings over the board so everyone sees where the token lands.
 - A detailed club room: a bar with a neon sign, a fireplace lounge, bookshelves, a jukebox, a ceiling fan, a working clock, and the posters (Hama Makin, Pallm Dekqimi, Dhurim Pacovi).
-- Host settings: lobby name, Monopoly starting money, poker buy-in and blinds.
+- Host settings: lobby name, room mood (Classic den, Midnight or High roller), Monopoly starting money and Pass GO amount, poker buy-in and blinds.
+- Dice are thrown with real physics: they tumble, bounce off the board's edge and land on the rolled numbers.
 
 ## Run it locally
 
@@ -111,6 +112,8 @@ public/
   js/voice.js       Proximity voice (WebRTC mesh + Web Audio HRTF panners)
   js/audio.js       Shared audio system: one AudioContext, sfx / voice-over / voice channels, listener
   js/sfx.js         All synthesized sounds: footsteps, chairs, dice, chips, fireplace, character voices
+  js/dicePhysics.js Rigid-body dice throw, simulated up front and played back
+  js/posters.js     Extra poster artwork (wanted, movie and fight posters)
   js/customizer.js  Character editor + image upload (cropped/compressed to 256px)
   js/main.js        App controller / socket wiring
 test/

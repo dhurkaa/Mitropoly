@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createToken } from './avatar.js';
 import * as TX from './textures.js';
+import { simulateThrow } from './dicePhysics.js';
 import {
   paintBoard, BOARD_SIZE, tokenSpot, houseSpots, ownerSpot, spaceCenter, worldToSpace, spaceRect, TEX, CORNER, CELL,
 } from './boardLayout.js';
@@ -10,6 +11,8 @@ export const TABLE_TOP = 0.78;
 const TABLE_HALF = 2.7;
 const SEAT_DIST = 3.25;
 const BOARD_LOCAL_Y = TABLE_TOP + 0.012;
+const DIE_SIZE = 0.15;
+const DICE_WALL = BOARD_SIZE / 2 - 0.1; // dice bounce off the board's edge
 
 // BoxGeometry material order: +x, -x, +y, -y, +z, -z
 const DIE_FACES = [3, 4, 1, 6, 2, 5];
@@ -18,7 +21,6 @@ const FACE_UP = {
   2: new THREE.Euler(-Math.PI / 2, 0, 0), 5: new THREE.Euler(Math.PI / 2, 0, 0),
   3: new THREE.Euler(0, 0, Math.PI / 2), 4: new THREE.Euler(0, 0, -Math.PI / 2),
 };
-const easeOut = (t) => 1 - (1 - t) ** 3;
 
 function dieFace(n) {
   return TX.canvasTex(128, 128, (g) => {
@@ -70,6 +72,7 @@ export class MonopolyTable {
     felt.position.y = TABLE_TOP;
     felt.receiveShadow = true;
     r.add(felt);
+    this.feltMat = felt.material;
     // Apron + turned legs
     [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(([x, z]) => {
       const ap = new THREE.Mesh(new THREE.BoxGeometry(x ? 0.06 : TABLE_HALF * 2 - 0.5, 0.16, z ? 0.06 : TABLE_HALF * 2 - 0.5), wood);
@@ -145,13 +148,22 @@ export class MonopolyTable {
   buildDice() {
     const mats = DIE_FACES.map((n) => new THREE.MeshStandardMaterial({ map: dieFace(n), roughness: 0.3 }));
     this.dice = [0, 1].map((k) => {
-      const d = new THREE.Mesh(new RoundedBoxGeometry(0.15, 0.15, 0.15, 3, 0.025), mats);
+      const d = new THREE.Mesh(new RoundedBoxGeometry(DIE_SIZE, DIE_SIZE, DIE_SIZE, 3, 0.025), mats);
       d.castShadow = true;
       d.position.set(k ? 0.15 : -0.15, this.boardY + 0.075, 0);
-      d.userData.anim = null;
       this.root.add(d);
       return d;
     });
+  }
+
+  /** Repaint the felt (room themes). */
+  setFelt(color) {
+    if (color === this.feltColor) return;
+    this.feltColor = color;
+    const old = this.feltMat.map;
+    this.feltMat.map = TX.fabric(color, [6, 6]);
+    this.feltMat.needsUpdate = true;
+    if (old) old.dispose();
   }
 
   /** World-space AABB for collisions. */
@@ -164,78 +176,86 @@ export class MonopolyTable {
   }
 
   // ---------------- dice ----------------
-  /** getHand: () => world Vector3 of the roller's hand (or null). Returns when the dice settle. */
+  /**
+   * The roller shakes the dice in their hand, then throws. The throw is a rigid-body
+   * simulation (dicePhysics.js) worked out up front, so we know how long it lasts, and it
+   * lands on the values the server rolled. getHand: () => world Vector3 of the roller's hand
+   * (or null for a bonus roll). Returns when the dice settle.
+   */
   rollDice(values, getHand, avatar) {
     const now = performance.now();
     const shakeMs = getHand ? 900 : 0;
     if (avatar) avatar.play('shake', shakeMs / 1000 + 0.1);
-    const toLocal = (v) => this.root.worldToLocal(v.clone());
-    this.dice.forEach((d, k) => {
-      const end = new THREE.Vector3((k ? 0.2 : -0.2) + (Math.random() - 0.5) * 0.5, this.boardY + 0.075, (Math.random() - 0.5) * 0.5);
-      const finalQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI * 2)
-        .multiply(new THREE.Quaternion().setFromEuler(FACE_UP[values[k]]));
-      d.userData.anim = {
-        t0: now, shakeMs, flyMs: 1100, k, end, finalQ, avatar,
-        getHand: getHand ? () => { const h = getHand(); return h ? toLocal(h) : null; } : null,
-        spin: new THREE.Vector3(8 + Math.random() * 10, Math.random() * 10, 8 + Math.random() * 10),
-        start: null,
-        nextRattle: 0,
-        hits: [[0.45, 1], [0.75, 0.5], [1, 0.22]], // [time fraction, strength] of each board contact
-      };
-    });
-    this.busyUntil = Math.max(this.busyUntil, now + shakeMs + 1150);
+    const hand = getHand ? () => { const h = getHand(); return h ? this.root.worldToLocal(h.clone()) : null; } : null;
+    // Start the simulated throw where the hand is, pulled in over the board.
+    const h0 = (hand && hand()) || new THREE.Vector3(0, this.boardY + 1.0, 0);
+    const lim = DICE_WALL - 0.25;
+    const base = new THREE.Vector3(
+      THREE.MathUtils.clamp(h0.x, -lim, lim),
+      Math.max(h0.y + 0.15, this.boardY + 0.35),
+      THREE.MathUtils.clamp(h0.z, -lim, lim),
+    );
+    const from = [base.clone().add(new THREE.Vector3(-0.06, 0, 0)), base.clone().add(new THREE.Vector3(0.06, 0.03, 0))];
+    const target = new THREE.Vector3((Math.random() - 0.5) * 0.6, this.boardY, (Math.random() - 0.5) * 0.6);
+    const sim = simulateThrow({ from, target, values, floor: this.boardY, wall: DICE_WALL, size: DIE_SIZE });
+    this.roll = { t0: now, shakeMs, hand, avatar, sim, hitIdx: 0, lastHit: -1, nextRattle: 0, released: null };
+    this.busyUntil = Math.max(this.busyUntil, now + shakeMs + sim.duration + 150);
     return this.busyUntil;
   }
 
   updateDice(now) {
-    this.dice.forEach((d) => {
-      const an = d.userData.anim;
-      if (!an) return;
-      const el = now - an.t0;
-      if (el < an.shakeMs && an.getHand) {
-        // In the hand: rattle around the palm.
-        const h = an.getHand();
-        if (h) {
-          d.position.copy(h).add(new THREE.Vector3((an.k ? 0.04 : -0.04) + Math.sin(el * 0.05 + an.k) * 0.02, Math.sin(el * 0.07) * 0.02, Math.cos(el * 0.06) * 0.02));
+    const r = this.roll;
+    if (!r) return;
+    const el = now - r.t0;
+    if (el < r.shakeMs && r.hand) {
+      // In the hand: rattle around the palm.
+      const h = r.hand();
+      if (h) {
+        this.dice.forEach((d, k) => {
+          d.position.copy(h).add(new THREE.Vector3((k ? 0.04 : -0.04) + Math.sin(el * 0.05 + k) * 0.02, Math.sin(el * 0.07) * 0.02, Math.cos(el * 0.06) * 0.02));
           d.scale.setScalar(0.7);
-          d.rotation.set(el * 0.02, el * 0.017 + an.k, el * 0.023);
-          if (an.k === 0 && el >= an.nextRattle) {
-            this.sound('diceRattle', d.position);
-            an.nextRattle = el + 90 + Math.random() * 70;
-          }
+          d.rotation.set(el * 0.02, el * 0.017 + k, el * 0.023);
+        });
+        if (el >= r.nextRattle) {
+          this.sound('diceRattle', this.dice[0].position);
+          r.nextRattle = el + 90 + Math.random() * 70;
         }
-        return;
       }
-      if (!an.start) {
-        an.start = d.position.clone();
-        if (!an.getHand) an.start.set(0, this.boardY + 1.2, 0);
-        if (an.avatar && an.shakeMs) an.avatar.play('throw', 0.55);
-      }
-      const t = Math.min(1, (el - an.shakeMs) / an.flyMs);
-      d.scale.setScalar(0.7 + 0.3 * Math.min(1, t * 3));
-      // Horizontal: ease out; vertical: thrown arc + two decaying bounces.
-      const e = easeOut(t);
-      d.position.x = an.start.x + (an.end.x - an.start.x) * e;
-      d.position.z = an.start.z + (an.end.z - an.start.z) * e;
-      let y;
-      if (t < 0.45) { const u = t / 0.45; y = an.start.y + (an.end.y - an.start.y) * u + Math.sin(u * Math.PI) * 0.35; }
-      else if (t < 0.75) { const u = (t - 0.45) / 0.3; y = an.end.y + Math.sin(u * Math.PI) * 0.12; }
-      else { const u = (t - 0.75) / 0.25; y = an.end.y + Math.sin(u * Math.PI) * 0.035; }
-      d.position.y = Math.max(an.end.y, y);
-      while (an.hits.length && t >= an.hits[0][0]) {
-        const [, strength] = an.hits.shift();
-        this.sound('diceHit', d.position, { strength, delay: an.k * 0.025 });
-      }
-      if (t < 1) {
-        const rem = 1 - easeOut(t);
-        d.rotation.set(an.spin.x * rem, an.spin.y * rem, an.spin.z * rem);
-        d.quaternion.slerp(an.finalQ, easeOut(Math.max(0, (t - 0.55) / 0.45)));
-      } else {
-        d.quaternion.copy(an.finalQ);
-        d.scale.setScalar(1);
-        d.userData.anim = null;
-      }
+      return;
+    }
+    const { frames, hits } = r.sim;
+    if (!r.released) {
+      // Release: the recorded flight starts over the board, so ease each die out of the hand.
+      r.released = now;
+      r.offsets = this.dice.map((d, k) => (r.hand ? d.position.clone().sub(frames[k][0].p) : new THREE.Vector3()));
+      if (r.avatar && r.shakeMs) r.avatar.play('throw', 0.55);
+      this.sound('whoosh', this.dice[0].position);
+    }
+    const t = (now - r.released) / 1000;
+    const last = frames[0].length - 1;
+    const ft = t * 60;
+    const f = Math.min(last, Math.floor(ft));
+    const frac = Math.min(1, ft - f);
+    const w = Math.max(0, 1 - t / 0.25) ** 2;
+    this.dice.forEach((d, k) => {
+      const a = frames[k][f];
+      const b = frames[k][Math.min(f + 1, last)];
+      d.position.lerpVectors(a.p, b.p, frac).addScaledVector(r.offsets[k], w);
+      d.quaternion.slerpQuaternions(a.q, b.q, frac);
+      d.scale.setScalar(0.7 + 0.3 * Math.min(1, t * 4));
     });
+    while (r.hitIdx < hits.length && hits[r.hitIdx].t <= t) {
+      const hit = hits[r.hitIdx++];
+      if (hit.t - r.lastHit > 0.035) {
+        const at = this.dice[0].position.clone().lerp(this.dice[1].position, 0.5);
+        this.sound('diceHit', at, { strength: 0.3 + hit.strength * 0.7 });
+        r.lastHit = hit.t;
+      }
+    }
+    if (f >= last) {
+      this.dice.forEach((d) => d.scale.setScalar(1));
+      this.roll = null;
+    }
   }
 
   // ---------------- game sync ----------------
@@ -381,6 +401,13 @@ export class MonopolyTable {
         }
       }
     });
+  }
+
+  /** True while dice or tokens are still showing the last roll. */
+  isBusy() {
+    if (this.roll || performance.now() < this.busyUntil) return true;
+    for (const t of this.tokens.values()) if (t.anim || t.queue.length) return true;
+    return false;
   }
 
   update(now) {

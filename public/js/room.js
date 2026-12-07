@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TX from './textures.js';
+import { wantedPoster, moviePoster, fightPoster } from './posters.js';
 
 /**
  * The game room: a cosy club with a bar, fireplace lounge, bookshelves, posters, two game tables.
@@ -11,6 +12,13 @@ export const ROOM = { halfX: 15, halfZ: 11, height: 4.6 };
 export const TABLES = {
   monopoly: { x: -6.2, z: 0.5 },
   poker: { x: 6.2, z: 0.5 },
+};
+
+/** Table-room moods the host can pick. Light colours, intensity multipliers and felt colours. */
+export const ROOM_THEMES = {
+  classic: { label: 'Classic den', bg: '#120c08', hemi: ['#ffe9c9', '#2a1a10', 0.6], warm: ['#ffc27a', 1], spot: ['#ffe0ad', 1], fire: 1, felt: { monopoly: '#1b5e20', poker: '#1d7a3a' } },
+  night: { label: 'Midnight', bg: '#070a14', hemi: ['#9db8ff', '#0b0f1e', 0.38], warm: ['#7f9cff', 0.55], spot: ['#dfe8ff', 0.95], fire: 0.6, felt: { monopoly: '#1f3466', poker: '#22407a' } },
+  casino: { label: 'High roller', bg: '#12060a', hemi: ['#ffd3a8', '#2a0a10', 0.55], warm: ['#ff4f9a', 1.15], spot: ['#fff0c8', 1.1], fire: 0.9, felt: { monopoly: '#8a1626', poker: '#9a1a2c' } },
 };
 
 const M = (color, rough = 0.7, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, ...extra });
@@ -97,11 +105,14 @@ export function buildRoom(scene, { low = false } = {}) {
   for (let z = -8; z <= 8; z += 8) box(HX * 2, 0.22, 0.22, woodDark, 0, H - 0.4, z);
 
   // ---------- lighting ----------
-  scene.add(new THREE.HemisphereLight('#ffe9c9', '#2a1a10', 0.6));
+  const hemi = new THREE.HemisphereLight('#ffe9c9', '#2a1a10', 0.6);
+  scene.add(hemi);
+  const lights = { warm: [], spots: [] }; // for themes: [light, base intensity]
   const warm = (x, y, z, intensity, dist) => {
     const p = new THREE.PointLight('#ffc27a', intensity, dist, 1.8);
     p.position.set(x, y, z);
     root.add(p);
+    lights.warm.push([p, intensity]);
     return p;
   };
   // Wall sconces (mesh) + a few real lights
@@ -133,6 +144,7 @@ export function buildRoom(scene, { low = false } = {}) {
     spot.shadow.bias = -0.0003;
     spot.shadow.normalBias = 0.02;
     root.add(spot, spot.target);
+    lights.spots.push([spot, spot.intensity]);
     const glass = new THREE.MeshStandardMaterial({ color: '#0f5d2d', roughness: 0.25, metalness: 0.3, side: THREE.DoubleSide });
     const glow = new THREE.MeshBasicMaterial({ color: '#fff1cf' });
     const n = wide ? 3 : 1;
@@ -264,6 +276,7 @@ export function buildRoom(scene, { low = false } = {}) {
     root.add(f);
     flames.push({ f, phase: TX.rand() * 10, base: f.position.y });
   }
+  let fireScale = 1;
   const fireLight = new THREE.PointLight('#ff8a2a', 9, 9, 1.6);
   fireLight.position.set(0, 0.8, fpZ - 1.0);
   root.add(fireLight);
@@ -274,7 +287,7 @@ export function buildRoom(scene, { low = false } = {}) {
       f.position.y = base + (s - 1) * 0.15;
       f.rotation.y = t * 2 + phase;
     });
-    fireLight.intensity = 8 + Math.sin(t * 13) * 1.2 + Math.sin(t * 31) * 0.8;
+    fireLight.intensity = (8 + Math.sin(t * 13) * 1.2 + Math.sin(t * 31) * 0.8) * fireScale;
   });
   // Couch + armchairs facing the fire
   const couch = (x, z, ry, w) => {
@@ -326,22 +339,31 @@ export function buildRoom(scene, { low = false } = {}) {
   root.add(loungeRug);
 
   // ---------- posters ----------
+  /** p: one of TX.POSTERS, or a ready-painted <canvas> (posters.js). */
   const poster = (p, x, z, ry, w = 1.35) => {
+    let map;
+    let h = w * 1.333;
+    if (p instanceof HTMLCanvasElement) {
+      map = new THREE.CanvasTexture(p);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = 4;
+      h = w * (p.height / p.width);
+    } else map = TX.posterTex(p);
     const g = new THREE.Group();
     g.position.set(x, 2.45, z);
     g.rotation.y = ry;
     root.add(g);
-    const frame = new THREE.Mesh(new RoundedBoxGeometry(w + 0.16, w * 1.333 + 0.16, 0.06, 2, 0.02), M('#1a120b', 0.35));
+    const frame = new THREE.Mesh(new RoundedBoxGeometry(w + 0.16, h + 0.16, 0.06, 2, 0.02), M('#1a120b', 0.35));
     frame.position.z = 0.03;
-    const art = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 1.333), new THREE.MeshStandardMaterial({ map: TX.posterTex(p), roughness: 0.6 }));
+    const art = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map, roughness: 0.6 }));
     art.position.z = 0.065;
-    const glassP = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 1.333), new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: 0.06, roughness: 0.02, metalness: 0.4 }));
+    const glassP = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: 0.06, roughness: 0.02, metalness: 0.4 }));
     glassP.position.z = 0.07;
     g.add(frame, art, glassP);
     // little brass picture light
     const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, w * 0.6, 12), brass);
     lamp.rotation.z = Math.PI / 2;
-    lamp.position.set(0, w * 0.666 + 0.18, 0.16);
+    lamp.position.set(0, h / 2 + 0.18, 0.16);
     g.add(lamp);
     return g;
   };
@@ -352,9 +374,10 @@ export function buildRoom(scene, { low = false } = {}) {
   poster(dhurim, -HX + 0.02, 4.4, Math.PI / 2);
   poster(pokerNight, HX - 0.02, 0.5, -Math.PI / 2, 1.4);
   poster(mitro, 0, HZ - 0.95, Math.PI, 1.0).position.y = 3.35; // above the mantel
-  // Extra copies near the bar so everyone sees them
-  poster(dhurim, -8.5, -HZ + 0.02, 0, 1.1);
-  poster(hama, 8.5, -HZ + 0.02, 0, 1.1);
+  // Near the bar: the same three in a different style (posters.js)
+  poster(fightPoster('Dhurim Pacovi'), -9.7, -HZ + 0.02, 0, 1.0);
+  poster(wantedPoster('Hama Makin'), -7.1, -HZ + 0.02, 0, 1.0);
+  poster(moviePoster('Pallm Dekqimi'), 8.3, -HZ + 0.02, 0, 1.0);
 
   // ---------- bookshelves (west corners) + plants ----------
   const bookshelf = (x, z, ry) => {
@@ -556,5 +579,15 @@ export function buildRoom(scene, { low = false } = {}) {
     /** Where ambient sounds come from. */
     sounds: { fire: new THREE.Vector3(0, 0.5, fpZ - 0.4) },
     update(dt, t) { animated.forEach((f) => f(dt, t)); },
+    /** Re-light the room for a theme (see ROOM_THEMES). */
+    setTheme(name) {
+      const T = ROOM_THEMES[name] || ROOM_THEMES.classic;
+      scene.background = new THREE.Color(T.bg);
+      hemi.color.set(T.hemi[0]); hemi.groundColor.set(T.hemi[1]); hemi.intensity = T.hemi[2];
+      lights.warm.forEach(([l, base]) => { l.color.set(T.warm[0]); l.intensity = base * T.warm[1]; });
+      lights.spots.forEach(([l, base]) => { l.color.set(T.spot[0]); l.intensity = base * T.spot[1]; });
+      fireScale = T.fire;
+      return T;
+    },
   };
 }

@@ -82,6 +82,18 @@ function enterRoom(socket, room, payload) {
   const existing = room.players.get(clientId);
   if (existing && existing.secret !== secret) throw new Error('That player slot belongs to someone else');
 
+  // Switching lobbies: let the old one know this socket has gone.
+  if (socket.data.roomCode && socket.data.roomCode !== room.code) detach(socket);
+  // The same player connected from another tab: that tab loses the seat.
+  if (existing && existing.connected && existing.socketId !== socket.id) {
+    const old = io.sockets.sockets.get(existing.socketId);
+    if (old) {
+      old.leave(room.channel);
+      old.data.roomCode = null;
+      old.emit('replaced');
+    }
+  }
+
   const p = room.addPlayer(payload, socket);
   p.secret = secret;
   socket.data.clientId = clientId;
@@ -101,9 +113,27 @@ function enterRoom(socket, room, payload) {
   return { code: room.code, you: clientId, board: BOARD };
 }
 
+/** Take a socket out of its lobby as if it had disconnected. */
+function detach(socket) {
+  const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
+  socket.data.roomCode = null;
+  if (!room) return;
+  socket.leave(room.channel);
+  const p = room.players.get(socket.data.clientId);
+  if (p && p.socketId === socket.id) room.disconnect(p.id);
+}
+
 // ---------- Socket events ----------
 io.on('connection', (socket) => {
-  socket.on('create', safe((payload = {}) => enterRoom(socket, rooms.create(payload.settings), payload)));
+  socket.on('create', safe((payload = {}) => {
+    const room = rooms.create(payload.settings);
+    try {
+      return enterRoom(socket, room, payload);
+    } catch (err) {
+      rooms.rooms.delete(room.code); // don't leave an empty lobby behind
+      throw err;
+    }
+  }));
 
   socket.on('join', safe((payload) => {
     const room = rooms.get(payload && payload.code);
@@ -217,7 +247,11 @@ io.on('connection', (socket) => {
     if (id === player.id) throw new Error('You cannot remove yourself');
     const target = room.players.get(id);
     if (!target) throw new Error('Player not found');
-    if (target.connected) io.to(target.socketId).emit('kicked');
+    if (target.connected) {
+      io.to(target.socketId).emit('kicked');
+      const ts = io.sockets.sockets.get(target.socketId);
+      if (ts) { ts.leave(room.channel); ts.data.roomCode = null; }
+    }
     room.remove(id);
   }));
 

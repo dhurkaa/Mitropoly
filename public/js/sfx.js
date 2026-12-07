@@ -203,6 +203,11 @@ const SOUNDS = {
     return 0.3;
   },
 
+  /** Air past the dice as they leave the hand. */
+  whoosh(c, d, t) { return hiss(c, d, t, { type: 'bandpass', f: 600, f2: 2400, q: 1.2, attack: 0.12, dur: 0.23, gain: 0.12 }); },
+  /** The dice camera swinging over the board. */
+  swoosh(c, d, t) { return hiss(c, d, t, { type: 'bandpass', f: 300, f2: 1100, q: 1.2, attack: 0.4, dur: 0.5, gain: 0.05 }); },
+
   // ---- interface cues ----
   coin(c, d, t) { tone(c, d, t, { type: 'square', f: 988, dur: 0.08, gain: 0.05 }); return tone(c, d, t + 0.08, { type: 'square', f: 1319, dur: 0.25, gain: 0.05 }) + 0.08; },
   pay(c, d, t) { tone(c, d, t, { type: 'triangle', f: 520, dur: 0.12, gain: 0.12 }); return tone(c, d, t + 0.1, { type: 'triangle', f: 390, dur: 0.2, gain: 0.12 }) + 0.1; },

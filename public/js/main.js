@@ -7,6 +7,7 @@ import { EMOTES } from './avatar.js';
 import { renderCustomizer, loadProfile, saveProfile } from './customizer.js';
 import * as sfx from './sfx.js';
 import * as audio from './audio.js';
+import { ROOM_THEMES } from './room.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -86,9 +87,11 @@ function openHostSetup() {
     <p class="muted">Your friends join with a 5-letter code. The room has a Monopoly table and a Texas Hold'em table. Everyone can sit wherever they like.</p>
     <div class="host-grid">
       <label class="field wide"><span>Lobby name</span><input id="h-name" maxlength="28" value="${esc(saved.lobbyName || `${app.profile.name.trim()}'s Game Night`)}"></label>
+      <label class="field wide"><span>Room mood</span><select id="h-theme">${opt(Object.keys(ROOM_THEMES), saved.theme || 'classic', (v) => ROOM_THEMES[v].label)}</select></label>
       <div class="host-card m">
         <div class="hc-title">🎲 Monopoly</div>
         <label class="field"><span>Starting money</span><select id="h-cash">${opt([1000, 1500, 2000, 3000, 5000], saved.startingCash || 1500, (v) => `${v} Maka${v === 1500 ? ' (classic)' : ''}`)}</select></label>
+        <label class="field"><span>Passing GO pays</span><select id="h-go-salary">${opt([100, 200, 300, 400], saved.goSalary || 200, (v) => `${v} Maka${v === 200 ? ' (classic)' : ''}`)}</select></label>
         <p class="muted small">Classic rules, auctions, trades, up to 8 players.</p>
       </div>
       <div class="host-card p">
@@ -106,6 +109,8 @@ function openHostSetup() {
       startingCash: Number($('#h-cash').value),
       buyIn: Number($('#h-buyin').value),
       blindsLevel: Number($('#h-blinds').value),
+      goSalary: Number($('#h-go-salary').value),
+      theme: $('#h-theme').value,
     };
     localStorage.setItem(HOST_KEY, JSON.stringify(settings));
     $('#h-go').disabled = true;
@@ -166,7 +171,7 @@ function enterRoom(res) {
   app.poker = new PokerHud({ me: app.session.clientId, currency: res.board.currency, emit, toast });
   app.voice = new Voice({ socket: app.socket, world: app.world, myId: app.session.clientId, onState: renderVoiceButton });
   // Every frame the listener follows your head; voices follow their speakers.
-  app.world.onFrame = () => { audio.update(app.world.listenerPose()); app.voice.update(); };
+  app.world.onFrame = () => { audio.update(app.world.listenerPose()); app.voice.update(); flushHud(); };
 
   // Emote bar
   $('#emote-bar').innerHTML = EMOTE_KEYS.map((k, i) => `<button class="emo" data-emote="${k}" title="${EMOTES[k].label} (${i + 1})">${EMOTES[k].label.split(' ')[0]}</button>`).join('');
@@ -188,8 +193,15 @@ function myTable() {
 }
 
 function onRoom(room) {
+  const wasStarted = app.room && app.room.monopolyStarted;
+  const hadRoom = Boolean(app.room && app.world);
   app.room = room;
   if (!app.world) { app.pending.room = room; return; }
+  if (room.settings) app.world.setTheme(room.settings.theme);
+  if (hadRoom && room.monopolyStarted && !wasStarted) {
+    const n = room.players.filter((p) => p.table === 'monopoly').length;
+    toast(`🎲 Let's play! ${n} players · ${room.settings ? room.settings.startingCash : 1500} ${esc(app.board.currency)} each`, 'good');
+  }
   app.world.setRoomPlayers(room.players);
   app.hud.setRoom(room);
   app.poker.setActive(myTable() === 'poker');
@@ -203,8 +215,31 @@ function onMonopoly(state) {
   const initial = !app.gotMonopoly;
   app.gotMonopoly = true;
   if (state.events.length) app.monoSeq = Math.max(app.monoSeq, state.events[state.events.length - 1].seq);
-  app.hud.animEndsAt = app.world.syncMonopoly(state, fresh, !initial);
-  app.hud.setGame(state, fresh, initial);
+  // Skip the animations when the tab is in the background or a backlog arrives after a reconnect,
+  // otherwise every missed roll would replay one after another.
+  const backlog = fresh.filter((e) => e.t === 'dice').length > 2;
+  const animate = !initial && !document.hidden && !backlog;
+  app.hud.animEndsAt = app.world.syncMonopoly(state, fresh, animate);
+  // Hold HUD updates (log lines, buy prompts, toasts) until the dice and the token have landed,
+  // so the result isn't spoiled before you see it on the board. Auctions run on a timer: never held.
+  if (!animate || state.auction || (!app.world.isBusy() && !app.hudQueue)) {
+    const held = app.hudQueue ? app.hudQueue.fresh : [];
+    app.hudQueue = null;
+    app.hud.setGame(state, [...held, ...fresh], initial);
+    return;
+  }
+  const q = app.hudQueue || { fresh: [], since: performance.now() };
+  q.state = state;
+  q.fresh.push(...fresh);
+  app.hudQueue = q;
+}
+
+function flushHud() {
+  const q = app.hudQueue;
+  if (!q) return;
+  if (app.world.isBusy() && performance.now() - q.since < 15000) return;
+  app.hudQueue = null;
+  app.hud.setGame(q.state, q.fresh, false);
 }
 
 function onPoker(state) {
@@ -229,7 +264,7 @@ S.on('chatHistory', (list) => {
   if (!app.hud.historyLoaded) { app.hud.historyLoaded = true; list.forEach((m) => app.hud.addChat(m)); }
 });
 S.on('playerLeft', ({ id }) => app.world && app.world.removePlayer(id));
-S.on('monopolyReset', () => { app.gotMonopoly = false; app.monoSeq = 0; if (app.hud) app.hud.closeModal(); });
+S.on('monopolyReset', () => { app.hudQueue = null; app.gotMonopoly = false; app.monoSeq = 0; if (app.hud) app.hud.closeModal(); });
 S.on('kicked', () => { localStorage.removeItem(LAST_ROOM_KEY); alert('The host removed you from the lobby.'); location.href = '/'; });
 S.on('connect', () => {
   if (!app.code) return;
@@ -237,6 +272,11 @@ S.on('connect', () => {
     if (!res.ok) { toast(`⚠️ ${esc(res.error)}`, 'err'); return; }
     if (app.voice && app.voice.enabled) S.emit('voice', true);
   });
+});
+S.on('replaced', () => {
+  // The same player opened the game in another tab; stop this one from taking the seat back.
+  app.code = null;
+  toast('🪟 You opened this game in another tab. This tab is no longer connected to the lobby.', 'err');
 });
 S.on('disconnect', () => toast('Connection lost — reconnecting…', 'err'));
 

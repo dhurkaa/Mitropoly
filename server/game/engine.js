@@ -45,6 +45,7 @@ class Game {
     this.rng = opts.rng || Math.random;
     this.now = opts.now || Date.now;
     const startingCash = opts.startingCash || B.STARTING_CASH;
+    this.goSalary = Number.isInteger(opts.goSalary) ? opts.goSalary : B.GO_SALARY;
     this.seq = 0;
 
     this.players = players.map((p) => ({
@@ -152,8 +153,8 @@ class Game {
     this.emit({ t: 'move', pid: p.id, from, to, direct: steps < 0, back: steps < 0 });
   }
   passGo(p) {
-    p.cash += B.GO_SALARY;
-    this.addLog(`${p.name} passed GO and collected ${this.money(B.GO_SALARY)}.`);
+    p.cash += this.goSalary;
+    this.addLog(`${p.name} passed GO and collected ${this.money(this.goSalary)}.`);
   }
   sendToJail(p) {
     const from = p.pos;
