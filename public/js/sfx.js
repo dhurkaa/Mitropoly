@@ -208,6 +208,56 @@ const SOUNDS = {
   /** The dice camera swinging over the board. */
   swoosh(c, d, t) { return hiss(c, d, t, { type: 'bandpass', f: 300, f2: 1100, q: 1.2, attack: 0.4, dur: 0.5, gain: 0.05 }); },
 
+  // ---- drinks ----
+  /** A swallow: a throat thump, a short gurgle and the liquid's "glk". Two of them per sip. */
+  gulp(c, d, t) {
+    [0, 0.42].forEach((k, i) => {
+      const tt = t + k + rnd(-0.02, 0.02);
+      tone(c, d, tt, { f: rnd(150, 190), f2: 70, dur: 0.11, gain: 0.32 - i * 0.06 });
+      tone(c, d, tt + 0.02, { type: 'triangle', f: rnd(420, 520), f2: rnd(220, 280), dur: 0.07, gain: 0.08 });
+      hiss(c, d, tt + 0.01, { type: 'bandpass', f: 600, f2: 300, q: 4, dur: 0.09, gain: 0.08 });
+    });
+    return 0.75;
+  },
+  /** Glass set down on a hard surface. */
+  clink(c, d, t, o) {
+    const s = o.strength ?? 1;
+    const f = rnd(2300, 3100);
+    tone(c, d, t, { f, dur: 0.35, gain: 0.07 * s });
+    tone(c, d, t, { f: f * 2.71, dur: 0.18, gain: 0.03 * s });
+    tone(c, d, t, { f: 420, f2: 300, dur: 0.05, gain: 0.08 * s });
+    return 0.4;
+  },
+  /** The bartender pouring: a bubbly stream. */
+  pour(c, d, t) {
+    hiss(c, d, t, { type: 'bandpass', f: 900, q: 2, attack: 0.08, dur: 0.75, gain: 0.07 });
+    for (let i = 0; i < 9; i++) tone(c, d, t + 0.05 + i * rnd(0.05, 0.09), { type: 'sine', f: rnd(500, 1100), f2: rnd(900, 1500), dur: 0.035, gain: 0.025 });
+    return 0.9;
+  },
+  /** A glass thrown away: a whoosh, then it breaks on the floor. */
+  shatter(c, d, t) {
+    hiss(c, d, t, { type: 'highpass', f: 2500, attack: 0.002, dur: 0.25, gain: 0.16 });
+    for (let i = 0; i < 7; i++) tone(c, d, t + rnd(0, 0.18), { f: rnd(2500, 6000), dur: rnd(0.05, 0.2), gain: rnd(0.02, 0.05) });
+    tone(c, d, t, { f: 300, f2: 150, dur: 0.05, gain: 0.08 });
+    return 0.5;
+  },
+
+  // ---- chalkboard ----
+  /** Chalk scratching out a row of numbers. */
+  chalk(c, d, t, o) {
+    const n = o.strokes || 7;
+    let tt = t;
+    for (let i = 0; i < n; i++) {
+      const dur = rnd(0.04, 0.11);
+      hiss(c, d, tt, { type: 'bandpass', f: rnd(2600, 4200), q: 3, attack: 0.006, dur, gain: 0.05 });
+      if (Math.random() < 0.15) tone(c, d, tt, { type: 'sawtooth', f: rnd(1700, 2300), dur: 0.05, gain: 0.006 }); // the odd squeak
+      tt += dur + rnd(0.02, 0.07);
+    }
+    return tt - t + 0.05;
+  },
+  /** Felt eraser wiping a row. */
+  eraser(c, d, t) { return hiss(c, d, t, { type: 'lowpass', f: 1200, f2: 700, attack: 0.05, dur: 0.3, gain: 0.08 }); },
+
   // ---- interface cues ----
   coin(c, d, t) { tone(c, d, t, { type: 'square', f: 988, dur: 0.08, gain: 0.05 }); return tone(c, d, t + 0.08, { type: 'square', f: 1319, dur: 0.25, gain: 0.05 }) + 0.08; },
   pay(c, d, t) { tone(c, d, t, { type: 'triangle', f: 520, dur: 0.12, gain: 0.12 }); return tone(c, d, t + 0.1, { type: 'triangle', f: 390, dur: 0.2, gain: 0.12 }) + 0.1; },
@@ -312,12 +362,41 @@ export function say(text, { getPos, pitch = 160, gain = 1 } = {}) {
   } catch (err) { warn('say', err); return 0; }
 }
 
+// ---------------- recorded clips ----------------
+/**
+ * Play a decoded recording (a player's poker voice line) from a moving point, on the
+ * voice-over channel. Cut off after `max` seconds. Returns its length in seconds.
+ */
+export function playClip(buffer, { getPos, gain = 1, max = 4 } = {}) {
+  if (!enabled || !A.running() || !buffer) return 0;
+  try {
+    const c = A.context();
+    const p = A.panner(getPos ? getPos() : null, { channel: 'vo', ref: 1.6, rolloff: 1.1 });
+    const out = c.createGain();
+    out.gain.value = gain;
+    out.connect(p);
+    const src = c.createBufferSource();
+    src.buffer = buffer;
+    src.connect(out);
+    const len = Math.min(max, buffer.duration);
+    const t = c.currentTime + 0.02;
+    src.start(t);
+    out.gain.setValueAtTime(gain, t + Math.max(0, len - 0.05));
+    out.gain.linearRampToValueAtTime(0, t + len);
+    src.stop(t + len + 0.02);
+    if (getPos) A.track(p, getPos, len + 0.2);
+    setTimeout(() => { out.disconnect(); p.disconnect(); }, len * 1000 + 400);
+    return len;
+  } catch (err) { warn('clip', err); return 0; }
+}
+
 // ---------------- ambience ----------------
 /** The fireplace: a low breathing roar, an airy hiss, and random crackles and pops. */
 export function startFire(pos) {
   const st = { started: false, stopped: false, out: null, nodes: [] };
   const begin = (c) => {
-    const p = A.panner(pos, { ref: 2, rolloff: 1.4 });
+    // Local to the lounge: full at 1 m, fading to silence at 6 m. On the sfx bus, so it follows that slider.
+    const p = A.panner(pos, { ref: 1, max: 6, rolloff: 1, distance: 'linear' });
     st.out = c.createGain();
     st.out.connect(p);
     st.panner = p;
@@ -349,8 +428,9 @@ export function startFire(pos) {
     for (let i = 0; i < n; i++) {
       const tt = c.currentTime + 0.02 + Math.random() * 0.15;
       const big = Math.random() < 0.12;
-      hiss(c, st.out, tt, { type: 'highpass', f: rnd(1200, 4000), q: 0.8, dur: big ? rnd(0.01, 0.03) : rnd(0.002, 0.012), gain: big ? rnd(0.3, 0.5) : rnd(0.06, 0.25) });
-      if (big) tone(c, st.out, tt, { f: rnd(90, 140), f2: 60, dur: 0.05, gain: 0.14 });
+      // Crackles at 40% of their old level.
+      hiss(c, st.out, tt, { type: 'highpass', f: rnd(1200, 4000), q: 0.8, dur: big ? rnd(0.01, 0.03) : rnd(0.002, 0.012), gain: (big ? rnd(0.3, 0.5) : rnd(0.06, 0.25)) * 0.4 });
+      if (big) tone(c, st.out, tt, { f: rnd(90, 140), f2: 60, dur: 0.05, gain: 0.14 * 0.4 });
     }
   };
   const timer = setInterval(tick, 150);

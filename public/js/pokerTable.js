@@ -12,6 +12,23 @@ const CHIP_COLORS = [[500, '#6a1b9a'], [100, '#212121'], [25, '#2e7d32'], [5, '#
 const easeOut = (t) => 1 - (1 - t) ** 3;
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
+const PEEK_ANGLE = 1.05; // how far the inner edge of a card lifts when peeking (radians)
+const UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Matte, glare-free material for cards and chips: no shine, no environment reflections, and the
+ * lit colour is capped just under the bloom threshold so lamps never make them glow.
+ */
+function matte(params) {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0, envMapIntensity: 0, ...params });
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <tonemapping_fragment>', `gl_FragColor.rgb = min(gl_FragColor.rgb, vec3(0.86));
+#include <tonemapping_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'matte-no-bloom';
+  return m;
+}
+
 const texCache = new Map();
 const cardTex = (code) => { if (!texCache.has(code)) texCache.set(code, TX.cardTexture(code)); return texCache.get(code); };
 
@@ -33,6 +50,8 @@ export class PokerTable {
     this.boardCount = 0;
     this.cards = new Map(); // key -> mesh
     this.stackKeys = [];
+    this.peekOn = Array(8).fill(false);
+    this.peekW = Array(8).fill(0);
     this.seats = Array.from({ length: 8 }, (_, k) => {
       const p = ellipsePoint(k, 1, 0.85);
       const yaw = Math.atan2(p.x, p.z); // face the table center
@@ -105,7 +124,7 @@ export class PokerTable {
 
     // Dealer button
     const dbTex = TX.canvasTex(128, 128, (g) => { g.fillStyle = '#fff'; g.beginPath(); g.arc(64, 64, 62, 0, Math.PI * 2); g.fill(); g.fillStyle = '#111'; g.font = '900 70px "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('D', 64, 68); });
-    this.dealerBtn = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.02, 24), [new THREE.MeshStandardMaterial({ color: '#ddd' }), new THREE.MeshStandardMaterial({ map: dbTex }), new THREE.MeshStandardMaterial({ color: '#ddd' })]);
+    this.dealerBtn = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.02, 24), [matte({ color: '#ddd', roughness: 0.6 }), matte({ map: dbTex, roughness: 0.6 }), matte({ color: '#ddd', roughness: 0.6 })]);
     this.dealerBtn.position.y = TOP + 0.011;
     this.dealerBtn.visible = false;
     this.dealerBtn.castShadow = true;
@@ -126,7 +145,7 @@ export class PokerTable {
 
     this.chipGroup = new THREE.Group();
     r.add(this.chipGroup);
-    this.chipMats = new Map(CHIP_COLORS.map(([v, c]) => [v, new THREE.MeshStandardMaterial({ color: c, roughness: 0.35, metalness: 0.1 })]));
+    this.chipMats = new Map(CHIP_COLORS.map(([v, c]) => [v, matte({ color: c, roughness: 0.75 })]));
     this.chipGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.009, 18);
   }
 
@@ -141,11 +160,12 @@ export class PokerTable {
 
   // ---------------- cards ----------------
   makeCard(code) {
+    const edge = () => matte({ color: '#eeeeee' });
     const mats = [
-      new THREE.MeshStandardMaterial({ color: '#f5f5f5' }), new THREE.MeshStandardMaterial({ color: '#f5f5f5' }),
-      new THREE.MeshStandardMaterial({ map: cardTex(code), roughness: 0.45 }), // +y face
-      new THREE.MeshStandardMaterial({ map: cardTex('??'), roughness: 0.45 }), // -y face (back)
-      new THREE.MeshStandardMaterial({ color: '#f5f5f5' }), new THREE.MeshStandardMaterial({ color: '#f5f5f5' }),
+      edge(), edge(),
+      matte({ map: cardTex(code) }), // +y face
+      matte({ map: cardTex('??') }), // -y face (back)
+      edge(), edge(),
     ];
     const m = new THREE.Mesh(this.cardGeo || (this.cardGeo = new RoundedBoxGeometry(CARD_W, 0.003, CARD_H, 2, 0.0012)), mats);
     m.castShadow = true;
@@ -174,10 +194,12 @@ export class PokerTable {
     this.tweens = this.tweens.filter((t) => t.obj.parent === this.root && t.obj.userData.chips);
   }
 
-  /** Card orientation: faceUp = +y face up; yaw aligns with the seat. */
+  /**
+   * Card orientation: faceUp = +y face up; yaw aligns with the seat. Face-down cards are turned
+   * end over end, so when the near edge is lifted for a peek the face reads the right way up.
+   */
   cardQuat(faceUp, yaw, tilt = 0) {
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, yaw, faceUp ? 0 : Math.PI, 'YXZ'));
-    return q;
+    return new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt + (faceUp ? 0 : Math.PI), yaw, 0, 'YXZ'));
   }
 
   sync(state, myId, fresh) {
@@ -206,6 +228,7 @@ export class PokerTable {
     if (!h) { this.handNo = state.handNo; this.dealerBtn.visible = false; this.turnRing.visible = false; this.syncChips(state); return; }
 
     // Hole cards
+    const shownDown = Boolean(state.phase === 'showdown' && h.results && !h.results.byFold && (h.results.hands || []).some((x) => x.id === myId));
     state.seats.forEach((s) => {
       if (!s || !s.inHand) return;
       const k = s.seat;
@@ -228,9 +251,11 @@ export class PokerTable {
         const spot = this.seatSpot(k, mine ? 0.62 : 0.72).add(new THREE.Vector3(...rotate2(round ? 0.085 : -0.085, 0, ellipsePoint(k, 1).angle)));
         spot.y = TOP + 0.003 + round * 0.002;
         const yaw = this.seats[k].yaw;
-        const faceUp = visible && (mine || s.hole[0] !== '??');
-        const targetQ = this.cardQuat(faceUp, yaw, mine && !faceUp ? 0 : 0);
+        // Your own cards stay face down too (hold Space to peek); everyone's turn up at showdown.
+        const faceUp = visible && (mine ? shownDown : true);
+        const targetQ = this.cardQuat(faceUp, yaw);
         const key = `${spot.x.toFixed(3)},${faceUp}`;
+        m.userData.rest = { pos: spot.clone(), quat: targetQ.clone(), seat: k, up: faceUp };
         if (m.userData.placed !== key) {
           m.userData.placed = key;
           this.tween(m, { to: spot, rotTo: targetQ, dur: 420, delay: m.userData.dealDelay || 0, arc: faceUp && m.userData.dealt ? 0.12 : 0.06 });
@@ -305,6 +330,44 @@ export class PokerTable {
     }
   }
 
+  /** Peeking at hole cards: the inner edges of that seat's cards lift up (eased in update). */
+  setPeek(seat, on) { if (seat >= 0 && seat < 8) this.peekOn[seat] = Boolean(on); }
+
+  /** Where a seated player's drink stands: on the felt to their right, inside the rail. */
+  drinkSpot(k) {
+    const p = this.seatSpot(k, 1, -0.3);
+    const off = rotate2(-0.5, 0, ellipsePoint(k, 1).angle);
+    return new THREE.Vector3(this.center.x + p.x + off[0], TOP + 0.002, this.center.z + p.z + off[2]);
+  }
+
+  /** Middle of a seat's hole cards in world space (where the peeking camera looks). */
+  cardsWorld(k) {
+    return this.seatSpot(k, 0.62).add(this.center).setY(TOP + 0.01);
+  }
+
+  updatePeek(dt) {
+    for (let k = 0; k < 8; k++) this.peekW[k] += ((this.peekOn[k] ? 1 : 0) - this.peekW[k]) * Math.min(1, dt * 9);
+    const busy = new Set(this.tweens.map((tw) => tw.obj));
+    this.cards.forEach((m) => {
+      const rest = m.userData.rest;
+      if (!rest || m.userData.mucked || busy.has(m) || !m.visible) return;
+      const w = rest.up ? 0 : this.peekW[rest.seat];
+      if (w < 0.002) {
+        if (m.userData.lifted) { m.position.copy(rest.pos); m.quaternion.copy(rest.quat); m.userData.lifted = false; }
+        return;
+      }
+      // Rotate about the far short edge so the near edge (towards the player) comes up.
+      const seat = this.seats[rest.seat];
+      const n = new THREE.Vector3(seat.x - this.center.x - rest.pos.x, 0, seat.z - this.center.z - rest.pos.z).normalize();
+      const pivot = rest.pos.clone().addScaledVector(n, -CARD_H / 2);
+      const q = new THREE.Quaternion().setFromAxisAngle(n.clone().cross(UP).normalize(), PEEK_ANGLE * w);
+      m.position.copy(rest.pos).sub(pivot).applyQuaternion(q).add(pivot);
+      m.position.y += 0.003 * w;
+      m.quaternion.copy(q).multiply(rest.quat);
+      m.userData.lifted = true;
+    });
+  }
+
   /** Repaint the felt (room themes). */
   setFelt(color) {
     if (color === this.feltColor) return;
@@ -343,7 +406,7 @@ export class PokerTable {
     return g;
   }
 
-  update(now) {
+  update(now, dt = 1 / 60) {
     this.tweens = this.tweens.filter((tw) => {
       if (now < tw.t0) return true;
       const t = Math.min(1, (now - tw.t0) / tw.dur);
@@ -353,6 +416,7 @@ export class PokerTable {
       if (tw.rotTo) tw.obj.quaternion.slerpQuaternions(tw.rotFrom, tw.rotTo, easeOut(t));
       return t < 1;
     });
+    this.updatePeek(dt);
     if (this.turnRing.visible) {
       const s = 1 + Math.sin(now * 0.006) * 0.08;
       this.turnRing.scale.set(s, s, s);

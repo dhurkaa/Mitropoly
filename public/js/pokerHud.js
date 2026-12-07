@@ -1,9 +1,12 @@
 import * as sfx from './sfx.js';
 import { bestHand } from './pokerEval.js';
+import { validateBet, betLabel } from './betInput.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
 const SUIT = { s: '♠', h: '♥', d: '♦', c: '♣' };
+const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+const ACTION_MS = 30000;
 
 function cardHtml(code, big) {
   if (!code || code === '??') return `<div class="pcard back ${big ? 'big' : ''}"></div>`;
@@ -12,19 +15,33 @@ function cardHtml(code, big) {
   return `<div class="pcard ${red ? 'red' : ''} ${big ? 'big' : ''}"><span class="r">${r}</span><span class="s">${SUIT[code[1]]}</span></div>`;
 }
 
-/** Poker table UI: your cards, betting controls, seat list, results. */
+/** A hole card that flips between its back and its face (peeking). */
+const flipCard = (code) => `<div class="flip"><div class="side back-side">${cardHtml('??', true)}</div><div class="side face-side">${cardHtml(code, true)}</div></div>`;
+
+/**
+ * Poker table UI: your cards (face down until you hold Space), the bet box and buttons,
+ * the seat list with your saved bankroll, and the results banner.
+ */
 export class PokerHud {
-  constructor({ me, currency, emit, toast }) {
+  constructor({ me, currency, emit, toast, onPeek, onVoiceLines, onScoreboard }) {
     this.me = me;
     this.currency = currency;
     this.emit = emit;
     this.toast = toast;
+    this.onPeek = onPeek || (() => {});
+    this.onVoiceLines = onVoiceLines || (() => {});
+    this.onScoreboard = onScoreboard || (() => {});
     this.state = null;
     this.active = false;
-    this.raiseTo = 0;
+    this.peeking = false;
+    this.betText = null;
     this.lastLogSeq = 0;
     this.el = { panel: $('#poker-panel'), bar: $('#poker-bar'), banner: $('#poker-banner') };
     setInterval(() => this.tickTimer(), 200);
+    // Touch screens: press and hold the cards to peek.
+    const release = () => { if (this.touchPeek) { this.touchPeek = false; this.onPeek(false); } };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
   }
 
   money(n) { return `${n} ${this.currency}`; }
@@ -45,6 +62,7 @@ export class PokerHud {
 
   setState(state, fresh, feed) {
     const prevTurn = this.state && this.state.hand ? this.state.hand.toActSeat : -1;
+    const prevHand = this.state ? this.state.handNo : -1;
     this.state = state;
     this.received = performance.now();
     state.log.filter((l) => l.seq > this.lastLogSeq).forEach((l) => feed(`♠ ${esc(l.text)}`));
@@ -56,8 +74,47 @@ export class PokerHud {
       if (ev.t === 'win') { sfx.play(ev.winners.some((w) => w.id === this.me) ? 'win' : 'pay'); this.showResults(); }
     });
     const h = state.hand;
-    if (h && me && h.toActSeat === me.seat && prevTurn !== me.seat) { sfx.play('turn'); this.raiseTo = 0; }
+    if (h && me && h.toActSeat === me.seat && prevTurn !== me.seat) { sfx.play('turn'); this.betText = null; }
+    if (state.handNo !== prevHand) this.betText = null;
     this.render();
+  }
+
+  /** True if I have live hole cards that are still face down (so there is something to peek at). */
+  peekable() {
+    const s = this.state;
+    const me = this.mySeat();
+    if (!s || !s.hand || !me || !me.inHand || me.folded || !me.hole || me.hole.length !== 2 || me.hole[0] === '??') return false;
+    return !this.revealed();
+  }
+
+  /** At showdown your cards turn up for everyone, you included. */
+  revealed() {
+    const h = this.state && this.state.hand;
+    return Boolean(this.state.phase === 'showdown' && h && h.results && !h.results.byFold && (h.results.hands || []).some((x) => x.id === this.me));
+  }
+
+  /** Flip the cards in the panel without rebuilding it (so the flip animates). */
+  setPeek(on) {
+    this.peeking = on;
+    const cards = $('.p-cards', this.el.bar);
+    if (cards) cards.classList.toggle('peek', on);
+    const hint = $('.peek-hint', this.el.bar);
+    if (hint) hint.innerHTML = this.peekHint();
+  }
+
+  peekHint() {
+    if (this.peeking) return `<span class="hn">${esc(this.handName() || 'Your cards')}</span>`;
+    return 'Hold <kbd>SPACE</kbd> to peek';
+  }
+
+  handName() {
+    const h = this.state && this.state.hand;
+    const me = this.mySeat();
+    const hole = me && me.hole;
+    if (!hole || hole.length !== 2 || hole[0] === '??') return '';
+    if (h && h.board.length >= 3) return bestHand([...hole, ...h.board]).name;
+    const rank = (c) => (c[0] === 'T' ? '10' : c[0]);
+    return hole[0][0] === hole[1][0] ? 'Pocket pair' : `${rank(hole[0])}-${rank(hole[1])}${hole[0][1] === hole[1][1] ? ' suited' : ''}`;
   }
 
   showResults() {
@@ -76,7 +133,8 @@ export class PokerHud {
     if (!s) return;
     const h = s.hand;
     const me = this.mySeat();
-    // ---- seat list ----
+    const stats = s.me;
+    // ---- seat list + your bankroll ----
     this.el.panel.innerHTML = `
       <h3>Poker <span class="muted small">Blinds ${s.blinds[0]}/${s.blinds[1]}${s.handNo ? ` · Hand #${s.handNo}` : ''}</span></h3>
       ${s.seats.map((x) => {
@@ -93,19 +151,37 @@ export class PokerHud {
           <div class="cash">${x.chips}</div>
         </div>`;
       }).join('')}
+      ${stats ? `<div class="p-stats">
+        <div class="ps"><span>Your bankroll</span><b>${this.money(stats.bankroll)}</b></div>
+        <div class="ps"><span>Biggest pot</span><b>${this.money(stats.biggestPot)}</b></div>
+        <div class="muted small">Won ${stats.handsWon} of ${stats.handsPlayed} hands · all-time ${signed(stats.totalWon)} · ${stats.rebuys} rebuy${stats.rebuys === 1 ? '' : 's'}</div>
+      </div>` : ''}
+      <div class="p-btns">
+        <button class="btn tiny" data-p="lines">🎙️ My voice lines</button>
+        <button class="btn tiny" data-p="board">📋 Scoreboard</button>
+      </div>
       <button class="btn tiny ghost" data-p="stand">🚶 Stand up</button>`;
-    this.el.panel.querySelectorAll('[data-p=stand]').forEach((b) => { b.onclick = () => this.emit('stand', null, (r) => !r.ok && this.toast(`⚠️ ${esc(r.error)}`, 'err')); });
+    this.el.panel.querySelectorAll('[data-p]').forEach((b) => {
+      b.onclick = () => {
+        if (b.dataset.p === 'stand') this.emit('stand', null, (r) => !r.ok && this.toast(`⚠️ ${esc(r.error)}`, 'err'));
+        if (b.dataset.p === 'lines') this.onVoiceLines();
+        if (b.dataset.p === 'board') this.onScoreboard();
+      };
+    });
 
     // ---- action bar ----
     const bar = this.el.bar;
     if (!me) { bar.innerHTML = '<div class="status">Spectating</div>'; return; }
+    // Keep typing in the bet box across re-renders (other players act while you type).
+    const focused = document.activeElement && document.activeElement.id === 'p-bet' ? document.activeElement : null;
+    const sel = focused ? [focused.selectionStart, focused.selectionEnd] : null;
+
     const myTurn = h && h.toActSeat === me.seat;
     let status = '';
     let controls = '';
-    const holeCards = me.hole && me.hole.length ? me.hole : [];
-    let handName = '';
-    if (h && holeCards.length === 2 && holeCards[0] !== '??' && h.board.length >= 3) handName = bestHand([...holeCards, ...h.board]).name;
-    else if (holeCards.length === 2 && holeCards[0] !== '??' && holeCards[0][0] === holeCards[1][0]) handName = 'Pocket pair';
+    const hole = me.hole && me.hole.length ? me.hole : [];
+    const peekable = this.peekable();
+    this.betCtx = null;
 
     if (me.chips === 0 && (!me.inHand || me.folded || s.phase !== 'playing')) {
       status = 'You are out of chips.';
@@ -123,35 +199,46 @@ export class PokerHud {
     } else if (myTurn) {
       const toCall = Math.max(0, h.currentBet - me.bet);
       const maxTo = me.bet + me.chips;
-      const minTo = Math.min(maxTo, h.currentBet + h.minRaise);
-      if (!this.raiseTo || this.raiseTo < minTo || this.raiseTo > maxTo) this.raiseTo = minTo;
+      const minTo = h.currentBet + h.minRaise;
       const pot = h.pot;
       const isBet = h.currentBet === 0;
       status = toCall > 0 ? `Your turn: <b>${this.money(toCall)}</b> to call` : 'Your turn';
+      if (maxTo > h.currentBet) {
+        this.betCtx = { minTo, maxTo, isBet, currency: this.currency };
+        if (this.betText === null) this.betText = String(Math.min(minTo, maxTo));
+      }
+      const q = (v) => Math.min(maxTo, Math.max(Math.min(minTo, maxTo), v));
       controls = `
         <button class="btn danger" data-p="fold">Fold <kbd>F</kbd></button>
         ${toCall > 0
           ? `<button class="btn" data-p="call">${toCall >= me.chips ? 'Call all-in' : `Call ${toCall}`} <kbd>C</kbd></button>`
           : '<button class="btn" data-p="check">Check <kbd>C</kbd></button>'}
-        ${maxTo > h.currentBet ? `
+        ${this.betCtx ? `
         <div class="raise">
           <div class="quick">
-            <button class="btn tiny ghost" data-q="${minTo}">Min</button>
-            <button class="btn tiny ghost" data-q="${Math.min(maxTo, Math.max(minTo, h.currentBet + Math.round(pot / 2)))}">½ Pot</button>
-            <button class="btn tiny ghost" data-q="${Math.min(maxTo, Math.max(minTo, h.currentBet + pot))}">Pot</button>
+            <button class="btn tiny ghost" data-q="${q(minTo)}">Min</button>
+            <button class="btn tiny ghost" data-q="${q(h.currentBet + Math.round(pot / 2))}">½ Pot</button>
+            <button class="btn tiny ghost" data-q="${q(h.currentBet + pot)}">Pot</button>
             <button class="btn tiny ghost" data-q="${maxTo}">Max</button>
           </div>
-          <input type="range" id="p-raise" min="${minTo}" max="${maxTo}" step="1" value="${this.raiseTo}">
-          <button class="btn primary" data-p="raise">${this.raiseTo >= maxTo ? 'All-in' : isBet ? 'Bet' : 'Raise to'} <b id="p-raise-val">${this.raiseTo}</b></button>
+          <div class="bet-row">
+            <input id="p-bet" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12" value="${esc(this.betText)}" aria-label="${isBet ? 'Bet' : 'Raise to'} amount" placeholder="${Math.min(minTo, maxTo)}">
+            <button class="btn primary" data-p="raise">${isBet ? 'Bet' : 'Raise to'}</button>
+          </div>
+          <div class="bet-err" aria-live="polite"></div>
         </div>` : ''}`;
     } else {
       const cur = s.seats[h.toActSeat];
       status = cur ? `Waiting for <b>${esc(cur.name)}</b>…` : '';
     }
 
+    let cardsHtml;
+    if (!hole.length || hole[0] === '??') cardsHtml = '<div class="muted small">No cards</div>';
+    else if (peekable) cardsHtml = `${hole.map(flipCard).join('')}<div class="peek-hint">${this.peekHint()}</div>`;
+    else cardsHtml = `${hole.map((c) => cardHtml(c, true)).join('')}${this.handName() && !me.folded ? `<div class="hand-name">${esc(this.handName())}</div>` : ''}`;
+
     bar.innerHTML = `
-      <div class="p-cards">${holeCards.length ? holeCards.map((c) => cardHtml(c, true)).join('') : '<div class="muted small">No cards</div>'}
-        ${handName ? `<div class="hand-name">${esc(handName)}</div>` : ''}</div>
+      <div class="p-cards ${peekable ? 'peekable' : ''} ${peekable && this.peeking ? 'peek' : ''}" ${peekable ? 'title="Hold SPACE (or press and hold here) to peek"' : ''}>${cardsHtml}</div>
       <div class="p-mid">
         <div class="p-board">${h ? [0, 1, 2, 3, 4].map((i) => (h.board[i] ? cardHtml(h.board[i]) : '<div class="pcard empty"></div>')).join('') : ''}</div>
         <div class="p-pot">${h ? `Pot <b>${this.money(h.pot)}</b>` : ''}</div>
@@ -160,32 +247,74 @@ export class PokerHud {
       </div>
       <div class="p-controls">${controls}<div class="me-cash">${this.money(me.chips)}</div></div>`;
 
+    const cards = $('.p-cards.peekable', bar);
+    if (cards) cards.onpointerdown = (e) => { e.preventDefault(); this.touchPeek = true; this.onPeek(true); };
     bar.querySelectorAll('[data-p]').forEach((b) => {
       b.onclick = () => {
         const a = b.dataset.p;
-        if (a === 'raise') this.act(this.raiseTo >= me.bet + me.chips ? 'allin' : 'raise', { to: this.raiseTo });
+        if (a === 'raise') this.submitBet();
         else this.act(a);
       };
     });
-    bar.querySelectorAll('[data-q]').forEach((b) => { b.onclick = () => { this.raiseTo = Number(b.dataset.q); this.render(); }; });
-    const slider = $('#p-raise', bar);
-    if (slider) {
-      slider.oninput = () => {
-        this.raiseTo = Number(slider.value);
-        const maxTo = me.bet + me.chips;
-        $('#p-raise-val', bar).textContent = this.raiseTo;
-        bar.querySelector('[data-p=raise]').firstChild.textContent = `${this.raiseTo >= maxTo ? 'All-in' : h.currentBet === 0 ? 'Bet' : 'Raise to'} `;
+    bar.querySelectorAll('[data-q]').forEach((b) => {
+      b.onclick = () => {
+        this.betText = b.dataset.q;
+        const input = $('#p-bet', bar);
+        if (input) { input.value = this.betText; input.focus(); input.select(); }
+        this.refreshBet();
       };
+    });
+    const input = $('#p-bet', bar);
+    if (input) {
+      input.oninput = () => { this.betText = input.value; this.refreshBet(); };
+      input.onkeydown = (e) => {
+        // Handled here: don't let Enter fall through to "Enter opens the chat".
+        if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); this.submitBet(); }
+        if (e.key === 'Escape') { e.stopPropagation(); input.blur(); }
+      };
+      if (focused) { input.focus(); if (sel) input.setSelectionRange(sel[0], sel[1]); }
+      this.refreshBet();
     }
+    this.tickTimer();
+  }
+
+  /** Check the typed amount: red message, button label, disabled until valid. */
+  refreshBet() {
+    const bar = this.el.bar;
+    const btn = $('[data-p=raise]', bar);
+    const err = $('.bet-err', bar);
+    const input = $('#p-bet', bar);
+    if (!btn || !this.betCtx) return null;
+    const check = validateBet(this.betText, this.betCtx);
+    btn.disabled = !check.ok;
+    btn.textContent = betLabel(check, this.betCtx.isBet);
+    if (err) err.textContent = check.error;
+    if (input) input.classList.toggle('bad', Boolean(check.error));
+    return check;
+  }
+
+  submitBet() {
+    const check = this.refreshBet();
+    const input = $('#p-bet', this.el.bar);
+    if (!check || !check.ok) { if (input) input.focus(); return; }
+    if (input) input.blur();
+    this.act(check.allIn ? 'allin' : 'raise', { to: check.value });
+  }
+
+  /** { mine, left } for the decision being made right now (ms left), or null. */
+  turnInfo() {
+    const h = this.state && this.state.hand;
+    if (!h || h.toActSeat < 0 || this.state.phase !== 'playing') return null;
+    const me = this.mySeat();
+    return { mine: Boolean(me && h.toActSeat === me.seat), left: Math.max(0, h.remaining - (performance.now() - this.received)) };
   }
 
   tickTimer() {
     if (!this.active || !this.state || !this.state.hand) return;
-    const h = this.state.hand;
     const bar = $('.p-timer .bar', this.el.bar);
     if (!bar) return;
-    const left = Math.max(0, h.remaining - (performance.now() - this.received));
-    bar.style.width = h.toActSeat >= 0 ? `${(left / 30000) * 100}%` : '0%';
+    const info = this.turnInfo();
+    bar.style.width = info ? `${(info.left / ACTION_MS) * 100}%` : '0%';
   }
 
   hotkey(code) {

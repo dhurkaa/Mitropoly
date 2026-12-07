@@ -4,10 +4,12 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Avatar, STAND_EYE } from './avatar.js';
+import { Avatar, STAND_EYE, DRINK_ACTIONS } from './avatar.js';
 import { buildRoom, ROOM, TABLES } from './room.js';
-import { MonopolyTable } from './monopolyTable.js';
+import { MonopolyTable, TABLE_TOP as MONO_TOP } from './monopolyTable.js';
 import { PokerTable } from './pokerTable.js';
+import { createDrink, DRINKS, DRINK_SIPS } from './drinks.js';
+import { Chalkboard } from './chalkboard.js';
 import * as sfx from './sfx.js';
 
 const WALK = 3.2;
@@ -22,6 +24,13 @@ const LINES = {
   allIn: ['All in!'],
   laugh: ['ha ha ha ha!'],
   cheer: ['Woo hoo!'],
+};
+/** Poker actions -> the player's recorded voice line. */
+const LINE_OF = { Check: 'check', Call: 'call', Raise: 'raise', Bet: 'raise', 'All-in': 'allin', Fold: 'fold' };
+const BARTENDER = {
+  skin: '#f2c09b', hair: '#3b2a20', top: '#f4f4f4', pants: '#1c1c1c', shoes: '#1c1c1c', hatColor: '#1c1c1c',
+  hat: 'none', nose: 'potato', beard: 'none', mustache: 'handlebar', brows: 'bushy', eyes: 'normal', ears: 'normal',
+  build: 'chubby', glasses: 'none', token: 'car', noseSize: 1.1, height: 1.02,
 };
 const RUN = 6;
 const RADIUS = 0.3;
@@ -76,6 +85,21 @@ export class World {
     // Sound: table props report their own contacts; the fireplace crackles on its own.
     this.monopoly.onSound = (name, at, opts) => sfx.play(name, { ...opts, at, ref: 1.2 });
     this.fire = sfx.startFire(this.room.sounds.fire);
+
+    // The bar: a bartender behind the counter. Drinks thrown or set down fly here until they land.
+    this.bar = this.room.bar;
+    this.bartender = new Avatar(BARTENDER, { name: 'Bartender' });
+    this.bartender.group.position.copy(this.bar.bartender);
+    this.bartender.group.rotation.y = Math.PI; // faces the room
+    const bow = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.06, 4), new THREE.MeshStandardMaterial({ color: '#b71c1c', roughness: 0.6 }));
+    [-1, 1].forEach((side) => { const b = bow.clone(); b.rotation.z = side * Math.PI / 2; b.position.set(side * 0.03, 0.44, -0.12); this.bartender.j.spine.add(b); });
+    this.scene.add(this.bartender.group);
+    this.loose = []; // drinks no longer held: { view, pos, vel, mode, t0, ... }
+
+    // The session scoreboard on the east wall.
+    this.chalk = new Chalkboard(this.room.chalkboard.material, { onSound: (name) => sfx.play(name, { at: this.room.chalkboard.center, ref: 1.6, strokes: 8 }) });
+    this.lines = null; // LinePlayer (voiceLines.js), set by main.js
+    this.onAnnounce = null; // (text) => boolean
 
     if (!low) {
       this.composer = new EffectComposer(this.renderer);
@@ -164,8 +188,10 @@ export class World {
         sfx.play('chair', { at: { x: s.x, y: 0.45, z: s.z }, up: !p.table, ref: 1.4 });
       }
       e.fresh = false;
+      if (e.table === 'poker' && (p.table !== 'poker' || p.seat !== e.seat)) { this.poker.setPeek(e.seat, false); e.avatar.peeking = false; }
       e.table = p.table;
       e.seat = p.seat;
+      this.syncDrink(e, p.drink);
       e.connected = p.connected;
       e.avatar.setName(p.name);
       e.avatar.setConfig(p.avatar);
@@ -197,6 +223,8 @@ export class World {
   removePlayer(id) {
     const e = this.players.get(id);
     if (!e) return;
+    this.syncDrink(e, null);
+    if (e.table === 'poker') this.poker.setPeek(e.seat, false);
     this.scene.remove(e.avatar.group);
     e.avatar.dispose();
     this.players.delete(id);
@@ -249,6 +277,209 @@ export class World {
     const dur = sfx.say(text, { pitch, getPos: () => (this.players.has(id) ? av.headWorld(new THREE.Vector3()) : null) });
     if (dur) av.talk(dur);
   }
+
+  // ---------------- drinks ----------------
+  /** Match a player's drink to the room data ({ type, sips } or null). */
+  syncDrink(e, d) {
+    const cur = e.drink;
+    if (cur && (!d || d.type !== cur.type)) {
+      // Gone without a throw/put-down animation (e.g. they left): just remove it.
+      if (!cur.leaving) { this.scene.remove(cur.view.group); cur.view.dispose(); }
+      e.drink = null;
+    }
+    if (d && !e.drink) {
+      const view = createDrink(d.type);
+      view.setFill(d.sips / DRINK_SIPS, true);
+      this.scene.add(view.group);
+      e.drink = { type: d.type, sips: d.sips, view, holdFill: 0 };
+    } else if (d && e.drink) e.drink.sips = d.sips;
+    e.avatar.holding = Boolean(e.drink);
+  }
+
+  /** Drink animations everyone sees: { id, op: 'get' | 'sip' | 'drop', type, mode }. */
+  drinkFx({ id, op, type, mode }) {
+    const e = this.players.get(id);
+    if (!e) return;
+    const av = e.avatar;
+    const now = performance.now();
+    if (op === 'get') {
+      if (!e.drink || e.drink.type !== type) this.syncDrink(e, { type, sips: DRINK_SIPS });
+      e.drink.receiveAt = now;
+      av.play('receive', DRINK_ACTIONS.receive);
+      this.bartender.play('receive', DRINK_ACTIONS.receive);
+      const at = this.bartender.handWorld('R', new THREE.Vector3());
+      sfx.play('pour', { at, ref: 1.2 });
+      sfx.play('clink', { at, ref: 1.2, delay: 0.75, strength: 0.6 });
+    } else if (op === 'sip') {
+      if (!e.drink) return;
+      const seated = Boolean(e.table);
+      const dur = seated ? DRINK_ACTIONS.sipSeated : DRINK_ACTIONS.sip;
+      av.play(seated ? 'sipSeated' : 'sip', dur);
+      const gulpAt = dur * (seated ? 0.42 : 0.36);
+      e.drink.holdFill = now + gulpAt * 1000; // the level drops with the gulp
+      sfx.play('gulp', { at: av.headWorld(new THREE.Vector3()), ref: 1, delay: gulpAt, model: 'equalpower' });
+      if (seated) sfx.play('clink', { at: this.drinkRest(e) || av.group.position, ref: 1, delay: dur * 0.84, strength: 0.5 });
+    } else if (op === 'drop') {
+      const d = e.drink;
+      if (!d) return;
+      e.drink = null;
+      av.holding = false;
+      d.leaving = true;
+      const pos = d.view.group.position.clone();
+      const yaw = av.group.rotation.y;
+      const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+      if (mode === 'bar') {
+        av.play('putdown', DRINK_ACTIONS.putdown);
+        const to = new THREE.Vector3(THREE.MathUtils.clamp(pos.x, this.bar.zone.minX + 0.3, this.bar.zone.maxX - 0.3), this.bar.counterY, this.bar.counterZ);
+        this.loose.push({ view: d.view, mode, from: pos, to, t0: now + 250, yaw });
+        sfx.play('clink', { at: to, ref: 1.2, delay: 0.65 });
+      } else {
+        av.play('toss', DRINK_ACTIONS.toss);
+        this.loose.push({ view: d.view, mode, pos, vel: fwd.multiplyScalar(2.6).setY(2.4), t0: now + 330, spin: 6 + Math.random() * 4, yaw });
+      }
+    }
+  }
+
+  /** Where a seated player's drink stands on the table. */
+  drinkRest(e) {
+    if (e.table === 'poker') return this.poker.drinkSpot(e.seat);
+    if (e.table === 'monopoly') {
+      const s = this.monopoly.seats[e.seat];
+      const f = new THREE.Vector3(-Math.sin(s.yaw), 0, -Math.cos(s.yaw));
+      const r = new THREE.Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw));
+      return new THREE.Vector3(s.x, MONO_TOP + 0.008, s.z).addScaledVector(f, 0.82).addScaledVector(r, 0.4);
+    }
+    return null;
+  }
+
+  updateDrinks(dt, now) {
+    const t = this.clock.elapsedTime;
+    const hand = new THREE.Vector3();
+    const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this.players.forEach((e, id) => {
+      const d = e.drink;
+      if (!d) return;
+      const av = e.avatar;
+      const g = d.view.group;
+      if (now >= d.holdFill) d.view.setFill(d.sips / DRINK_SIPS);
+      d.view.update(dt, t);
+      const st = av.drinkState();
+      const yaw = av.group.rotation.y;
+      const local = id === this.localId;
+      // Your own glass in first person (your body is hidden while walking around).
+      if (local && !e.table && !this.isOverview(now)) {
+        const cam = this.camera;
+        const recv = d.receiveAt ? Math.min(1, (now - d.receiveAt) / 700) : 1;
+        const off = new THREE.Vector3(0.17, -0.2 - (1 - recv) * 0.3, -0.42).lerp(new THREE.Vector3(0.01, -0.1, -0.2), st.lift);
+        g.position.copy(off.applyQuaternion(cam.quaternion)).add(cam.position);
+        g.position.y -= d.view.height * 0.5;
+        euler.set(st.tilt * 1.25, this.me.yaw, 0);
+        g.quaternion.setFromEuler(euler);
+        g.visible = true;
+        return;
+      }
+      g.visible = e.avatar.group.visible || Boolean(e.table);
+      av.handWorld('R', hand);
+      hand.y -= d.view.height * 0.42;
+      hand.addScaledVector(new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), -0.035); // into the palm
+      let pos = hand;
+      const rest = e.table ? this.drinkRest(e) : null;
+      if (rest) pos = rest.lerp(hand, st.hand);
+      if (d.receiveAt && now - d.receiveAt < 650) {
+        // Handed over the counter by the bartender.
+        const k = (now - d.receiveAt) / 650;
+        const from = this.bartender.handWorld('R', new THREE.Vector3());
+        from.y -= d.view.height * 0.4;
+        pos = from.lerp(pos, k * k * (3 - 2 * k));
+      }
+      g.position.copy(pos);
+      euler.set(st.tilt * 1.4, yaw, 0);
+      g.quaternion.setFromEuler(euler);
+    });
+    // Thrown away or set on the bar.
+    this.loose = this.loose.filter((L) => {
+      const g = L.view.group;
+      L.view.update(dt, t);
+      g.visible = true;
+      if (now < L.t0) return true;
+      const age = (now - L.t0) / 1000;
+      if (L.mode === 'bar') {
+        const k = Math.min(1, age / 0.4);
+        g.position.lerpVectors(L.from, L.to, k * k * (3 - 2 * k));
+        g.position.y += Math.sin(k * Math.PI) * 0.12;
+        g.quaternion.setFromEuler(new THREE.Euler(0, L.yaw, 0));
+        if (age > 2.5) g.scale.setScalar(Math.max(0.001, 1 - (age - 2.5) / 0.5));
+        if (age > 3) { this.scene.remove(g); L.view.dispose(); return false; }
+        return true;
+      }
+      if (!L.landed) {
+        L.vel.y -= 9.8 * dt;
+        L.pos.addScaledVector(L.vel, dt);
+        g.position.copy(L.pos);
+        g.rotation.set(age * L.spin, L.yaw, age * L.spin * 0.6);
+        if (L.pos.y <= 0.02) {
+          L.landed = now;
+          sfx.play('shatter', { at: L.pos, ref: 1.4 });
+          g.position.y = 0.02;
+          g.rotation.set(Math.PI / 2, L.yaw, 0);
+        }
+        if (age > 4) { this.scene.remove(g); L.view.dispose(); return false; }
+        return true;
+      }
+      const gone = (now - L.landed) / 1000;
+      g.scale.setScalar(Math.max(0.001, 1 - gone / 0.6));
+      if (gone > 0.6) { this.scene.remove(g); L.view.dispose(); return false; }
+      return true;
+    });
+  }
+
+  updateBartender(dt) {
+    const bt = this.bartender;
+    const p = this.bar.bartender;
+    let lookYaw = 0;
+    const d = Math.hypot(this.me.x - p.x, this.me.z - p.z);
+    if (d < 5 && !this.mySeat()) lookYaw = THREE.MathUtils.clamp(wrap(Math.atan2(-(this.me.x - p.x), -(this.me.z - p.z)) - bt.group.rotation.y), -1.1, 1.1);
+    bt.lookYaw += (lookYaw - bt.lookYaw) * Math.min(1, dt * 4);
+    bt.update(dt);
+  }
+
+  inBarZone(x, z) {
+    const b = this.bar.zone;
+    return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
+  }
+
+  // ---------------- peeking ----------------
+  /** Someone holds Space to peek at their hole cards: lean in, cup the cards, lift the corners. */
+  setPeek(id, on) {
+    const e = this.players.get(id);
+    if (!e) return;
+    e.avatar.peeking = Boolean(on) && e.table === 'poker';
+    if (e.table === 'poker') this.poker.setPeek(e.seat, e.avatar.peeking);
+  }
+
+  // ---------------- poker voice lines ----------------
+  /** A player's recorded line from their character; otherwise the announcer; otherwise their gibberish voice. */
+  speakLine(id, line, announcement, fallback) {
+    const e = this.players.get(id);
+    const buf = this.lines && line ? this.lines.get(id, line) : null;
+    if (buf && e) {
+      const av = e.avatar;
+      const dur = sfx.playClip(buf, { getPos: () => (this.players.has(id) ? av.headWorld(new THREE.Vector3()) : null) });
+      if (dur) { av.talk(dur); this.lastLine = { id, line, at: performance.now() }; return 'clip'; }
+    }
+    if (announcement && this.nearPoker() && this.onAnnounce && this.onAnnounce(announcement)) return 'announcer';
+    if (fallback) { this.say(id, fallback); return 'voice'; }
+    return null;
+  }
+
+  nearPoker() {
+    const seat = this.mySeat();
+    if (seat) return seat.table === 'poker';
+    return Math.hypot(this.me.x - this.poker.center.x, this.me.z - this.poker.center.z) < 9;
+  }
+
+  // ---------------- chalkboard ----------------
+  setScoreboard(title, rows) { this.chalk.set({ title, rows }); }
 
   pokerSpot(seat, toCenter = 0.45) {
     const s = this.poker.seats[seat];
@@ -304,12 +535,18 @@ export class World {
       if (ev.t === 'act') {
         if (ev.action === 'Check') sfx.play('knock', { at: this.pokerSpot(ev.seat, 0.15), ref: 1.2 });
         if (ev.action === 'Fold') sfx.play('deal', { at: this.pokerSpot(ev.seat, 0.3), ref: 1.2 });
-        if (ev.action === 'All-in') { const s = state.seats[ev.seat]; if (s) this.say(s.id, pickLine(LINES.allIn)); }
+        const s = state.seats[ev.seat];
+        if (s) {
+          const n = s.name;
+          const text = { Check: `${n} checks`, Call: `${n} calls`, Raise: `${n} raises to ${ev.bet}`, Bet: `${n} bets ${ev.bet}`, 'All-in': `${n} is all in!`, Fold: `${n} folds` }[ev.action];
+          this.speakLine(s.id, LINE_OF[ev.action], text, ev.action === 'All-in' ? pickLine(LINES.allIn) : null);
+        }
       }
       if (ev.t === 'win') {
         sfx.play('chips', { at: center, count: 10, delay: 0.2, ref: 1.4 });
-        ev.winners.forEach((w) => {
-          if (seatOf(w.id)) this.say(w.id, pickLine(LINES.winPot));
+        ev.winners.forEach((w, i) => {
+          const s = seatOf(w.id);
+          if (s) setTimeout(() => this.speakLine(w.id, 'win', i === 0 ? `${s.name} wins ${w.amount}` : null, pickLine(LINES.winPot)), 400 + i * 900);
           this.playEmote(w.id, ev.showdown ? 'cheer' : 'clap');
         });
       }
@@ -352,8 +589,11 @@ export class World {
     this.players.forEach((e) => e.avatar.update(dt));
     this.room.update(dt, t);
     this.monopoly.update(now);
-    this.poker.update(now);
+    this.poker.update(now, dt);
+    this.updateBartender(dt);
     this.updateCamera(dt, now);
+    this.updateDrinks(dt, now);
+    this.chalk.update(now);
     this.updatePrompt();
     this.updateHover();
     if (this.onFrame) this.onFrame(dt);
@@ -482,6 +722,19 @@ export class World {
         pos = new THREE.Vector3(me.x, STAND_EYE * (e ? e.avatar.cfg.height : 1) + me.y + bob, me.z);
       }
       quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(me.pitch, me.yaw, 0, 'YXZ'));
+      // Peeking: the view tips down to your cards (the head is already leaning in with the body).
+      const pw = e && seat && seat.table === 'poker' ? e.avatar.peekW : 0;
+      if (pw > 0.001) {
+        // Lean right in over the cards (past your own cupped hands) and look down at the lifted faces.
+        const cards = this.poker.cardsWorld(seat.seat);
+        const s = this.seatPose('poker', seat.seat);
+        const toSeat = new THREE.Vector3(s.x - cards.x, 0, s.z - cards.z).normalize();
+        const over = cards.clone().addScaledVector(toSeat, 0.34).setY(cards.y + 0.4);
+        pos.lerp(over, pw * 0.9);
+        // Aim a little short of the cards so they sit in the upper half of the screen, above the poker bar.
+        const look = new THREE.Matrix4().lookAt(pos, cards.clone().addScaledVector(toSeat, 0.07).setY(cards.y - 0.03), new THREE.Vector3(0, 1, 0));
+        quat.slerp(new THREE.Quaternion().setFromRotationMatrix(look), pw);
+      }
     }
     const snap = !seat && !this.wasOverview;
     const k = snap ? 1 : 1 - Math.exp(-dt * (this.isOverview(now) || this.wasOverview ? 4.5 : 14));
@@ -493,7 +746,7 @@ export class World {
   }
 
   updatePrompt() {
-    if (this.mySeat() || !this.mine()) { this.setPrompt(null); return; }
+    if (this.mySeat() || !this.mine()) { this.nearSeat = null; this.nearBar = false; this.setPrompt(null); return; }
     const me = this.me;
     let best = null;
     const occupied = new Set([...this.players.values()].filter((p) => p.table).map((p) => `${p.table}:${p.seat}`));
@@ -504,7 +757,14 @@ export class World {
       });
     });
     this.nearSeat = best;
-    this.setPrompt(best ? `Press <kbd>E</kbd> to sit at the ${best.table === 'monopoly' ? 'Monopoly' : 'Poker'} table` : null);
+    this.nearBar = !best && this.inBarZone(me.x, me.z);
+    if (best) { this.setPrompt(`Press <kbd>E</kbd> to sit at the ${best.table === 'monopoly' ? 'Monopoly' : 'Poker'} table`); return; }
+    if (this.nearBar) {
+      const d = this.mine() && this.mine().drink;
+      this.setPrompt(d ? `🍹 <kbd>G</kbd> sip your ${DRINKS[d.type].name.toLowerCase()} · <kbd>X</kbd> put it down on the bar` : '🍸 Press <kbd>E</kbd> for a drink');
+      return;
+    }
+    this.setPrompt(null);
   }
 
   setPrompt(html) {

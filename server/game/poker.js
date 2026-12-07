@@ -36,6 +36,8 @@ class PokerGame {
     this.seq = 0;
     this.events = [];
     this.log = [];
+    /** Called with { handNo, players: [{ id, name, put, won, chips }] } when a hand is decided. */
+    this.onHandEnd = null;
   }
 
   money(n) { return `${n} ${this.currency}`; }
@@ -133,7 +135,7 @@ class PokerGame {
       deck,
       board: [],
       street: 'preflop',
-      players: order.map((s) => ({ id: this.seats[s].id, seat: s, hole: [], bet: 0, total: 0, folded: false, allIn: false, acted: false, last: null })),
+      players: order.map((s) => ({ id: this.seats[s].id, name: this.seats[s].name, seat: s, hole: [], bet: 0, total: 0, folded: false, allIn: false, acted: false, last: null })),
       currentBet: 0,
       minRaise: this.bb,
       dealerSeat: this.dealer,
@@ -280,7 +282,7 @@ class PokerGame {
           fail('Unknown action');
       }
       p.acted = true;
-      this.emit({ t: 'act', seat: p.seat, action: p.last });
+      this.emit({ t: 'act', seat: p.seat, action: p.last, bet: p.bet });
       this.afterAction();
       return { ok: true };
     } catch (e) {
@@ -338,6 +340,30 @@ class PokerGame {
     this.emit({ t: 'win', winners: h.results.winners });
     this.phase = 'showdown';
     this.nextHandAt = this.now() + NEXT_HAND_MS;
+    this.finishHand(new Map([[winner.id, pot]]));
+  }
+
+  /** Report who put what in and who won what (bankrolls and the scoreboard listen). */
+  finishHand(winnings) {
+    if (!this.onHandEnd) return;
+    const h = this.hand;
+    const players = h.players.map((p) => {
+      const s = this.seatOf(p.id);
+      return { id: p.id, name: p.name, put: p.total, won: winnings.get(p.id) || 0, chips: s >= 0 ? this.seats[s].chips : null };
+    });
+    this.onHandEnd({ handNo: h.no, players });
+  }
+
+  /** Chips this player has in the pot of the hand being played (0 between hands). */
+  inPot(id) {
+    if (this.phase !== 'playing' || !this.hand) return 0;
+    const p = this.handPlayer(id);
+    return p ? p.total : 0;
+  }
+
+  seatChips(id) {
+    const s = this.seatOf(id);
+    return s >= 0 ? this.seats[s].chips : null;
   }
 
   showdown() {
@@ -405,6 +431,7 @@ class PokerGame {
     this.emit({ t: 'win', winners: winnersList, showdown: true });
     this.phase = 'showdown';
     this.nextHandAt = this.now() + SHOWDOWN_MS;
+    this.finishHand(winnings);
   }
 
   // ---------- timers ----------

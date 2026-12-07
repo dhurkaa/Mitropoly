@@ -6,6 +6,7 @@ const express = require('express');
 const { Server } = require('socket.io');
 const B = require('./game/board');
 const { RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES } = require('./rooms');
+const { PlayerStore } = require('./store');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = path.join(__dirname, '..');
@@ -41,6 +42,14 @@ const BOARD = {
 };
 
 app.get('/api/config', (_req, res) => res.json({ iceServers: iceServers() }));
+/** A player's recorded poker voice line (the URL carries ?v=version, so it can be cached). */
+app.get('/api/voice/:code/:id/:line', (req, res) => {
+  const room = rooms.get(req.params.code);
+  const clip = room && room.voiceClip(req.params.id, req.params.line);
+  if (!clip) { res.status(404).end(); return; }
+  res.set({ 'Content-Type': clip.type, 'Cache-Control': 'private, max-age=86400' });
+  res.send(clip.buf);
+});
 app.get('/health', (_req, res) => res.json({ ok: true }));
 app.use((err, _req, res, _next) => {
   console.error(err);
@@ -49,7 +58,8 @@ app.use((err, _req, res, _next) => {
 
 const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 512 * 1024, pingInterval: 10000, pingTimeout: 8000 });
-const rooms = new RoomManager(io);
+const store = new PlayerStore({ databaseUrl: process.env.DATABASE_URL, file: process.env.DATA_FILE });
+const rooms = new RoomManager(io, store);
 
 // ---------- Socket helpers ----------
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -167,9 +177,9 @@ io.on('connection', (socket) => {
     socket.volatile.to(room.channel).emit('move', { id: player.id, ...player.transform });
   });
 
-  socket.on('sit', safe(({ table, seat } = {}) => {
+  socket.on('sit', safe(async ({ table, seat } = {}) => {
     const { room, player } = ctx(socket);
-    room.sit(player.id, table, seat);
+    await room.sit(player.id, table, seat);
     room.broadcastRoom();
     room.broadcastPoker();
   }));
@@ -202,9 +212,24 @@ io.on('connection', (socket) => {
   socket.on('poker', safe((payload = {}) => {
     const { room, player } = ctx(socket);
     if (player.table !== 'poker') throw new Error('Sit at the poker table first');
-    const res = room.poker.act(player.id, String(payload.type || ''), payload.data || {});
+    const res = room.pokerAct(player.id, String(payload.type || ''), payload.data || {});
     if (!res.ok) throw new Error(res.error);
     room.broadcastPoker();
+  }));
+
+  socket.on('peek', (on) => {
+    const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
+    if (room) room.setPeek(socket.data.clientId, on);
+  });
+
+  socket.on('drink', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    room.drink(player.id, { op: String(payload.op || ''), type: String(payload.type || '') });
+  }));
+
+  socket.on('voiceLine', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    room.setVoiceLine(player.id, String(payload.line || ''), payload.data === null ? null : payload.data);
   }));
 
   socket.on('emote', (name) => {
@@ -270,4 +295,17 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(PORT, () => console.log(`${B.GAME_TITLE} running on http://localhost:${PORT}`));
+store.init().then(() => {
+  server.listen(PORT, () => console.log(`${B.GAME_TITLE} running on http://localhost:${PORT}`));
+});
+
+// Render (and Ctrl+C) stop the server with a signal: save every seated poker stack first.
+let stopping = false;
+['SIGTERM', 'SIGINT'].forEach((sig) => process.on(sig, async () => {
+  if (stopping) return;
+  stopping = true;
+  const force = setTimeout(() => process.exit(0), 5000);
+  try { await rooms.saveAll(); } catch (err) { console.error('[store] final save failed', err); }
+  clearTimeout(force);
+  process.exit(0);
+}));

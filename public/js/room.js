@@ -134,9 +134,10 @@ export function buildRoom(scene, { low = false } = {}) {
   [-7, 7].forEach((z) => { sconce(-HX + 0.02, z, Math.PI / 2); sconce(HX - 0.02, z, -Math.PI / 2); });
   warm(-9, 2.6, -9.5, 6, 9); warm(9, 2.6, -9.5, 6, 9); warm(-9, 2.6, 9.5, 6, 9); warm(9, 2.6, 9.5, 6, 9);
 
-  // Billiard-style lamp over each table (casts the shadows)
+  // Billiard-style lamp over each table (casts the shadows).
+  // The poker lamp is softer and wider so the felt is evenly lit and card faces don't glare.
   const tableLamp = (cx, cz, wide) => {
-    const spot = new THREE.SpotLight('#ffe0ad', wide ? 26 : 11, 12, wide ? 1.0 : 0.95, 0.9, 1.5);
+    const spot = wide ? new THREE.SpotLight('#ffe6c0', 11, 12, 1.15, 0.75, 1.5) : new THREE.SpotLight('#ffe0ad', 11, 12, 0.95, 0.9, 1.5);
     spot.position.set(cx, 3.6, cz);
     spot.target.position.set(cx, 0, cz);
     spot.castShadow = !low;
@@ -145,6 +146,13 @@ export function buildRoom(scene, { low = false } = {}) {
     spot.shadow.normalBias = 0.02;
     root.add(spot, spot.target);
     lights.spots.push([spot, spot.intensity]);
+    if (wide) {
+      // Soft fill from the whole lamp, no shadows: evens out the edges of the table.
+      const fill = new THREE.PointLight('#ffe6c0', 2.2, 5.5, 1.6);
+      fill.position.set(cx, 2.7, cz);
+      root.add(fill);
+      lights.spots.push([fill, fill.intensity]);
+    }
     const glass = new THREE.MeshStandardMaterial({ color: '#0f5d2d', roughness: 0.25, metalness: 0.3, side: THREE.DoubleSide });
     const glow = new THREE.MeshBasicMaterial({ color: '#fff1cf' });
     const n = wide ? 3 : 1;
@@ -190,15 +198,16 @@ export function buildRoom(scene, { low = false } = {}) {
   // ---------- bar (north wall) ----------
   const barZ = -HZ + 1.9;
   const bx0 = -4, bx1 = 4;
+  // The customers' side faces the room (+z); the bartender works between the counter and the back bar.
   rbox(bx1 - bx0, 1.05, 0.7, 0.03, woodDark, 0, 0.525, barZ, { cast: true });
-  for (let x = bx0 + 0.5; x < bx1; x += 1) rbox(0.8, 0.75, 0.04, 0.01, woodMid, x, 0.55, barZ - 0.36);
+  for (let x = bx0 + 0.5; x < bx1; x += 1) rbox(0.8, 0.75, 0.04, 0.01, woodMid, x, 0.55, barZ + 0.36);
   rbox(bx1 - bx0 + 0.2, 0.06, 0.85, 0.02, new THREE.MeshStandardMaterial({ map: TX.marble(), roughness: 0.15, metalness: 0.1 }), 0, 1.08, barZ, { cast: true });
-  box(bx1 - bx0, 0.05, 0.05, brass, 0, 0.12, barZ - 0.42); // foot rail
-  collide(bx0 - 0.1, bx1 + 0.1, barZ - 0.45, -HZ);
+  box(bx1 - bx0, 0.05, 0.05, brass, 0, 0.12, barZ + 0.42); // foot rail
+  collide(bx0 - 0.1, bx1 + 0.1, -HZ, barZ + 0.38); // counter + everything behind it
   // Stools
   for (let x = bx0 + 0.6; x < bx1; x += 1.2) {
     const s = new THREE.Group();
-    s.position.set(x, 0, barZ - 0.95);
+    s.position.set(x, 0, barZ + 0.95);
     root.add(s);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.75, 10), chrome); pole.position.y = 0.38;
     const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 0.04, 20), chrome); foot.position.y = 0.02;
@@ -508,6 +517,56 @@ export function buildRoom(scene, { low = false } = {}) {
   const exitSign = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.16), new THREE.MeshBasicMaterial({ map: TX.neon('EXIT', '#43a047'), transparent: true, toneMapped: false, color: new THREE.Color(1.6, 1.6, 1.6) }));
   exitSign.position.set(0, 2.6, 0.05); door.add(exitSign);
 
+  // ---------- chalkboard scoreboard (east wall, between the POKER NIGHT poster and the window) ----------
+  const CB = { w: 2.9, h: 1.8, z: -2.95, y: 2.25 };
+  const cb = new THREE.Group();
+  cb.position.set(HX - 0.02, CB.y, CB.z);
+  cb.rotation.y = -Math.PI / 2;
+  root.add(cb);
+  const frameMat = new THREE.MeshStandardMaterial({ map: TX.darkWood([2, 1]), color: '#a0703f', roughness: 0.55 });
+  [[CB.w + 0.24, 0.12, 0, CB.h / 2 + 0.06], [CB.w + 0.24, 0.12, 0, -CB.h / 2 - 0.06], [0.12, CB.h, -CB.w / 2 - 0.06, 0], [0.12, CB.h, CB.w / 2 + 0.06, 0]].forEach(([w, h, x, y]) => {
+    const f = new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.07, 2, 0.02), frameMat);
+    f.position.set(x, y, 0.035);
+    f.castShadow = true;
+    cb.add(f);
+  });
+  const backing = new THREE.Mesh(new THREE.BoxGeometry(CB.w, CB.h, 0.02), M('#1e2321', 1));
+  backing.position.z = 0.012;
+  cb.add(backing);
+  // The slate: world.js draws the chalk scoreboard onto this material's texture.
+  const slateMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95, metalness: 0, envMapIntensity: 0, emissive: '#ffffff', emissiveIntensity: 0.18 });
+  const slate = new THREE.Mesh(new THREE.PlaneGeometry(CB.w, CB.h), slateMat);
+  slate.position.z = 0.024;
+  cb.add(slate);
+  // Ledge with chalk sticks and an eraser.
+  const ledge = new THREE.Mesh(new RoundedBoxGeometry(CB.w + 0.1, 0.035, 0.11, 2, 0.012), frameMat);
+  ledge.position.set(0, -CB.h / 2 - 0.13, 0.07);
+  ledge.castShadow = true;
+  cb.add(ledge);
+  [['#f4f1e8', -1.0, 0.2], ['#f4f1e8', -0.86, -0.3], ['#ffe27a', 0.55, 0.1], ['#ff9ec4', 0.7, -0.15], ['#9fd9ff', 1.1, 0.35]].forEach(([c, x, r]) => {
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0065, x < 0 ? 0.085 : 0.055, 8), M(c, 1));
+    stick.rotation.set(Math.PI / 2, 0, Math.PI / 2 + r);
+    stick.position.set(x, -CB.h / 2 - 0.106, 0.08);
+    cb.add(stick);
+  });
+  const eraser = new THREE.Group();
+  const eTop = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.035, 0.065, 2, 0.01), M('#8d5a32', 0.6));
+  const eFelt = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.018, 0.06), M('#3d3d3d', 1));
+  eFelt.position.y = -0.026;
+  eraser.add(eTop, eFelt);
+  eraser.position.set(-0.25, -CB.h / 2 - 0.068, 0.075);
+  eraser.rotation.y = 0.12;
+  cb.add(eraser);
+  // Picture lamp so the board reads from across the room.
+  const cbLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.6, 12), brass);
+  cbLamp.rotation.z = Math.PI / 2;
+  cbLamp.position.set(0, CB.h / 2 + 0.22, 0.2);
+  cb.add(cbLamp);
+  const cbLight = new THREE.SpotLight('#fff2dc', 6, 5, 0.9, 0.85, 1.5);
+  cbLight.position.set(HX - 0.45, CB.y + CB.h / 2 + 0.2, CB.z);
+  cbLight.target.position.set(HX, CB.y - 0.3, CB.z);
+  root.add(cbLight, cbLight.target);
+
   // ---------- clock (north wall, real time) ----------
   const clock = new THREE.Group();
   clock.position.set(-8.5, 3.55, -HZ + 0.05);
@@ -578,6 +637,15 @@ export function buildRoom(scene, { low = false } = {}) {
     ],
     /** Where ambient sounds come from. */
     sounds: { fire: new THREE.Vector3(0, 0.5, fpZ - 0.4) },
+    /** The bar: where you can order (walk-up zone), where the bartender stands, the counter top. */
+    bar: {
+      zone: { minX: bx0 - 0.2, maxX: bx1 + 0.2, minZ: barZ + 0.35, maxZ: barZ + 2.0 },
+      bartender: new THREE.Vector3(0, 0, barZ - 0.68),
+      counterY: 1.11,
+      counterZ: barZ + 0.2,
+    },
+    /** The chalkboard scoreboard: world.js paints its texture. */
+    chalkboard: { material: slateMat, width: CB.w, height: CB.h, center: new THREE.Vector3(HX - 0.05, CB.y, CB.z) },
     update(dt, t) { animated.forEach((f) => f(dt, t)); },
     /** Re-light the room for a theme (see ROOM_THEMES). */
     setTheme(name) {

@@ -51,10 +51,12 @@ export function unlock() {
 ['pointerdown', 'keydown'].forEach((ev) => window.addEventListener(ev, unlock, { passive: true }));
 
 export function setVolume(channel, v) {
-  context();
+  VOLUME[channel] = v;
+  if (!ctx) return; // applied when the context is created (after the first click)
   const node = channel === 'master' ? master : buses[channel];
   if (node) node.gain.setTargetAtTime(v, ctx.currentTime, 0.05);
 }
+export function getVolume(channel) { return VOLUME[channel] ?? 1; }
 
 function setParam(param, v, t, smooth) {
   if (smooth) param.setTargetAtTime(v, t, smooth);
@@ -73,13 +75,14 @@ export function setPosition(node, p, smooth = 0) {
 
 /**
  * A 3D panner placed at `pos`, routed to a channel.
- * Inverse distance: full volume within `ref` metres, then fades with distance.
+ * Inverse distance (default): full volume within `ref` metres, then fades with distance.
+ * Linear distance: fades from full at `ref` to silent at `max` metres.
  */
-export function panner(pos, { ref = 1.5, rolloff = 1.2, max = 40, channel = 'sfx', model = 'HRTF' } = {}) {
+export function panner(pos, { ref = 1.5, rolloff = 1.2, max = 40, channel = 'sfx', model = 'HRTF', distance = 'inverse' } = {}) {
   const c = context();
   const p = c.createPanner();
   p.panningModel = model;
-  p.distanceModel = 'inverse';
+  p.distanceModel = distance;
   p.refDistance = ref;
   p.rolloffFactor = rolloff;
   p.maxDistance = max;

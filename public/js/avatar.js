@@ -51,6 +51,12 @@ const cached = (key, make) => { if (!geoCache.has(key)) geoCache.set(key, make()
 const mat = (color, rough = 0.8, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, ...extra });
 const lerp = THREE.MathUtils.lerp;
 const clamp = THREE.MathUtils.clamp;
+const ss = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+/** 0 → 1 between a and b, 1 → 0 between c and d. */
+const bump = (x, a, b, c, d) => ss(a, b, x) * (1 - ss(c, d, x));
+
+/** Drink actions and how long they take (seconds). */
+export const DRINK_ACTIONS = { receive: 1.1, sip: 1.6, sipSeated: 2.3, toss: 0.8, putdown: 0.9 };
 
 /** Capsule limb hanging down (-Y) from its pivot. */
 function limb(r, len, material, castShadow = true) {
@@ -144,6 +150,9 @@ export class Avatar {
     this.lookYaw = 0;        // relative to body
     this.lookPitch = 0;
     this.action = null;      // { name, t, dur }
+    this.holding = false;    // a drink in the right hand (standing)
+    this.peeking = false;    // peeking at poker hole cards
+    this.peekW = 0;          // eased 0..1
     this.time = Math.random() * 10;
     this.walkPhase = 0;
     this.blinkAt = 1 + Math.random() * 3;
@@ -603,6 +612,20 @@ export class Avatar {
     // Head counter-rotates the hunch (authored as "positive = lean forward").
     set('neck', -0.28, 0, 0);
     set('head', 0.05, 0, 0);
+    const mixW = (j, x, y, z, w) => { const b = P[j] || [0, 0, 0]; P[j] = [lerp(b[0], x, w), lerp(b[1], y, w), lerp(b[2], z, w)]; };
+
+    // Holding a drink while standing: forearm forward, glass upright in front of the chest.
+    if (this.holding && !this.seated) {
+      set('shR', 0.32, -0.1, 0.14); set('elR', 1.3, -0.2, 0); set('handR', -0.15);
+    }
+    // Peeking at your cards: lean in, one hand cupped over them, the other lifting the corners.
+    if (this.seated && this.peekW > 0.001) {
+      const w = this.peekW;
+      mixW('spine', 0.48, 0, 0, w);
+      mixW('neck', -0.05, 0, 0, w);
+      mixW('shL', 1.2, 0.25, 0.32, w); mixW('elL', 0.5, 0.55, 0, w); mixW('handL', 0.7, 0, 0.3, w);
+      mixW('shR', 1.12, -0.2, -0.22, w); mixW('elR', 0.45, -0.45, 0, w); mixW('handR', -0.45, 0, 0, w);
+    }
 
     // Action overlay
     const a = this.action;
@@ -653,6 +676,43 @@ export class Avatar {
           mix('neck', 0.35, Math.sin(k * 3) * 0.25, 0);
           mix('spine', 0.45, 0, 0);
           break;
+        case 'receive': { // reach out for the glass, bring it in
+          const u = k / a.dur;
+          const w = bump(u, 0, 0.3, 0.55, 0.95);
+          mixW('shR', 1.25, 0, 0.12, w); mixW('elR', 0.3, 0, 0, w);
+          mixW('neck', -0.15, 0, 0, w);
+          break;
+        }
+        case 'sip': { // glass up to the mouth, head back
+          const u = k / a.dur;
+          const up = bump(u, 0, 0.25, 0.75, 1);
+          mixW('shR', 1.45, 0.15, -0.28, up); mixW('elR', 1.95, -0.25, 0, up); mixW('handR', 0.2, 0, 0, up);
+          mixW('neck', -0.6, 0, 0, bump(u, 0.25, 0.4, 0.6, 0.75));
+          break;
+        }
+        case 'sipSeated': { // reach for the glass on the table, drink, put it back
+          const u = k / a.dur;
+          mixW('shR', 1.12, 0, 0.32, bump(u, 0, 0.17, 0.83, 1)); mixW('elR', 0.32, -0.2, 0, bump(u, 0, 0.17, 0.83, 1));
+          const up = bump(u, 0.22, 0.38, 0.62, 0.78);
+          mixW('shR', 1.45, 0.15, -0.28, up); mixW('elR', 1.95, -0.25, 0, up); mixW('handR', 0.2, 0, 0, up);
+          mixW('neck', -0.55, 0, 0, bump(u, 0.36, 0.44, 0.56, 0.64));
+          break;
+        }
+        case 'toss': { // wind up, fling it away
+          const u = k / a.dur;
+          const back = bump(u, 0, 0.2, 0.3, 0.45);
+          const fwd = bump(u, 0.3, 0.45, 0.7, 1);
+          mixW('shR', -0.6, 0, 0.3, back); mixW('elR', 0.6, 0, 0, back);
+          mixW('shR', 1.7, 0, 0.1, fwd); mixW('elR', 0.05, 0, 0, fwd);
+          mixW('spine', 0.45, -0.2, 0, fwd);
+          break;
+        }
+        case 'putdown': { // lean and set it down
+          const u = k / a.dur;
+          const w = bump(u, 0, 0.35, 0.6, 1);
+          mixW('shR', 0.95, 0, 0.1, w); mixW('elR', 0.25, 0, 0, w); mixW('spine', 0.5, 0, 0, w);
+          break;
+        }
         case 'clap': {
           const s = Math.sin(k * 16);
           mix('shL', 1.15, 0, 0.35 + s * 0.22); mix('shR', 1.15, 0, -0.35 - s * 0.22); mix('elL', 0.5, 0.6, 0); mix('elR', 0.5, -0.6, 0);
@@ -669,10 +729,27 @@ export class Avatar {
     return { P, bodyY, bodyRot };
   }
 
+  /**
+   * Where the drink should be right now: `hand` 1 = in the right hand, 0 = at its resting spot
+   * (the table when seated); `tilt` 1 = tipped to the mouth; `lift` 1 = raised to the mouth.
+   */
+  drinkState() {
+    const a = this.action;
+    const u = a ? a.t / a.dur : 0;
+    if (this.seated) {
+      if (a && a.name === 'sipSeated') return { hand: bump(u, 0.14, 0.2, 0.8, 0.86), tilt: bump(u, 0.38, 0.46, 0.56, 0.64), lift: bump(u, 0.22, 0.38, 0.62, 0.78) };
+      return { hand: 0, tilt: 0, lift: 0 };
+    }
+    if (a && a.name === 'sip') return { hand: 1, tilt: bump(u, 0.28, 0.4, 0.6, 0.72), lift: bump(u, 0, 0.25, 0.75, 1) };
+    if (a && a.name === 'receive') return { hand: 1, tilt: 0, lift: 0, receive: u };
+    return { hand: 1, tilt: 0, lift: 0 };
+  }
+
   update(dt) {
     if (!this.j) return;
     this.time += dt;
     const t = this.time;
+    this.peekW += ((this.peeking && this.seated ? 1 : 0) - this.peekW) * Math.min(1, dt * 7);
     if (this.action) {
       this.action.t += dt;
       if (this.action.t >= this.action.dur) this.action = null;

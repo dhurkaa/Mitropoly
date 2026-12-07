@@ -1,0 +1,24 @@
+// Saved poker bankrolls (see server/store.js). Used only when DATABASE_URL is set.
+// The server creates this table on startup if it is missing; `npm run db:push` does the same by hand.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model PokerPlayer {
+  id          String   @id // the player ID kept in the browser
+  keyHash     String // SHA-256 of the player's private key (never the key itself)
+  name        String
+  chips       Int
+  handsPlayed Int      @default(0)
+  handsWon    Int      @default(0)
+  biggestPot  Int      @default(0)
+  totalWon    Int      @default(0) // net result of every hand: negative when down
+  rebuys      Int      @default(0)
+  updatedAt   DateTime @updatedAt
+}

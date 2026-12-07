@@ -1,17 +1,22 @@
 {
   "name": "mitropoly",
   "version": "1.0.0",
-  "description": "3D multiplayer property-trading board game with proximity voice chat",
+  "description": "3D multiplayer Monopoly and Texas Hold'em room with proximity voice chat",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node test/rules.js && node test/simulate.js && node test/poker.js"
+    "test": "node test/rules.js && node test/simulate.js && node test/poker.js && node test/persist.js && node test/scoreboard.js && node test/bets.mjs",
+    "test:browser": "node test/browser.mjs",
+    "db:push": "prisma db push --skip-generate",
+    "postinstall": "prisma generate --no-hints || exit 0"
   },
   "author": "",
   "license": "UNLICENSED",
   "dependencies": {
+    "@prisma/client": "6.19.3",
     "express": "^4.22.3",
+    "prisma": "6.19.3",
     "socket.io": "^4.8.4",
     "three": "^0.170.0"
   },

@@ -677,7 +677,10 @@ export class Hud {
         <p>Hold <kbd>right mouse</kbd> and drag to look around · <kbd>scroll</kbd> to zoom · <kbd>V</kbd> overhead view.</p>
         <p>When anyone rolls the dice, the camera swings over the board so you can watch where the token lands (switch off with 🎥 at the top).</p>
         <p>Monopoly: <kbd>R</kbd> roll · <kbd>B</kbd> buy · <kbd>E</kbd> end turn. Hover a space to see its card.</p>
-        <p>Poker: <kbd>F</kbd> fold · <kbd>C</kbd> check / call. Use the slider or the ½ Pot / Pot buttons to raise.</p>
+        <p>Poker: <kbd>F</kbd> fold · <kbd>C</kbd> check / call. Type an amount in the box and press <kbd>Enter</kbd> to bet or raise (Min / ½ Pot / Pot / Max fill it in). Your cards stay face down: hold <kbd>Space</kbd> to peek. Your chips are saved and follow you to any poker table.</p>
+        <p>The chalkboard next to the poker table keeps score for this lobby (also under 📋 Scoreboard). Record your own “Check / Call / Raise / All-in / Fold / Win” lines under 🎙️ My voice lines or ⚙️.</p>
+        <h4>The bar</h4>
+        <p>Walk up to the bar and press <kbd>E</kbd> for a drink (free). <kbd>G</kbd> takes a sip, <kbd>X</kbd> puts it down (on the bar) or throws it away. Sit at a table and it waits in front of you.</p>
         <h4>Voice</h4>
         <p>Click <b>Join voice</b> and allow your microphone. Voices are positional: people closer to you are louder. <kbd>M</kbd> mutes. Mouths move when people talk!</p>
         <h4>Rules</h4>

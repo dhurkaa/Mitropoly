@@ -2,6 +2,8 @@
 
 const { Game } = require('./game/engine');
 const { PokerGame, POKER_SEATS } = require('./game/poker');
+const { SessionBoard } = require('./session');
+const { publicStats } = require('./store');
 const B = require('./game/board');
 
 const MAX_PLAYERS = 8 + 8; // both tables full
@@ -15,6 +17,24 @@ const EMOTES = ['wave', 'dance', 'laugh', 'facepalm', 'cheer', 'clap'];
 const BLINDS = [[5, 10], [10, 20], [25, 50], [50, 100]];
 const GO_OPTIONS = [100, 200, 300, 400];
 const THEMES = ['classic', 'night', 'casino'];
+const DRINKS = ['beer', 'wine', 'cocktail', 'rakia', 'coffee', 'soda'];
+const DRINK_SIPS = 8;
+const SIP_GAP_MS = 1100;
+/** Where you can order at the bar (room coordinates, a little generous). See room.js. */
+const BAR_ZONE = { minX: -4.6, maxX: 4.6, minZ: -9.6, maxZ: -6.2 };
+const VOICE_LINES = ['check', 'call', 'raise', 'allin', 'fold', 'win'];
+const MAX_VOICE_CHARS = 360 * 1024; // base64 of a ~270 KB clip
+const nearBar = (t) => Boolean(t && t.x >= BAR_ZONE.minX && t.x <= BAR_ZONE.maxX && t.z >= BAR_ZONE.minZ && t.z <= BAR_ZONE.maxZ);
+
+/** "data:audio/webm;codecs=opus;base64,..." -> { type, buf }, or null if it isn't a short audio clip. */
+function parseVoiceClip(data) {
+  if (typeof data !== 'string' || data.length > MAX_VOICE_CHARS) return null;
+  const m = /^data:(audio\/[a-z0-9.+-]+)((?:;[a-z0-9-]+=[a-z0-9.,+-]+)*);base64,([A-Za-z0-9+/]+=*)$/i.exec(data);
+  if (!m) return null;
+  const buf = Buffer.from(m[3], 'base64');
+  if (buf.length < 64) return null;
+  return { type: m[1].toLowerCase() + m[2], buf };
+}
 
 // ---------- avatar schema ----------
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -70,15 +90,25 @@ function sanitizeSettings(s = {}) {
 }
 
 class Room {
-  constructor(code, io, settings) {
+  /**
+   * @param {object} store    PlayerStore: saved poker bankrolls (store.js)
+   * @param {function} [seatedElsewhere]  (id, code) -> true if that lobby still has them at its poker table
+   */
+  constructor(code, io, settings, store, seatedElsewhere = () => false) {
     this.code = code;
     this.io = io;
+    this.store = store;
+    this.seatedElsewhere = seatedElsewhere;
     this.settings = sanitizeSettings(settings);
     this.players = new Map();
     this.hostId = null;
     this.monopoly = null;
     this.poker = new PokerGame({ buyIn: this.settings.buyIn, smallBlind: this.settings.smallBlind, bigBlind: this.settings.bigBlind, currency: B.CURRENCY });
-    this.pokerBank = new Map(); // chips kept when a player stands up
+    this.poker.onHandEnd = (summary) => this.onHandEnd(summary);
+    this.session = new SessionBoard();
+    this.createdAt = Date.now();
+    this.boardKey = '';
+    this.lineSeq = 0;
     this.chat = [];
     this.lastActive = Date.now();
   }
@@ -92,16 +122,29 @@ class Room {
     return [...this.players.values()].map((p) => ({
       id: p.id, name: p.name, avatar: p.avatar, imageVersion: p.imageVersion,
       connected: p.connected, voice: p.voice, table: p.table, seat: p.seat,
+      drink: p.drink ? { type: p.drink.type, sips: p.drink.sips } : null,
+      lines: Object.fromEntries(Object.entries(p.lines || {}).map(([k, v]) => [k, v.v])),
     }));
   }
 
+  /** The session chalkboard: one row per player who has sat at the poker table in this lobby. */
+  scoreboard() {
+    return {
+      since: this.createdAt,
+      rows: this.session.view({ chipsOf: (id) => this.poker.seatChips(id), potOf: (id) => this.poker.inPot(id) }),
+    };
+  }
+
   broadcastRoom() {
+    const scoreboard = this.scoreboard();
+    this.boardKey = JSON.stringify(scoreboard.rows);
     this.io.to(this.channel).emit('room', {
       code: this.code,
       hostId: this.hostId,
       settings: this.settings,
       monopolyStarted: Boolean(this.monopoly),
       players: this.publicPlayers(),
+      scoreboard,
     });
   }
 
@@ -109,11 +152,23 @@ class Room {
     this.io.to(this.channel).emit('monopoly', this.monopoly ? this.monopoly.snapshot() : null);
   }
 
-  /** Poker snapshots are per player (hole cards are private). */
+  /** Poker snapshots are per player (hole cards and your own bankroll stats are private). */
   broadcastPoker() {
     this.players.forEach((p) => {
-      if (p.connected) this.io.to(p.socketId).emit('poker', this.poker.snapshot(p.id));
+      if (p.connected) this.io.to(p.socketId).emit('poker', this.pokerView(p.id));
     });
+    // The chalkboard only changes when a hand ends, someone rebuys or sits: send it with the room data.
+    if (JSON.stringify(this.scoreboard().rows) !== this.boardKey) this.broadcastRoom();
+  }
+
+  pokerView(id) {
+    const view = this.poker.snapshot(id);
+    const rec = this.store.peek(id);
+    if (rec) {
+      const seated = this.poker.seatChips(id);
+      view.me = { ...publicStats(rec), bankroll: seated === null ? rec.chips : seated };
+    }
+    return view;
   }
 
   addPlayer({ clientId, name, avatar, image }, socket) {
@@ -130,7 +185,7 @@ class Room {
       p = {
         id: clientId, socketId: socket.id, name: sanitizeName(name), avatar: sanitizeAvatar(avatar),
         image: sanitizeImage(image) || null, imageVersion: 0, connected: true, voice: false,
-        table: null, seat: null, transform: null,
+        table: null, seat: null, transform: null, drink: null, lines: {}, peeking: false,
       };
       if (p.image) p.imageVersion = 1;
       this.players.set(clientId, p);
@@ -145,7 +200,7 @@ class Room {
     return [...this.players.values()].some((o) => o.table === table && o.seat === seat);
   }
 
-  sit(id, table, seat) {
+  async sit(id, table, seat) {
     const p = this.players.get(id);
     if (!p) throw new Error('Not in this lobby');
     if (!['monopoly', 'poker'].includes(table)) throw new Error('Unknown table');
@@ -154,12 +209,26 @@ class Room {
     if (p.table === table && p.seat === seat) return;
     if (this.seatTaken(table, seat)) throw new Error('Someone is already sitting there');
     if (table === 'monopoly' && this.monopoly) throw new Error('A Monopoly game is running at that table');
-    if (p.table) this.stand(id);
+    if (p.table === 'monopoly' && this.inMonopoly(id)) throw new Error("You're in a Monopoly game. Use Leave to quit it.");
     if (table === 'poker') {
-      const chips = this.pokerBank.has(id) ? this.pokerBank.get(id) : this.settings.buyIn;
+      if (p.sitting) throw new Error('One moment…');
+      // Your saved bankroll comes with you to any poker table, in any lobby.
+      p.sitting = true;
+      let rec;
+      try { rec = await this.store.load(id, p.secret); } finally { p.sitting = false; }
+      if (this.players.get(id) !== p) throw new Error('Not in this lobby');
+      if (p.table === table && p.seat === seat) return;
+      if (this.seatTaken(table, seat)) throw new Error('Someone is already sitting there');
+      const other = this.store.activeLobby(id);
+      if (other && other !== this.code && this.seatedElsewhere(id, other)) throw new Error(`You're already playing poker in lobby ${other}. Stand up there first.`);
+      if (p.table) this.stand(id);
+      const chips = rec ? rec.chips : this.settings.buyIn;
+      if (rec) this.store.update(id, { name: p.name });
+      else this.store.create(id, p.secret, p.name, chips);
       this.poker.sit(id, p.name, seat, chips);
-      this.pokerBank.delete(id);
-    }
+      this.store.setActive(id, this.code);
+      this.session.sit(id, p.name, chips);
+    } else if (p.table) this.stand(id);
     p.table = table;
     p.seat = seat;
   }
@@ -168,12 +237,103 @@ class Room {
     const p = this.players.get(id);
     if (!p || !p.table) return;
     if (p.table === 'monopoly' && this.inMonopoly(id)) throw new Error("You're in a Monopoly game. Use Leave to quit it.");
-    if (p.table === 'poker') {
-      const chips = this.poker.leave(id);
-      this.pokerBank.set(id, chips);
-    }
+    if (p.table === 'poker') this.leavePoker(id);
     p.table = null;
     p.seat = null;
+  }
+
+  /** Off the poker table: chips they put in this hand stay in the pot, the rest is saved. */
+  leavePoker(id) {
+    const p = this.players.get(id);
+    const chips = this.poker.leave(id);
+    this.store.update(id, { chips });
+    if (this.store.activeLobby(id) === this.code) this.store.setActive(id, null);
+    this.session.stand(id, chips);
+    if (p) p.peeking = false;
+  }
+
+  /** Save what's in front of a seated poker player right now (e.g. they lost connection). */
+  savePokerSeat(id) {
+    const chips = this.poker.seatChips(id);
+    if (chips !== null) this.store.update(id, { chips });
+  }
+
+  pokerAct(id, type, data) {
+    const res = this.poker.act(id, type, data);
+    if (res.ok && type === 'rebuy') {
+      const rec = this.store.peek(id);
+      if (rec) this.store.update(id, { rebuys: rec.rebuys + 1, chips: this.poker.seatChips(id) });
+      this.session.rebuy(id, this.poker.buyIn);
+    }
+    return res;
+  }
+
+  /** A hand was decided: update everyone's saved bankroll and stats, and the session board. */
+  onHandEnd(summary) {
+    summary.players.forEach((pl) => {
+      const rec = this.store.peek(pl.id);
+      if (!rec) return;
+      const patch = { handsPlayed: rec.handsPlayed + 1, totalWon: rec.totalWon + pl.won - pl.put };
+      if (pl.won > 0) { patch.handsWon = rec.handsWon + 1; patch.biggestPot = Math.max(rec.biggestPot, pl.won); }
+      if (pl.chips !== null) patch.chips = pl.chips; // players who left were saved when they stood up
+      this.store.update(pl.id, patch);
+    });
+    this.session.handEnd(summary);
+  }
+
+  // ---------- drinks (cosmetic, free) ----------
+  drink(id, { op, type } = {}) {
+    const p = this.players.get(id);
+    if (!p) throw new Error('Not in this lobby');
+    let mode;
+    if (op === 'get') {
+      if (!DRINKS.includes(type)) throw new Error('The bartender has never heard of that one');
+      if (p.drink) throw new Error('One drink at a time. Press X to put yours down first.');
+      if (p.table || (p.transform && !nearBar(p.transform))) throw new Error('Walk up to the bar first');
+      p.drink = { type, sips: DRINK_SIPS };
+    } else if (op === 'sip') {
+      if (!p.drink) throw new Error('Get a drink at the bar first');
+      if (p.drink.sips <= 0) throw new Error('Your glass is empty. Press X to put it down.');
+      const now = Date.now();
+      if (now - (p.lastSip || 0) < SIP_GAP_MS) return;
+      p.lastSip = now;
+      p.drink.sips -= 1;
+    } else if (op === 'drop') {
+      if (!p.drink) return;
+      type = p.drink.type;
+      mode = !p.table && nearBar(p.transform) ? 'bar' : 'toss';
+      p.drink = null;
+    } else throw new Error('Unknown drink action');
+    this.io.to(this.channel).emit('drinkFx', { id, op, type: type || p.drink.type, mode });
+    this.broadcastRoom();
+  }
+
+  // ---------- poker voice lines ----------
+  setVoiceLine(id, line, data) {
+    const p = this.players.get(id);
+    if (!p) throw new Error('Not in this lobby');
+    if (!VOICE_LINES.includes(line)) throw new Error('Unknown voice line');
+    if (data === null) delete p.lines[line];
+    else {
+      const clip = parseVoiceClip(data);
+      if (!clip) throw new Error('Voice lines must be short audio clips (under 270 KB)');
+      p.lines[line] = { ...clip, v: ++this.lineSeq };
+    }
+    this.broadcastRoom();
+  }
+
+  voiceClip(id, line) {
+    const p = this.players.get(id);
+    return (p && p.lines && p.lines[line]) || null;
+  }
+
+  /** Peeking at your hole cards: only "on/off" is shared, never the cards. */
+  setPeek(id, on) {
+    const p = this.players.get(id);
+    on = Boolean(on) && Boolean(p && p.table === 'poker');
+    if (!p || p.peeking === on) return;
+    p.peeking = on;
+    this.io.to(this.channel).emit('peek', { id, on });
   }
 
   startMonopoly(id) {
@@ -206,6 +366,7 @@ class Room {
     if (!p) return;
     p.connected = false;
     p.voice = false;
+    if (p.table === 'poker') { this.savePokerSeat(id); this.setPeek(id, false); }
     this.poker.setConnected(id, false);
     this.lastActive = Date.now();
     if (p.removeTimer) clearTimeout(p.removeTimer);
@@ -221,10 +382,9 @@ class Room {
     const p = this.players.get(id);
     if (!p) return;
     if (p.removeTimer) clearTimeout(p.removeTimer);
-    if (p.table === 'poker') this.poker.leave(id);
+    if (p.table === 'poker') this.leavePoker(id);
     if (this.monopoly) this.monopoly.removePlayer(id);
     this.players.delete(id);
-    this.pokerBank.delete(id);
     this.io.to(this.channel).emit('playerLeft', { id });
     this.reassignHost();
     this.broadcastRoom();
@@ -243,8 +403,9 @@ class Room {
 }
 
 class RoomManager {
-  constructor(io) {
+  constructor(io, store) {
     this.io = io;
+    this.store = store;
     this.rooms = new Map();
     setInterval(() => this.tick(), 1000).unref();
   }
@@ -258,7 +419,11 @@ class RoomManager {
   }
 
   create(settings) {
-    const room = new Room(this.newCode(), this.io, settings);
+    const room = new Room(this.newCode(), this.io, settings, this.store, (id, code) => {
+      const other = this.rooms.get(code);
+      const p = other && other.players.get(id);
+      return Boolean(p && p.table === 'poker');
+    });
     this.rooms.set(room.code, room);
     return room;
   }
@@ -273,6 +438,20 @@ class RoomManager {
       if (room.isEmpty() && now - room.lastActive > EMPTY_ROOM_TTL_MS) this.rooms.delete(room.code);
     }
   }
+
+  /**
+   * The server is stopping: hands in progress will never finish, so everyone seated at a poker
+   * table keeps their stack plus what they had put into the pot.
+   */
+  async saveAll() {
+    for (const room of this.rooms.values()) {
+      room.players.forEach((p) => {
+        const chips = p.table === 'poker' ? room.poker.seatChips(p.id) : null;
+        if (chips !== null) room.store.update(p.id, { chips: chips + room.poker.inPot(p.id) });
+      });
+    }
+    await this.store.close();
+  }
 }
 
-module.exports = { RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES };
+module.exports = { Room, RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES, DRINKS, VOICE_LINES, BAR_ZONE };
