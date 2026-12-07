@@ -1,60 +1,364 @@
-/** Tiny synthesized sound effects — no audio files needed. */
-let ctx = null;
-let enabled = true;
+/**
+ * Every sound in the game, synthesized in code (no audio files).
+ *
+ *   play(name, { at, gain, delay, ...params })  – a one-shot effect; `at` places it in 3D
+ *   say(text, { getPos, pitch })                – gibberish character voice on the voice-over channel
+ *   startFire(pos)                              – looping fireplace roar + random crackles
+ */
+import * as A from './audio.js';
 
-function ac() {
-  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-  if (ctx.state === 'suspended') ctx.resume();
-  return ctx;
+let enabled = true;
+const warned = new Set();
+/** Sounds never break the game, but say once in the console when one fails. */
+function warn(name, err) {
+  if (warned.has(name)) return;
+  warned.add(name);
+  console.warn(`[sfx] ${name} failed:`, err);
+}
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+// ---------------- noise buffers ----------------
+let whiteBuf = null;
+let brownBuf = null;
+function white(c) {
+  if (!whiteBuf) {
+    whiteBuf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
+    const d = whiteBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  return whiteBuf;
+}
+function brown(c) {
+  if (!brownBuf) {
+    brownBuf = c.createBuffer(1, c.sampleRate * 4, c.sampleRate);
+    const d = brownBuf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < d.length; i++) {
+      last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+      d[i] = last * 3.5;
+    }
+  }
+  return brownBuf;
 }
 
-function tone(freq, dur, { type = 'sine', gain = 0.12, at = 0, slide = 0 } = {}) {
-  const a = ac();
-  const t = a.currentTime + at;
-  const o = a.createOscillator();
-  const g = a.createGain();
+// ---------------- building blocks ----------------
+/** Percussive envelope: fast attack, exponential decay. */
+function env(c, dest, t, { attack = 0.002, dur, gain }) {
+  const g = c.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(Math.max(gain, 0.0002), t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + attack + dur);
+  g.connect(dest);
+  return g;
+}
+
+function tone(c, dest, t, { f, f2, type = 'sine', dur = 0.1, gain = 0.2, attack = 0.002 }) {
+  const o = c.createOscillator();
   o.type = type;
-  o.frequency.setValueAtTime(freq, t);
-  if (slide) o.frequency.exponentialRampToValueAtTime(freq * slide, t + dur);
-  g.gain.setValueAtTime(gain, t);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g).connect(a.destination);
+  o.frequency.setValueAtTime(f, t);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + attack + dur);
+  o.connect(env(c, dest, t, { attack, dur, gain }));
+  o.start(t);
+  o.stop(t + attack + dur + 0.03);
+  return attack + dur;
+}
+
+function hiss(c, dest, t, { dur = 0.05, gain = 0.2, type = 'bandpass', f = 2000, f2, q = 1, attack = 0.001 }) {
+  const s = c.createBufferSource();
+  s.buffer = white(c);
+  s.loop = true;
+  const fl = c.createBiquadFilter();
+  fl.type = type;
+  fl.frequency.setValueAtTime(f, t);
+  fl.Q.value = q;
+  if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t + attack + dur);
+  s.connect(fl).connect(env(c, dest, t, { attack, dur, gain }));
+  s.start(t, Math.random() * 1.5);
+  s.stop(t + attack + dur + 0.03);
+  return attack + dur;
+}
+
+/** Wood creak: a stick-slip sawtooth with a wandering pitch and a stuttering amplitude. */
+function creak(c, dest, t, { dur = 0.35, gain = 0.1, f = rnd(130, 230) }) {
+  const o = c.createOscillator();
+  o.type = 'sawtooth';
+  const pitch = new Float32Array(24);
+  let v = f;
+  for (let i = 0; i < pitch.length; i++) { v *= 0.97 + Math.random() * 0.07; pitch[i] = v; }
+  o.frequency.setValueCurveAtTime(pitch, t, dur);
+  const bp = c.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = rnd(900, 1500);
+  bp.Q.value = 5;
+  const g = c.createGain();
+  g.gain.value = 0;
+  const amp = new Float32Array(32);
+  for (let i = 0; i < amp.length; i++) amp[i] = gain * (0.3 + Math.random() * 0.7) * Math.sin((Math.PI * i) / (amp.length - 1));
+  g.gain.setValueCurveAtTime(amp, t, dur);
+  o.connect(bp).connect(g).connect(dest);
   o.start(t);
   o.stop(t + dur + 0.02);
+  return dur;
 }
 
-function noise(dur, at = 0, gain = 0.15) {
-  const a = ac();
-  const len = Math.floor(a.sampleRate * dur);
-  const buf = a.createBuffer(1, len, a.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-  const src = a.createBufferSource();
-  src.buffer = buf;
-  const f = a.createBiquadFilter();
-  f.type = 'bandpass';
-  f.frequency.value = 2500;
-  const g = a.createGain();
-  g.gain.value = gain;
-  src.connect(f).connect(g).connect(a.destination);
-  src.start(a.currentTime + at);
-}
-
+// ---------------- the sounds ----------------
+// Each takes (context, destination, start time, params) and returns its length in seconds.
 const SOUNDS = {
-  dice: () => { for (let i = 0; i < 6; i++) noise(0.05, i * 0.11, 0.18); },
-  coin: () => { tone(988, 0.08, { type: 'square', gain: 0.05 }); tone(1319, 0.25, { type: 'square', gain: 0.05, at: 0.08 }); },
-  pay: () => { tone(520, 0.12, { type: 'triangle', at: 0 }); tone(390, 0.2, { type: 'triangle', at: 0.1 }); },
-  turn: () => { tone(660, 0.12, { at: 0 }); tone(880, 0.12, { at: 0.12 }); tone(1100, 0.25, { at: 0.24 }); },
-  card: () => tone(300, 0.35, { type: 'sawtooth', gain: 0.04, slide: 2.5 }),
-  jail: () => { tone(220, 0.25, { type: 'square', gain: 0.06 }); tone(165, 0.4, { type: 'square', gain: 0.06, at: 0.25 }); },
-  build: () => { tone(400, 0.06, { type: 'square', gain: 0.05 }); tone(600, 0.06, { type: 'square', gain: 0.05, at: 0.08 }); },
-  win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.3, { type: 'triangle', at: i * 0.15, gain: 0.1 })),
-  click: () => tone(800, 0.04, { gain: 0.04 }),
+  /** One foot contact. surface: 'wood' | 'rug'; run: louder and sharper. */
+  step(c, d, t, o) {
+    const v = (o.run ? 1.55 : 1) * rnd(0.8, 1.1);
+    if (o.surface === 'rug') {
+      hiss(c, d, t, { type: 'lowpass', f: 420, q: 0.7, attack: 0.012, dur: 0.09, gain: 0.2 * v });
+      tone(c, d, t, { f: 75, f2: 50, dur: 0.07, gain: 0.1 * v });
+      return 0.15;
+    }
+    tone(c, d, t, { f: rnd(85, 110), f2: 50, dur: 0.09, gain: 0.4 * v }); // thump
+    hiss(c, d, t, { type: 'lowpass', f: 700, dur: 0.05, gain: 0.22 * v }); // sole on board
+    hiss(c, d, t, { type: 'bandpass', f: rnd(250, 380), q: 8, dur: 0.06, gain: 0.16 * v }); // board resonance
+    hiss(c, d, t + 0.004, { type: 'highpass', f: 3500, dur: 0.014, gain: (o.run ? 0.1 : 0.06) * v }); // click
+    if (Math.random() < (o.run ? 0.04 : 0.08)) creak(c, d, t + 0.03, { gain: 0.05 * v, dur: rnd(0.2, 0.35) });
+    return 0.45;
+  },
+
+  /** Landing after a jump. air: seconds in the air. */
+  land(c, d, t, o) {
+    const v = Math.min(1.5, 0.75 + (o.air || 0.4));
+    if (o.surface === 'rug') {
+      hiss(c, d, t, { type: 'lowpass', f: 350, attack: 0.008, dur: 0.14, gain: 0.32 * v });
+      tone(c, d, t, { f: 62, f2: 40, dur: 0.12, gain: 0.3 * v });
+      return 0.3;
+    }
+    tone(c, d, t, { f: 80, f2: 42, dur: 0.16, gain: 0.7 * v });
+    hiss(c, d, t, { type: 'lowpass', f: 600, dur: 0.1, gain: 0.38 * v });
+    hiss(c, d, t, { type: 'bandpass', f: 300, q: 6, dur: 0.08, gain: 0.22 * v });
+    if (Math.random() < 0.3) creak(c, d, t + 0.06, { gain: 0.06, dur: 0.3 });
+    return 0.6;
+  },
+
+  /** A wooden chair taking (or losing) someone's weight. up: standing up. */
+  chair(c, d, t, o) {
+    tone(c, d, t, { f: 160, f2: 110, dur: 0.07, gain: 0.25 });
+    hiss(c, d, t, { type: 'bandpass', f: 420, q: 5, dur: 0.06, gain: 0.2 });
+    creak(c, d, t + 0.05, { dur: rnd(0.3, 0.5), gain: 0.12, f: o.up ? rnd(190, 260) : rnd(130, 180) });
+    if (o.up) hiss(c, d, t + 0.02, { type: 'bandpass', f: 700, f2: 450, q: 3, attack: 0.03, dur: 0.22, gain: 0.1 }); // scrape back
+    else creak(c, d, t + 0.4, { dur: 0.2, gain: 0.06 }); // settle
+    return 0.8;
+  },
+
+  /** Dice knocking together in a cupped hand. */
+  diceRattle(c, d, t) {
+    for (let i = 0; i < 3; i++) {
+      const tt = t + rnd(0, 0.07);
+      tone(c, d, tt, { f: rnd(1800, 3200), dur: 0.02, gain: 0.06 });
+      hiss(c, d, tt, { type: 'highpass', f: 3000, dur: 0.012, gain: 0.07 });
+    }
+    return 0.15;
+  },
+
+  /** A die hitting the board. strength 0..1 (bounces get weaker). */
+  diceHit(c, d, t, o) {
+    const s = o.strength ?? 1;
+    tone(c, d, t, { type: 'triangle', f: rnd(650, 900), f2: rnd(480, 600), dur: 0.05, gain: 0.22 * s });
+    hiss(c, d, t, { type: 'bandpass', f: rnd(2200, 3200), q: 1.5, dur: 0.025, gain: 0.28 * s });
+    tone(c, d, t, { f: 170, f2: 120, dur: 0.06, gain: 0.16 * s }); // board thunk
+    return 0.2;
+  },
+
+  /** A token hopping onto a space. big: a long jump (e.g. to Jail). */
+  tokenTap(c, d, t, o) {
+    tone(c, d, t, { type: 'triangle', f: rnd(1100, 1500) * (o.big ? 0.6 : 1), dur: 0.03, gain: o.big ? 0.14 : 0.07 });
+    hiss(c, d, t, { type: 'highpass', f: 2500, dur: 0.01, gain: 0.05 });
+    if (o.big) tone(c, d, t, { f: 200, f2: 130, dur: 0.08, gain: 0.2 });
+    return 0.15;
+  },
+
+  /** Clay poker chips clacking. count: how many. */
+  chips(c, d, t, o) {
+    const n = Math.max(1, Math.min(12, o.count || 3));
+    let tt = t;
+    for (let i = 0; i < n; i++) {
+      const f = rnd(3000, 4600);
+      tone(c, d, tt, { f, dur: 0.035, gain: 0.06 });
+      tone(c, d, tt, { f: f * 2.3, dur: 0.02, gain: 0.025 });
+      hiss(c, d, tt, { type: 'highpass', f: 5000, dur: 0.008, gain: 0.05 });
+      tt += rnd(0.03, 0.055);
+    }
+    return tt - t + 0.1;
+  },
+
+  /** A card sliding across felt and landing. */
+  deal(c, d, t) {
+    hiss(c, d, t, { type: 'bandpass', f: 1500, f2: 4500, q: 1.1, attack: 0.025, dur: 0.09, gain: 0.16 });
+    hiss(c, d, t + 0.11, { type: 'highpass', f: 2500, dur: 0.012, gain: 0.07 });
+    tone(c, d, t + 0.11, { f: 260, dur: 0.03, gain: 0.04 });
+    return 0.2;
+  },
+
+  /** Two knuckle taps on the table (a poker check). */
+  knock(c, d, t) {
+    [0, 0.13].forEach((k) => {
+      tone(c, d, t + k, { f: 190, f2: 130, dur: 0.06, gain: 0.3 });
+      hiss(c, d, t + k, { type: 'lowpass', f: 900, dur: 0.03, gain: 0.2 });
+    });
+    return 0.3;
+  },
+
+  // ---- interface cues ----
+  coin(c, d, t) { tone(c, d, t, { type: 'square', f: 988, dur: 0.08, gain: 0.05 }); return tone(c, d, t + 0.08, { type: 'square', f: 1319, dur: 0.25, gain: 0.05 }) + 0.08; },
+  pay(c, d, t) { tone(c, d, t, { type: 'triangle', f: 520, dur: 0.12, gain: 0.12 }); return tone(c, d, t + 0.1, { type: 'triangle', f: 390, dur: 0.2, gain: 0.12 }) + 0.1; },
+  turn(c, d, t) { [660, 880, 1100].forEach((f, i) => tone(c, d, t + i * 0.12, { f, dur: i === 2 ? 0.25 : 0.12, gain: 0.12 })); return 0.5; },
+  card(c, d, t) { return tone(c, d, t, { type: 'sawtooth', f: 300, f2: 750, dur: 0.35, gain: 0.04 }); },
+  jail(c, d, t) { tone(c, d, t, { type: 'square', f: 220, dur: 0.25, gain: 0.06 }); return tone(c, d, t + 0.25, { type: 'square', f: 165, dur: 0.4, gain: 0.06 }) + 0.25; },
+  build(c, d, t) { tone(c, d, t, { type: 'square', f: 400, dur: 0.06, gain: 0.05 }); return tone(c, d, t + 0.08, { type: 'square', f: 600, dur: 0.06, gain: 0.05 }) + 0.08; },
+  win(c, d, t) { [523, 659, 784, 1047].forEach((f, i) => tone(c, d, t + i * 0.15, { type: 'triangle', f, dur: 0.3, gain: 0.1 })); return 0.8; },
+  click(c, d, t) { return tone(c, d, t, { f: 800, dur: 0.04, gain: 0.04 }); },
 };
 
-export function play(name) {
-  if (!enabled) return;
-  try { SOUNDS[name] && SOUNDS[name](); } catch { /* audio not ready */ }
+/**
+ * Play a sound effect. With `at` ({x,y,z}) it comes from that point in the room;
+ * without it, it plays straight to the ears (interface cues). Returns its length in seconds.
+ */
+export function play(name, opts = {}) {
+  const fn = SOUNDS[name];
+  if (!enabled || !fn || !A.running()) return 0;
+  try {
+    const c = A.context();
+    const delay = opts.delay || 0;
+    const t = c.currentTime + 0.005 + delay;
+    const p = opts.at ? A.panner(opts.at, opts) : null;
+    const out = c.createGain();
+    out.gain.value = opts.gain ?? 1;
+    out.connect(p || A.bus('sfx'));
+    const dur = fn(c, out, t, opts) || 1;
+    setTimeout(() => { out.disconnect(); if (p) p.disconnect(); }, (dur + delay) * 1000 + 400);
+    return dur;
+  } catch (err) { warn(name, err); return 0; }
 }
+
+// ---------------- voice-over: gibberish character voices ----------------
+// A sawtooth "vocal cord" through two formant filters; each syllable of the text picks
+// the formants of its vowel, so "Mine!" and "Oh no!" sound different.
+const VOWELS = { a: [800, 1200], e: [450, 2000], i: [320, 2500], o: [520, 900], u: [360, 850], y: [320, 2400] };
+
+/**
+ * Say a line in a character's voice. getPos() is polled each frame so the voice follows
+ * the speaker's head. Returns the length in seconds (0 if audio isn't running).
+ */
+export function say(text, { getPos, pitch = 160, gain = 1 } = {}) {
+  if (!enabled || !A.running()) return 0;
+  try {
+    const c = A.context();
+    const syl = [];
+    String(text).toLowerCase().split(/\s+/).filter(Boolean).forEach((word, wi) => {
+      const groups = word.match(/[aeiouy]+/g) || ['a'];
+      groups.forEach((g, gi) => syl.push({ v: g[0], gap: gi === 0 && wi > 0, stress: gi === 0 }));
+      if (/[!?]$/.test(word)) syl[syl.length - 1].mark = word.endsWith('?') ? 'q' : 'e';
+    });
+    if (!syl.length) return 0;
+
+    const t0 = c.currentTime + 0.03;
+    const p = A.panner(getPos ? getPos() : null, { channel: 'vo', ref: 1.6, rolloff: 1.1 });
+    const out = c.createGain();
+    out.gain.value = 0.45 * gain;
+    out.connect(p);
+
+    const src = c.createOscillator();
+    src.type = 'sawtooth';
+    src.frequency.setValueAtTime(pitch, t0);
+    const vib = c.createOscillator();
+    vib.frequency.value = 5.5;
+    const vibAmt = c.createGain();
+    vibAmt.gain.value = pitch * 0.02;
+    vib.connect(vibAmt).connect(src.frequency);
+
+    const amp = c.createGain();
+    amp.gain.value = 0;
+    const f1 = c.createBiquadFilter(); f1.type = 'bandpass'; f1.Q.value = 6;
+    const f2 = c.createBiquadFilter(); f2.type = 'bandpass'; f2.Q.value = 8;
+    const f2g = c.createGain(); f2g.gain.value = 0.6;
+    const body = c.createBiquadFilter(); body.type = 'lowpass'; body.frequency.value = pitch * 3;
+    const bodyg = c.createGain(); bodyg.gain.value = 0.25;
+    src.connect(f1).connect(amp);
+    src.connect(f2).connect(f2g).connect(amp);
+    src.connect(body).connect(bodyg).connect(amp);
+    amp.connect(out);
+
+    let t = t0;
+    syl.forEach((s) => {
+      if (s.gap) t += 0.06;
+      const dur = s.stress ? rnd(0.12, 0.17) : rnd(0.08, 0.12);
+      const [F1, F2] = VOWELS[s.v] || VOWELS.a;
+      const f0 = pitch * (s.stress ? 1.08 : 0.97) * rnd(0.94, 1.06) * (s.mark === 'e' ? 1.25 : 1);
+      src.frequency.setTargetAtTime(f0, t, 0.02);
+      if (s.mark === 'q') src.frequency.setTargetAtTime(f0 * 1.35, t + dur * 0.4, 0.04);
+      f1.frequency.setTargetAtTime(F1, t, 0.015);
+      f2.frequency.setTargetAtTime(F2, t, 0.015);
+      amp.gain.setTargetAtTime(1, t, 0.012);
+      amp.gain.setTargetAtTime(0, t + dur * 0.75, 0.025);
+      hiss(c, out, t, { type: 'highpass', f: rnd(2500, 5000), dur: 0.02, gain: 0.12 }); // consonant
+      t += dur;
+    });
+    const total = t - t0 + 0.15;
+    src.start(t0); vib.start(t0);
+    src.stop(t0 + total); vib.stop(t0 + total);
+    if (getPos) A.track(p, getPos, total + 0.2);
+    setTimeout(() => { out.disconnect(); p.disconnect(); }, total * 1000 + 500);
+    return total;
+  } catch (err) { warn('say', err); return 0; }
+}
+
+// ---------------- ambience ----------------
+/** The fireplace: a low breathing roar, an airy hiss, and random crackles and pops. */
+export function startFire(pos) {
+  const st = { started: false, stopped: false, out: null, nodes: [] };
+  const begin = (c) => {
+    const p = A.panner(pos, { ref: 2, rolloff: 1.4 });
+    st.out = c.createGain();
+    st.out.connect(p);
+    st.panner = p;
+    const roar = c.createBufferSource();
+    roar.buffer = brown(c);
+    roar.loop = true;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 320;
+    const rg = c.createGain(); rg.gain.value = 0.3;
+    const lfo = c.createOscillator(); lfo.frequency.value = 0.23;
+    const lfoAmt = c.createGain(); lfoAmt.gain.value = 0.1;
+    lfo.connect(lfoAmt).connect(rg.gain);
+    roar.connect(lp).connect(rg).connect(st.out);
+    const air = c.createBufferSource();
+    air.buffer = white(c);
+    air.loop = true;
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2400; bp.Q.value = 0.6;
+    const ag = c.createGain(); ag.gain.value = 0.018;
+    air.connect(bp).connect(ag).connect(st.out);
+    roar.start(); air.start(); lfo.start();
+    st.nodes = [roar, air, lfo];
+  };
+  const tick = () => {
+    if (st.stopped || !A.running()) return;
+    const c = A.context();
+    if (!st.started) { begin(c); st.started = true; }
+    st.out.gain.setTargetAtTime(enabled ? 1 : 0, c.currentTime, 0.1);
+    if (!enabled) return;
+    const n = Math.random() < 0.7 ? 1 + Math.floor(Math.random() * 3) : 0;
+    for (let i = 0; i < n; i++) {
+      const tt = c.currentTime + 0.02 + Math.random() * 0.15;
+      const big = Math.random() < 0.12;
+      hiss(c, st.out, tt, { type: 'highpass', f: rnd(1200, 4000), q: 0.8, dur: big ? rnd(0.01, 0.03) : rnd(0.002, 0.012), gain: big ? rnd(0.3, 0.5) : rnd(0.06, 0.25) });
+      if (big) tone(c, st.out, tt, { f: rnd(90, 140), f2: 60, dur: 0.05, gain: 0.14 });
+    }
+  };
+  const timer = setInterval(tick, 150);
+  return {
+    stop() {
+      st.stopped = true;
+      clearInterval(timer);
+      st.nodes.forEach((n) => { try { n.stop(); } catch { /* already stopped */ } });
+      if (st.out) st.out.disconnect();
+      if (st.panner) st.panner.disconnect();
+    },
+  };
+}
+
 export function setEnabled(on) { enabled = on; }
-export function unlockAudio() { try { ac(); } catch { /* ignore */ } }
+export function unlockAudio() { A.unlock(); }

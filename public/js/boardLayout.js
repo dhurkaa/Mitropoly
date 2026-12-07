@@ -140,7 +140,7 @@ export function paintBoard(canvas, board) {
   const ctx = canvas.getContext('2d');
   const M = (n) => `${n} ${board.currency}`.toUpperCase();
 
-  ctx.fillStyle = '#cfe8d4';
+  ctx.fillStyle = '#bfdcc5';
   ctx.fillRect(0, 0, TEX, TEX);
 
   // Center

@@ -1,0 +1,123 @@
+/**
+ * Shared audio system: one AudioContext for the whole game.
+ *
+ *   sources ─► [panner] ─► channel bus (sfx | vo | voice) ─► limiter ─► master ─► speakers
+ *
+ * The listener follows the local player's head every frame (update()), and sources can be
+ * "tracked" so their panner keeps following a moving object (e.g. a voice-over at a head).
+ */
+let ctx = null;
+let limiter = null;
+let master = null;
+const buses = {};
+const tracked = new Set(); // { panner, getPos, until }
+const VOLUME = { master: 0.9, sfx: 0.85, vo: 0.9, voice: 1 };
+
+export function context() {
+  if (!ctx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    ctx = new AC();
+    limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -12;
+    limiter.knee.value = 10;
+    limiter.ratio.value = 6;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.2;
+    master = ctx.createGain();
+    master.gain.value = VOLUME.master;
+    limiter.connect(master).connect(ctx.destination);
+    ['sfx', 'vo', 'voice'].forEach((name) => {
+      const g = ctx.createGain();
+      g.gain.value = VOLUME[name];
+      g.connect(limiter);
+      buses[name] = g;
+    });
+  }
+  return ctx;
+}
+
+/** The input node of a channel: 'sfx', 'vo' (voice-over) or 'voice' (voice chat). */
+export function bus(name) { context(); return buses[name] || buses.sfx; }
+
+export function running() { return Boolean(ctx && ctx.state === 'running'); }
+
+/** Browsers only start audio after a user gesture. */
+export function unlock() {
+  try {
+    const c = context();
+    if (c.state === 'suspended') c.resume();
+  } catch { /* no audio */ }
+}
+['pointerdown', 'keydown'].forEach((ev) => window.addEventListener(ev, unlock, { passive: true }));
+
+export function setVolume(channel, v) {
+  context();
+  const node = channel === 'master' ? master : buses[channel];
+  if (node) node.gain.setTargetAtTime(v, ctx.currentTime, 0.05);
+}
+
+function setParam(param, v, t, smooth) {
+  if (smooth) param.setTargetAtTime(v, t, smooth);
+  else param.setValueAtTime(v, t);
+}
+
+export function setPosition(node, p, smooth = 0) {
+  if (!ctx || !p) return;
+  const t = ctx.currentTime;
+  if (node.positionX) {
+    setParam(node.positionX, p.x, t, smooth);
+    setParam(node.positionY, p.y, t, smooth);
+    setParam(node.positionZ, p.z, t, smooth);
+  } else node.setPosition(p.x, p.y, p.z);
+}
+
+/**
+ * A 3D panner placed at `pos`, routed to a channel.
+ * Inverse distance: full volume within `ref` metres, then fades with distance.
+ */
+export function panner(pos, { ref = 1.5, rolloff = 1.2, max = 40, channel = 'sfx', model = 'HRTF' } = {}) {
+  const c = context();
+  const p = c.createPanner();
+  p.panningModel = model;
+  p.distanceModel = 'inverse';
+  p.refDistance = ref;
+  p.rolloffFactor = rolloff;
+  p.maxDistance = max;
+  setPosition(p, pos);
+  p.connect(bus(channel));
+  return p;
+}
+
+/** Keep a panner glued to a moving object until `seconds` from now. */
+export function track(node, getPos, seconds) {
+  if (!ctx) return;
+  const entry = { node, getPos, until: ctx.currentTime + seconds };
+  tracked.add(entry);
+}
+
+/** Every frame: move the listener to the player's head, and tracked sources to their objects. */
+export function update(pose) {
+  if (!ctx || !pose) return;
+  const L = ctx.listener;
+  const t = ctx.currentTime;
+  const { pos, fwd, up } = pose;
+  if (L.positionX) {
+    L.positionX.setTargetAtTime(pos.x, t, 0.02);
+    L.positionY.setTargetAtTime(pos.y, t, 0.02);
+    L.positionZ.setTargetAtTime(pos.z, t, 0.02);
+    L.forwardX.setTargetAtTime(fwd.x, t, 0.02);
+    L.forwardY.setTargetAtTime(fwd.y, t, 0.02);
+    L.forwardZ.setTargetAtTime(fwd.z, t, 0.02);
+    L.upX.setTargetAtTime(up.x, t, 0.02);
+    L.upY.setTargetAtTime(up.y, t, 0.02);
+    L.upZ.setTargetAtTime(up.z, t, 0.02);
+  } else {
+    L.setPosition(pos.x, pos.y, pos.z);
+    L.setOrientation(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
+  }
+  tracked.forEach((e) => {
+    if (t > e.until) { tracked.delete(e); return; }
+    const p = e.getPos();
+    if (p) setPosition(e.node, p, 0.03);
+  });
+}

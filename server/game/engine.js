@@ -44,6 +44,7 @@ class Game {
     if (players.length < 2 || players.length > 8) fail('Need 2–8 players');
     this.rng = opts.rng || Math.random;
     this.now = opts.now || Date.now;
+    const startingCash = opts.startingCash || B.STARTING_CASH;
     this.seq = 0;
 
     this.players = players.map((p) => ({
@@ -51,7 +52,7 @@ class Game {
       name: p.name,
       seat: p.seat,
       color: PLAYER_COLORS[p.seat % PLAYER_COLORS.length],
-      cash: B.STARTING_CASH,
+      cash: startingCash,
       pos: 0,
       inJail: false,
       jailTurns: 0,

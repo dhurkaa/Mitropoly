@@ -5,7 +5,7 @@ const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
 const B = require('./game/board');
-const { RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName } = require('./rooms');
+const { RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES } = require('./rooms');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = path.join(__dirname, '..');
@@ -14,6 +14,7 @@ const ROOT = path.join(__dirname, '..');
 const app = express();
 app.disable('x-powered-by');
 app.use(express.static(path.join(ROOT, 'public'), { maxAge: '1h' }));
+app.use('/vendor/three/addons', express.static(path.join(ROOT, 'node_modules/three/examples/jsm'), { maxAge: '7d' }));
 app.use('/vendor/three', express.static(path.join(ROOT, 'node_modules/three/build'), { maxAge: '7d' }));
 
 /** ICE servers for WebRTC voice. Add a TURN server via env for players behind strict NATs. */
@@ -62,8 +63,8 @@ function safe(handler) {
       const result = await handler(...args);
       ack({ ok: true, ...(result || {}) });
     } catch (err) {
-      if (!(err instanceof Error) || err.expose === false) console.error(err);
-      ack({ ok: false, error: err.message || 'Something went wrong' });
+      if (!(err instanceof Error)) console.error(err);
+      ack({ ok: false, error: (err && err.message) || 'Something went wrong' });
     }
   };
 }
@@ -87,20 +88,22 @@ function enterRoom(socket, room, payload) {
   socket.data.roomCode = room.code;
   socket.join(room.channel);
 
-  // Bring the newcomer up to date, then tell everyone.
   const images = [...room.players.values()].filter((o) => o.image).map((o) => ({ id: o.id, image: o.image, version: o.imageVersion }));
   socket.emit('images', images);
   socket.emit('chatHistory', room.chat);
   if (p.image) socket.to(room.channel).emit('avatarImage', { id: p.id, image: p.image, version: p.imageVersion });
   room.broadcastRoom();
-  if (room.game) socket.emit('game', room.game.snapshot());
+  socket.emit('monopoly', room.monopoly ? room.monopoly.snapshot() : null);
+  socket.emit('poker', room.poker.snapshot(clientId));
+  // Current positions of everyone already walking around.
+  room.players.forEach((o) => { if (o.transform && o.id !== clientId) socket.emit('move', { id: o.id, ...o.transform }); });
 
   return { code: room.code, you: clientId, board: BOARD };
 }
 
 // ---------- Socket events ----------
 io.on('connection', (socket) => {
-  socket.on('create', safe((payload) => enterRoom(socket, rooms.create(), payload)));
+  socket.on('create', safe((payload = {}) => enterRoom(socket, rooms.create(payload.settings), payload)));
 
   socket.on('join', safe((payload) => {
     const room = rooms.get(payload && payload.code);
@@ -110,7 +113,7 @@ io.on('connection', (socket) => {
 
   socket.on('avatar', safe((payload = {}) => {
     const { room, player } = ctx(socket);
-    if (payload.name !== undefined && !room.game) player.name = sanitizeName(payload.name);
+    if (payload.name !== undefined && !player.table) player.name = sanitizeName(payload.name);
     if (payload.avatar) player.avatar = sanitizeAvatar(payload.avatar);
     if (payload.image !== undefined) {
       const img = sanitizeImage(payload.image);
@@ -129,28 +132,59 @@ io.on('connection', (socket) => {
     if (!player) return;
     player.transform = {
       x: finite(t.x, -30, 30), y: finite(t.y, -5, 10), z: finite(t.z, -30, 30),
-      ry: finite(t.ry, -100, 100), rx: finite(t.rx, -2, 2), m: Boolean(t.m),
+      ry: finite(t.ry, -100, 100), rx: finite(t.rx, -2, 2), m: finite(t.m, 0, 2),
     };
     socket.volatile.to(room.channel).emit('move', { id: player.id, ...player.transform });
   });
 
-  socket.on('start', safe(() => {
+  socket.on('sit', safe(({ table, seat } = {}) => {
     const { room, player } = ctx(socket);
-    room.start(player.id);
+    room.sit(player.id, table, seat);
+    room.broadcastRoom();
+    room.broadcastPoker();
   }));
 
-  socket.on('restart', safe(() => {
+  socket.on('stand', safe(() => {
     const { room, player } = ctx(socket);
-    room.restart(player.id);
+    room.stand(player.id);
+    room.broadcastRoom();
+    room.broadcastPoker();
+  }));
+
+  socket.on('startMonopoly', safe(() => {
+    const { room, player } = ctx(socket);
+    room.startMonopoly(player.id);
+  }));
+
+  socket.on('resetMonopoly', safe(() => {
+    const { room, player } = ctx(socket);
+    room.resetMonopoly(player.id);
   }));
 
   socket.on('action', safe((payload = {}) => {
     const { room, player } = ctx(socket);
-    if (!room.game) throw new Error('The game has not started');
-    const res = room.game.act(player.id, String(payload.type || ''), payload.data);
+    if (!room.monopoly) throw new Error('The game has not started');
+    const res = room.monopoly.act(player.id, String(payload.type || ''), payload.data);
     if (!res.ok) throw new Error(res.error);
-    room.broadcastGame();
+    room.broadcastMonopoly();
   }));
+
+  socket.on('poker', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    if (player.table !== 'poker') throw new Error('Sit at the poker table first');
+    const res = room.poker.act(player.id, String(payload.type || ''), payload.data || {});
+    if (!res.ok) throw new Error(res.error);
+    room.broadcastPoker();
+  }));
+
+  socket.on('emote', (name) => {
+    const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
+    if (!room || !EMOTES.includes(name)) return;
+    const now = Date.now();
+    if (socket.data.lastEmote && now - socket.data.lastEmote < 800) return; // light rate limit
+    socket.data.lastEmote = now;
+    io.to(room.channel).emit('emote', { id: socket.data.clientId, name });
+  });
 
   socket.on('chat', safe((text) => {
     const { room, player } = ctx(socket);

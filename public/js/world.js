@@ -1,403 +1,103 @@
 import * as THREE from 'three';
-import { Avatar, createToken, STAND_EYE, SEAT_HIP, AVATAR_SCALE } from './avatar.js';
-import {
-  paintBoard, BOARD_SIZE, tokenSpot, houseSpots, ownerSpot, spaceCenter, worldToSpace, spaceRect, TEX, CORNER, CELL,
-} from './boardLayout.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { Avatar, STAND_EYE } from './avatar.js';
+import { buildRoom, ROOM, TABLES } from './room.js';
+import { MonopolyTable } from './monopolyTable.js';
+import { PokerTable } from './pokerTable.js';
+import * as sfx from './sfx.js';
 
-const TABLE_TOP = 0.78;
-const TABLE_HALF = 2.7;
-const BOARD_Y = TABLE_TOP + 0.012;
-const ROOM_HALF = 11;
-const SEAT_DIST = 3.25;
-const SEAT_EYE = SEAT_HIP + (1.74 - 0.9) * AVATAR_SCALE + 0.02;
-const WALK_SPEED = 4;
-const RUN_SPEED = 6.5;
-const PLAYER_RADIUS = 0.3;
-
-/** 8 seats, two per table side. Seat 0/1 south, 2/3 west, 4/5 north, 6/7 east. */
-export const SEATS = [
-  [-1.2, SEAT_DIST], [1.2, SEAT_DIST],
-  [-SEAT_DIST, -1.2], [-SEAT_DIST, 1.2],
-  [1.2, -SEAT_DIST], [-1.2, -SEAT_DIST],
-  [SEAT_DIST, 1.2], [SEAT_DIST, -1.2],
-].map(([x, z]) => {
-  const dx = Math.abs(x) > Math.abs(z) ? -Math.sign(x) : 0;
-  const dz = Math.abs(z) > Math.abs(x) ? -Math.sign(z) : 0;
-  return { x, z, yaw: Math.atan2(-dx, -dz) };
-});
-
-const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
-
-function canvasTexture(w, h, draw, repeat) {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat, repeat); }
-  t.anisotropy = 8;
-  return t;
-}
-
-function diceFace(n) {
-  return canvasTexture(128, 128, (g) => {
-    g.fillStyle = '#fafafa'; g.fillRect(0, 0, 128, 128);
-    g.fillStyle = '#c62828';
-    const P = { 1: [[64, 64]], 2: [[34, 34], [94, 94]], 3: [[30, 30], [64, 64], [98, 98]], 4: [[34, 34], [94, 34], [34, 94], [94, 94]], 5: [[32, 32], [96, 32], [64, 64], [32, 96], [96, 96]], 6: [[34, 28], [94, 28], [34, 64], [94, 64], [34, 100], [94, 100]] }[n];
-    P.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 13, 0, Math.PI * 2); g.fill(); });
-  });
-}
-// BoxGeometry material order: +x, -x, +y, -y, +z, -z
-const DIE_FACES = [3, 4, 1, 6, 2, 5];
-const FACE_UP = {
-  1: new THREE.Euler(0, 0, 0), 6: new THREE.Euler(Math.PI, 0, 0),
-  2: new THREE.Euler(-Math.PI / 2, 0, 0), 5: new THREE.Euler(Math.PI / 2, 0, 0),
-  3: new THREE.Euler(0, 0, Math.PI / 2), 4: new THREE.Euler(0, 0, -Math.PI / 2),
+const WALK = 3.2;
+const TABLE_Y = 0.82;
+const pickLine = (lines) => lines[Math.floor(Math.random() * lines.length)];
+const LINES = {
+  buy: ['Mine!', 'I will take it!', 'Sold to me!'],
+  jail: ['Oh no!', 'Not again!', 'Let me out!'],
+  rent: ['Ouch!', 'That hurts!', 'Are you serious?'],
+  winGame: ['I win! Ha ha!', 'Champion!'],
+  winPot: ['Ship it!', 'Yes!', 'Come to papa!'],
+  allIn: ['All in!'],
+  laugh: ['ha ha ha ha!'],
+  cheer: ['Woo hoo!'],
 };
+const RUN = 6;
+const RADIUS = 0.3;
+const SIT_RANGE = 1.4;
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class World {
-  constructor(canvas, { board, onHover, onLocalMove }) {
+  constructor(canvas, { board, low = false, onHover, onLocalMove, onPrompt }) {
     this.canvas = canvas;
     this.board = board;
+    this.low = low;
     this.onHover = onHover || (() => {});
     this.onLocalMove = onLocalMove || (() => {});
+    this.onPrompt = onPrompt || (() => {});
     this.localId = null;
-    this.mode = 'lobby';
-    this.boardView = false;
-    this.players = new Map(); // id -> { avatar, target, seat, moving }
-    this.tokens = new Map();
-    this.propKey = '';
-    this.busyUntil = 0;
+    this.players = new Map();
+    this.tableView = false;
+    this.autoViewUntil = 0;
+    this.autoCam = true;
+    this.inputBlocked = false;
+    this.clock = new THREE.Clock();
+    this.lastSend = 0;
+    this.keys = new Set();
+    this.mouse = new THREE.Vector2(-9, -9);
+    this.mouseClient = { x: 0, y: 0 };
+    this.raycaster = new THREE.Raycaster();
+    this.me = { x: 0, y: 0, z: 6, vy: 0, yaw: Math.PI, pitch: -0.05, grounded: true, speed: 0 };
 
-    // ?lowgfx=1 in the URL turns off shadows/antialiasing for weak PCs.
-    const low = new URLSearchParams(location.search).has('lowgfx');
+    // Renderer
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !low, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(low ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(low ? 1 : Math.min(window.devicePixelRatio, 1.75));
     this.renderer.shadowMap.enabled = !low;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.0;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#1a1410');
-    this.scene.fog = new THREE.Fog('#1a1410', 18, 32);
-    this.camera = new THREE.PerspectiveCamera(72, 1, 0.05, 80);
+    this.scene.background = new THREE.Color('#120c08');
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.28;
+    this.camera = new THREE.PerspectiveCamera(70, 1, 0.03, 80);
     this.camera.rotation.order = 'YXZ';
 
-    // Local player state
-    this.me = { x: 0, y: 0, z: 7, vy: 0, yaw: 0, pitch: 0, grounded: true };
-    this.keys = new Set();
-    this.raycaster = new THREE.Raycaster();
-    this.mouse = new THREE.Vector2(-9, -9);
-    this.mouseClient = { x: 0, y: 0 };
-    this.dragging = false;
-    this.lastSend = 0;
-    this.clock = new THREE.Clock();
+    this.room = buildRoom(this.scene, { low });
+    this.monopoly = new MonopolyTable(this.scene, board, TABLES.monopoly, this.renderer);
+    this.poker = new PokerTable(this.scene, TABLES.poker);
+    this.colliders = [...this.room.colliders, this.monopoly.collider(), this.poker.collider()];
+    this.tables = { monopoly: this.monopoly, poker: this.poker };
 
-    this.buildRoom();
-    this.buildTable();
-    this.buildDice();
+    // Sound: table props report their own contacts; the fireplace crackles on its own.
+    this.monopoly.onSound = (name, at, opts) => sfx.play(name, { ...opts, at, ref: 1.2 });
+    this.fire = sfx.startFire(this.room.sounds.fire);
+
+    if (!low) {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.45, 0.4, 0.97);
+      this.composer.addPass(this.bloom);
+      this.composer.addPass(new OutputPass());
+    }
+
     this.bindInput();
     this.resize();
     window.addEventListener('resize', () => this.resize());
-  }
-
-  // ---------------- scene ----------------
-  buildRoom() {
-    const s = this.scene;
-    s.add(new THREE.HemisphereLight('#fff1d6', '#3b2a1c', 0.55));
-    s.add(new THREE.AmbientLight('#ffffff', 0.12));
-
-    const lamp = new THREE.SpotLight('#ffe2b0', 60, 14, Math.PI / 3.2, 0.45, 1.4);
-    lamp.position.set(0, 4.6, 0);
-    lamp.target.position.set(0, 0, 0);
-    lamp.castShadow = true;
-    lamp.shadow.mapSize.set(2048, 2048);
-    lamp.shadow.bias = -0.0004;
-    s.add(lamp, lamp.target);
-
-    [[-8, -8], [8, -8], [-8, 8], [8, 8]].forEach(([x, z]) => {
-      const p = new THREE.PointLight('#ffcf8a', 10, 12, 1.6);
-      p.position.set(x, 3.1, z);
-      s.add(p);
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), new THREE.MeshBasicMaterial({ color: '#ffe8bf' }));
-      bulb.position.copy(p.position);
-      s.add(bulb);
-    });
-
-    // Pendant lamp shade
-    const shade = new THREE.Mesh(
-      new THREE.ConeGeometry(0.7, 0.5, 32, 1, true),
-      new THREE.MeshStandardMaterial({ color: '#2e7d32', side: THREE.DoubleSide, roughness: 0.5, metalness: 0.3 }),
-    );
-    shade.position.set(0, 4.35, 0);
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1, 6), new THREE.MeshBasicMaterial({ color: '#111' }));
-    cord.position.set(0, 5.1, 0);
-    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), new THREE.MeshBasicMaterial({ color: '#fff3d0' }));
-    glow.position.set(0, 4.2, 0);
-    s.add(shade, cord, glow);
-
-    // Floor — wooden planks
-    const wood = canvasTexture(512, 512, (g, w, h) => {
-      for (let i = 0; i < 8; i++) {
-        const shade2 = 120 + Math.floor(Math.random() * 30);
-        g.fillStyle = `rgb(${shade2}, ${Math.floor(shade2 * 0.68)}, ${Math.floor(shade2 * 0.42)})`;
-        g.fillRect(0, (i * h) / 8, w, h / 8);
-        g.fillStyle = 'rgba(0,0,0,0.25)';
-        g.fillRect(0, (i * h) / 8, w, 3);
-        g.fillRect(((i * 137) % w), (i * h) / 8, 3, h / 8);
-        for (let k = 0; k < 20; k++) {
-          g.fillStyle = `rgba(60,30,10,${Math.random() * 0.12})`;
-          g.fillRect(Math.random() * w, (i * h) / 8 + Math.random() * (h / 8), 40 + Math.random() * 120, 2);
-        }
-      }
-    }, 6);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_HALF * 2, ROOM_HALF * 2), new THREE.MeshStandardMaterial({ map: wood, roughness: 0.8 }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    s.add(floor);
-
-    // Rug
-    const rug = canvasTexture(512, 512, (g, w, h) => {
-      g.fillStyle = '#7b1f1f'; g.fillRect(0, 0, w, h);
-      g.strokeStyle = '#d4a24c'; g.lineWidth = 14; g.strokeRect(24, 24, w - 48, h - 48);
-      g.lineWidth = 4; g.strokeRect(56, 56, w - 112, h - 112);
-      g.fillStyle = 'rgba(212,162,76,0.35)';
-      for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) { g.beginPath(); g.arc(96 + i * 64, 96 + j * 64, 10, 0, Math.PI * 2); g.fill(); }
-    });
-    const rugMesh = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 9.5), new THREE.MeshStandardMaterial({ map: rug, roughness: 1 }));
-    rugMesh.rotation.x = -Math.PI / 2;
-    rugMesh.position.y = 0.005;
-    rugMesh.receiveShadow = true;
-    s.add(rugMesh);
-
-    // Walls + ceiling
-    const wallTex = canvasTexture(256, 256, (g, w, h) => {
-      g.fillStyle = '#c9b79c'; g.fillRect(0, 0, w, h);
-      g.fillStyle = 'rgba(255,255,255,0.05)';
-      for (let x = 0; x < w; x += 32) g.fillRect(x, 0, 14, h);
-    }, 4);
-    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.95 });
-    const H = 4.2;
-    [[0, -ROOM_HALF, 0], [0, ROOM_HALF, Math.PI], [-ROOM_HALF, 0, Math.PI / 2], [ROOM_HALF, 0, -Math.PI / 2]].forEach(([x, z, r]) => {
-      const wall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_HALF * 2, H), wallMat);
-      wall.position.set(x, H / 2, z);
-      wall.rotation.y = r;
-      wall.receiveShadow = true;
-      s.add(wall);
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(ROOM_HALF * 2, 0.18, 0.05), new THREE.MeshStandardMaterial({ color: '#4e342e' }));
-      trim.position.set(x, 0.09, z);
-      trim.rotation.y = r;
-      trim.translateZ(0.03);
-      s.add(trim);
-    });
-    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_HALF * 2, ROOM_HALF * 2), new THREE.MeshStandardMaterial({ color: '#2b2420' }));
-    ceiling.rotation.x = Math.PI / 2;
-    ceiling.position.y = H;
-    s.add(ceiling);
-
-    this.colliders = [{ minX: -TABLE_HALF, maxX: TABLE_HALF, minZ: -TABLE_HALF, maxZ: TABLE_HALF }];
-    this.buildDecor(H);
-  }
-
-  buildDecor(H) {
-    const s = this.scene;
-    const m = (c, r = 0.8) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
-
-    // Couch on the north wall
-    const couch = new THREE.Group();
-    const fabric = m('#37474f');
-    const base = new THREE.Mesh(new THREE.BoxGeometry(4, 0.45, 1.1), fabric);
-    base.position.y = 0.32;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(4, 0.8, 0.25), fabric);
-    back.position.set(0, 0.8, -0.45);
-    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.65, 1.1), fabric);
-    armL.position.set(-2, 0.5, 0);
-    const armR = armL.clone(); armR.position.x = 2;
-    couch.add(base, back, armL, armR);
-    couch.traverse((o) => { o.castShadow = true; o.receiveShadow = true; });
-    couch.position.set(0, 0, -ROOM_HALF + 0.7);
-    s.add(couch);
-    this.colliders.push({ minX: -2.2, maxX: 2.2, minZ: -ROOM_HALF, maxZ: -ROOM_HALF + 1.3 });
-
-    // Bookshelf on the west wall
-    const shelf = new THREE.Group();
-    const woodM = m('#5d4037');
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.4, 2.4), woodM);
-    frame.position.y = 1.2;
-    shelf.add(frame);
-    const colors = ['#c62828', '#1565c0', '#2e7d32', '#f9a825', '#6a1b9a', '#ef6c00'];
-    for (let row = 0; row < 4; row++) {
-      for (let k = 0; k < 9; k++) {
-        const book = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.38 + Math.random() * 0.1, 0.16), m(colors[(row * 9 + k) % colors.length]));
-        book.position.set(0.12, 0.35 + row * 0.55, -1 + k * 0.24);
-        shelf.add(book);
-      }
-    }
-    shelf.position.set(-ROOM_HALF + 0.25, 0, 3);
-    s.add(shelf);
-    this.colliders.push({ minX: -ROOM_HALF, maxX: -ROOM_HALF + 0.5, minZ: 1.8, maxZ: 4.2 });
-
-    // Plants in corners
-    [[-9.8, -9.8], [9.8, -9.8], [9.8, 9.8]].forEach(([x, z]) => {
-      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.28, 0.6, 16), m('#8d6e63'));
-      pot.position.set(x, 0.3, z);
-      const leaves = new THREE.Mesh(new THREE.IcosahedronGeometry(0.7, 1), m('#2e7d32', 0.9));
-      leaves.position.set(x, 1.2, z);
-      leaves.scale.y = 1.3;
-      pot.castShadow = leaves.castShadow = true;
-      s.add(pot, leaves);
-      this.colliders.push({ minX: x - 0.5, maxX: x + 0.5, minZ: z - 0.5, maxZ: z + 0.5 });
-    });
-
-    // Window with night view on the east wall
-    const night = canvasTexture(512, 320, (g, w, h) => {
-      const grad = g.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, '#0b1026'); grad.addColorStop(1, '#2b2350');
-      g.fillStyle = grad; g.fillRect(0, 0, w, h);
-      for (let i = 0; i < 80; i++) { g.fillStyle = `rgba(255,255,255,${Math.random()})`; g.fillRect(Math.random() * w, Math.random() * h * 0.6, 2, 2); }
-      for (let b = 0; b < 14; b++) {
-        const bw = 25 + Math.random() * 40, bh = 60 + Math.random() * 140, bx = b * 38;
-        g.fillStyle = '#0d0d14'; g.fillRect(bx, h - bh, bw, bh);
-        g.fillStyle = '#ffd54f';
-        for (let k = 0; k < 10; k++) if (Math.random() > 0.5) g.fillRect(bx + 4 + Math.random() * (bw - 10), h - bh + 8 + Math.random() * (bh - 16), 4, 5);
-      }
-    });
-    const win = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.2), new THREE.MeshBasicMaterial({ map: night }));
-    win.position.set(ROOM_HALF - 0.02, 2.2, -3);
-    win.rotation.y = -Math.PI / 2;
-    const winFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.4, 3.8), m('#3e2723'));
-    winFrame.position.set(ROOM_HALF - 0.01, 2.2, -3);
-    s.add(winFrame, win);
-
-    // Poster on the south wall
-    const poster = canvasTexture(512, 700, (g, w, h) => {
-      g.fillStyle = '#c62828'; g.fillRect(0, 0, w, h);
-      g.fillStyle = '#fff'; g.fillRect(20, 20, w - 40, h - 40);
-      g.fillStyle = '#c62828'; g.fillRect(40, 40, w - 80, h - 80);
-      g.fillStyle = '#fff';
-      g.textAlign = 'center';
-      g.font = '900 70px "Segoe UI", system-ui, sans-serif';
-      g.fillText(this.board.title, w / 2, h / 2 - 20, w - 100);
-      g.font = '600 30px "Segoe UI", system-ui, sans-serif';
-      g.fillText('MITROVICA EDITION', w / 2, h / 2 + 40);
-      g.font = '100px "Segoe UI Emoji", sans-serif';
-      g.fillText('🎩', w / 2, h / 2 + 180);
-    });
-    const posterMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 2.2), new THREE.MeshStandardMaterial({ map: poster }));
-    posterMesh.position.set(-4, 2.3, ROOM_HALF - 0.03);
-    posterMesh.rotation.y = Math.PI;
-    s.add(posterMesh);
-  }
-
-  buildTable() {
-    const s = this.scene;
-    const woodTex = canvasTexture(512, 512, (g, w, h) => {
-      g.fillStyle = '#4a2c1a'; g.fillRect(0, 0, w, h);
-      for (let i = 0; i < 120; i++) {
-        g.strokeStyle = `rgba(${90 + Math.random() * 40},${50 + Math.random() * 20},25,0.35)`;
-        g.lineWidth = 1 + Math.random() * 2;
-        const y = Math.random() * h;
-        g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(w / 3, y + 10, (2 * w) / 3, y - 10, w, y + 4); g.stroke();
-      }
-    }, 2);
-    const woodMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.5 });
-    const top = new THREE.Mesh(new THREE.BoxGeometry(TABLE_HALF * 2, 0.08, TABLE_HALF * 2), woodMat);
-    top.position.y = TABLE_TOP - 0.04;
-    top.castShadow = true;
-    top.receiveShadow = true;
-    s.add(top);
-    const felt = new THREE.Mesh(new THREE.BoxGeometry(TABLE_HALF * 2 - 0.3, 0.01, TABLE_HALF * 2 - 0.3), new THREE.MeshStandardMaterial({ color: '#1b5e20', roughness: 1 }));
-    felt.position.y = TABLE_TOP;
-    felt.receiveShadow = true;
-    s.add(felt);
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([x, z]) => {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, TABLE_TOP - 0.08, 0.16), woodMat);
-      leg.position.set(x * (TABLE_HALF - 0.25), (TABLE_TOP - 0.08) / 2, z * (TABLE_HALF - 0.25));
-      leg.castShadow = true;
-      s.add(leg);
-    });
-
-    // Board
-    const boardCanvas = paintBoard(document.createElement('canvas'), this.board);
-    const boardTex = new THREE.CanvasTexture(boardCanvas);
-    boardTex.colorSpace = THREE.SRGBColorSpace;
-    boardTex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    this.boardMesh = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_SIZE, BOARD_SIZE), new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.65 }));
-    this.boardMesh.rotation.x = -Math.PI / 2;
-    this.boardMesh.position.y = BOARD_Y;
-    this.boardMesh.receiveShadow = true;
-    s.add(this.boardMesh);
-    this.boardObjects = new THREE.Group();
-    s.add(this.boardObjects);
-
-    // Hover highlight
-    this.highlight = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: '#ffeb3b', transparent: true, opacity: 0.28, depthWrite: false }));
-    this.highlight.rotation.x = -Math.PI / 2;
-    this.highlight.visible = false;
-    s.add(this.highlight);
-
-    // Chairs
-    const chairMat = new THREE.MeshStandardMaterial({ color: '#6d4c41', roughness: 0.6 });
-    const cushion = new THREE.MeshStandardMaterial({ color: '#8e1b1b', roughness: 0.9 });
-    SEATS.forEach((seat) => {
-      const chair = new THREE.Group();
-      const seatMesh = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.07, 0.6), chairMat);
-      seatMesh.position.y = 0.44;
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.05, 0.54), cushion);
-      pad.position.y = 0.5;
-      const back = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.85, 0.07), chairMat);
-      back.position.set(0, 0.88, 0.3);
-      chair.add(seatMesh, pad, back);
-      [[-0.27, -0.26], [0.27, -0.26], [-0.27, 0.26], [0.27, 0.26]].forEach(([x, z]) => {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.44, 0.05), chairMat);
-        leg.position.set(x, 0.22, z);
-        chair.add(leg);
-      });
-      chair.traverse((o) => { o.castShadow = true; o.receiveShadow = true; });
-      chair.position.set(seat.x, 0, seat.z);
-      chair.rotation.y = seat.yaw;
-      s.add(chair);
-    });
-  }
-
-  buildDice() {
-    const mats = DIE_FACES.map((n) => new THREE.MeshStandardMaterial({ map: diceFace(n), roughness: 0.35 }));
-    this.dice = [0, 1].map((k) => {
-      const d = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.16), mats);
-      d.castShadow = true;
-      d.position.set(k ? 0.15 : -0.15, BOARD_Y + 0.08, 0);
-      d.userData.anim = null;
-      this.scene.add(d);
-      return d;
-    });
-  }
-
-  rollDice(values) {
-    const now = performance.now();
-    this.dice.forEach((d, k) => {
-      const start = new THREE.Vector3((Math.random() - 0.5) * 1.4, BOARD_Y + 0.08, (Math.random() - 0.5) * 1.4);
-      const end = new THREE.Vector3(k ? 0.17 : -0.17, BOARD_Y + 0.08, (Math.random() - 0.5) * 0.2);
-      const finalQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI * 2)
-        .multiply(new THREE.Quaternion().setFromEuler(FACE_UP[values[k]]));
-      const spin = new THREE.Vector3(Math.random() * 20 - 10, Math.random() * 20 - 10, Math.random() * 20 - 10);
-      d.userData.anim = { t0: now, dur: 900, start, end, finalQ, spin };
-    });
-    this.busyUntil = Math.max(this.busyUntil, now + 900);
   }
 
   // ---------------- input ----------------
   bindInput() {
     const c = this.canvas;
     c.addEventListener('click', () => {
-      if (this.mode === 'lobby' && !this.locked() && !this.inputBlocked) c.requestPointerLock();
+      if (!this.mySeat() && !this.locked() && !this.inputBlocked) c.requestPointerLock();
     });
     c.addEventListener('contextmenu', (e) => e.preventDefault());
-    c.addEventListener('mousedown', (e) => {
-      if (this.mode === 'game' && (e.button === 2 || e.button === 1)) this.dragging = true;
-    });
+    c.addEventListener('mousedown', (e) => { if (this.mySeat() && (e.button === 2 || e.button === 1)) this.dragging = true; });
     window.addEventListener('mouseup', () => { this.dragging = false; });
     window.addEventListener('mousemove', (e) => {
       if (this.locked() || this.dragging) {
@@ -411,14 +111,14 @@ export class World {
       this.mouseOverCanvas = e.target === c;
     });
     c.addEventListener('wheel', (e) => {
-      if (this.mode !== 'game') return;
+      if (!this.mySeat()) return;
       this.camera.fov = THREE.MathUtils.clamp(this.camera.fov + Math.sign(e.deltaY) * 4, 28, 80);
       this.camera.updateProjectionMatrix();
     }, { passive: true });
     window.addEventListener('keydown', (e) => {
       if (this.inputBlocked || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
       this.keys.add(e.code);
-      if (e.code === 'Space' && this.mode === 'lobby') e.preventDefault();
+      if (e.code === 'Space' && !this.mySeat()) e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
@@ -428,42 +128,70 @@ export class World {
   unlock() { if (this.locked()) document.exitPointerLock(); }
 
   resize() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = window.innerWidth, h = window.innerHeight;
     this.renderer.setSize(w, h, false);
+    if (this.composer) { this.composer.setSize(w, h); this.composer.setPixelRatio(this.renderer.getPixelRatio()); }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
 
   // ---------------- players ----------------
   setLocal(id) { this.localId = id; }
+  mine() { return this.players.get(this.localId); }
+  mySeat() { const m = this.mine(); return m && m.table ? { table: m.table, seat: m.seat } : null; }
+  seatPose(table, seat) { return this.tables[table].seats[seat]; }
 
-  upsertPlayer(p) {
-    let entry = this.players.get(p.id);
-    if (!entry) {
-      const avatar = new Avatar(p.avatar, { name: p.name });
-      this.scene.add(avatar.group);
-      const spawn = SEATS[p.seat] || SEATS[0];
-      const sp = new THREE.Vector3(spawn.x * 2, 0, spawn.z * 2);
-      avatar.group.position.copy(sp);
-      entry = { avatar, target: { x: sp.x, y: 0, z: sp.z, ry: 0, rx: 0 }, seat: p.seat, moving: false, imageVersion: 0 };
-      this.players.set(p.id, entry);
-      if (p.id === this.localId) {
-        this.me.x = sp.x; this.me.z = sp.z;
-        this.me.yaw = Math.atan2(sp.x, sp.z);
+  setRoomPlayers(list) {
+    const ids = new Set(list.map((p) => p.id));
+    [...this.players.keys()].forEach((id) => { if (!ids.has(id)) this.removePlayer(id); });
+    list.forEach((p) => {
+      let e = this.players.get(p.id);
+      if (!e) {
+        const avatar = new Avatar(p.avatar, { name: p.name });
+        this.scene.add(avatar.group);
+        this.attachSounds(avatar);
+        const a = Math.random() * Math.PI * 2;
+        const sp = { x: Math.cos(a) * 2, z: 6.5 + Math.sin(a) * 1.2 };
+        avatar.group.position.set(sp.x, 0, sp.z);
+        e = { avatar, target: { x: sp.x, y: 0, z: sp.z, ry: 0, rx: 0 }, table: null, seat: null, fresh: true };
+        this.players.set(p.id, e);
+        if (p.id === this.localId) { this.me.x = sp.x; this.me.z = sp.z; }
       }
-    }
-    entry.seat = p.seat;
-    entry.connected = p.connected;
-    entry.avatar.setName(p.name);
-    entry.avatar.setConfig(p.avatar);
-    entry.avatar.group.traverse((o) => {
-      if (o.material && o.material.opacity !== undefined && o !== entry.avatar.tag) {
-        o.material.transparent = o.material.transparent || !p.connected;
-        if (!o.material.map || o === entry.avatar.print) o.material.opacity = p.connected ? 1 : 0.35;
+      const wasSeated = e.table;
+      // Chair creaks when someone sits down or stands up (not for people already seated when we arrive).
+      if (!e.fresh && (p.table !== e.table || (p.table && p.seat !== e.seat))) {
+        const s = p.table ? this.seatPose(p.table, p.seat) : this.seatPose(e.table, e.seat);
+        sfx.play('chair', { at: { x: s.x, y: 0.45, z: s.z }, up: !p.table, ref: 1.4 });
+      }
+      e.fresh = false;
+      e.table = p.table;
+      e.seat = p.seat;
+      e.connected = p.connected;
+      e.avatar.setName(p.name);
+      e.avatar.setConfig(p.avatar);
+      e.avatar.group.visible = p.connected || Boolean(p.table);
+      if (p.id === this.localId) {
+        if (p.table && !wasSeated) {
+          // Just sat down: face the table.
+          const s = this.seatPose(p.table, p.seat);
+          this.me.yaw = s.yaw;
+          this.me.pitch = -0.55;
+          this.unlock();
+          this.camera.fov = 62;
+          this.camera.updateProjectionMatrix();
+        } else if (!p.table && wasSeated) {
+          // Stood up: step back from the chair.
+          const s = this.seatPose(wasSeated, e.lastSeat ?? 0);
+          this.me.x = s.x + Math.sin(s.yaw) * 0.9;
+          this.me.z = s.z + Math.cos(s.yaw) * 0.9;
+          this.me.pitch = 0;
+          this.tableView = false;
+          this.camera.fov = 70;
+          this.camera.updateProjectionMatrix();
+        }
+        e.lastSeat = p.seat ?? e.lastSeat;
       }
     });
-    return entry;
   }
 
   removePlayer(id) {
@@ -472,159 +200,124 @@ export class World {
     this.scene.remove(e.avatar.group);
     e.avatar.dispose();
     this.players.delete(id);
-    const t = this.tokens.get(id);
-    if (t) { this.boardObjects.remove(t.obj); this.tokens.delete(id); }
   }
 
-  setImage(id, image) {
-    const e = this.players.get(id);
-    if (e) e.avatar.setImage(image);
-  }
-
+  setImage(id, image) { const e = this.players.get(id); if (e) e.avatar.setImage(image); }
   applyMove(id, t) {
     const e = this.players.get(id);
     if (!e || id === this.localId) return;
+    // First position we hear about: place them there instead of sliding (and stepping) from the spawn guess.
+    if (!e.placed) { e.placed = true; if (!e.table) e.avatar.group.position.set(t.x, t.y || 0, t.z); }
     e.target = t;
-    e.moving = t.m;
   }
-
-  setSpeaking(id, on) {
+  setSpeaking(id, on) { const e = this.players.get(id); if (e) e.avatar.setSpeaking(on); }
+  playEmote(id, name) {
     const e = this.players.get(id);
-    if (e) e.avatar.setSpeaking(on);
+    if (!e) return;
+    if (LINES[name]) this.say(id, pickLine(LINES[name]));
+    e.avatar.play(name);
   }
 
-  getHeadPosition(id, out = new THREE.Vector3()) {
+  // ---------------- sound ----------------
+  /** Footsteps on each foot contact of the walk cycle, and a thump on landing. */
+  attachSounds(avatar) {
+    const v = new THREE.Vector3();
+    avatar.onStep = (side, speed) => {
+      const at = avatar.footWorld(side, v).clone();
+      sfx.play('step', { at, surface: this.surfaceAt(at.x, at.z), run: speed > 4.4, ref: 1.2, model: 'equalpower' });
+    };
+    avatar.onLand = (air) => {
+      const at = avatar.group.position.clone();
+      sfx.play('land', { at, air, surface: this.surfaceAt(at.x, at.z), ref: 1.2 });
+    };
+  }
+
+  surfaceAt(x, z) {
+    const soft = this.room.rugs.some((r) => (r.r ? Math.hypot(x - r.x, z - r.z) < r.r : Math.abs(x - r.x) < r.hw && Math.abs(z - r.z) < r.hd));
+    return soft ? 'rug' : 'wood';
+  }
+
+  /** A voice-over line in this player's character voice, coming from their mouth. */
+  say(id, text) {
     const e = this.players.get(id);
-    return e ? e.avatar.headWorld(out) : null;
+    if (!e || e.avatar.isTalking()) return;
+    const av = e.avatar;
+    const cfg = av.cfg || {};
+    let h = 0;
+    for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const pitch = (150 / (cfg.height || 1)) * ({ skinny: 1.12, chubby: 0.85 }[cfg.build] || 1) * (0.85 + (h % 100) / 330);
+    const dur = sfx.say(text, { pitch, getPos: () => (this.players.has(id) ? av.headWorld(new THREE.Vector3()) : null) });
+    if (dur) av.talk(dur);
   }
 
-  // ---------------- game sync ----------------
-  setMode(mode) {
-    if (this.mode === mode) return;
-    this.mode = mode;
-    this.unlock();
-    if (mode === 'game') {
-      const mine = this.players.get(this.localId);
-      const seat = SEATS[mine ? mine.seat : 0];
-      this.me.yaw = seat.yaw;
-      this.me.pitch = -0.72;
-      this.camera.fov = 65;
-      this.camera.updateProjectionMatrix();
+  pokerSpot(seat, toCenter = 0.45) {
+    const s = this.poker.seats[seat];
+    const c = this.poker.center;
+    if (!s) return { x: c.x, y: TABLE_Y, z: c.z };
+    return { x: s.x + (c.x - s.x) * toCenter, y: TABLE_Y, z: s.z + (c.z - s.z) * toCenter };
+  }
+  avatarOf(id) { const e = this.players.get(id); return e ? e.avatar : null; }
+  getHeadPosition(id, out = new THREE.Vector3()) { const e = this.players.get(id); return e ? e.avatar.headWorld(out) : null; }
+
+  // ---------------- tables ----------------
+  syncMonopoly(state, fresh, animate) {
+    if (state) state.players.forEach((gp) => { const e = this.players.get(gp.id); if (e) e.avatar.setTagColor(gp.color); });
+    const end = this.monopoly.sync(state, fresh, animate, (id) => this.avatarOf(id));
+    const seat = this.mySeat();
+    if (animate && this.autoCam && seat && seat.table === 'monopoly' && fresh.some((e) => e.t === 'dice')) {
+      this.autoViewUntil = Math.max(this.autoViewUntil, end + 900);
     }
-  }
-
-  toggleBoardView(force) {
-    this.boardView = typeof force === 'boolean' ? force : !this.boardView;
-    return this.boardView;
-  }
-
-  /** Called with every game snapshot; `fresh` are events not yet seen by this client. */
-  syncGame(state, fresh, animate) {
-    this.game = state;
-    const colorOf = new Map(state.players.map((p) => [p.id, p.color]));
-    state.players.forEach((gp) => {
-      const e = this.players.get(gp.id);
-      if (e) e.avatar.setTagColor(gp.color);
-      let tok = this.tokens.get(gp.id);
-      if (!tok) {
-        const kind = e ? e.avatar.cfg.token : 'car';
-        const obj = createToken(kind, gp.color);
-        obj.scale.setScalar(1.15);
-        this.boardObjects.add(obj);
-        tok = { obj, queue: [], anim: null, space: gp.pos, jail: gp.inJail };
-        this.tokens.set(gp.id, tok);
-        this.placeToken(gp.id, tok, gp.pos, gp.inJail);
-      }
-      tok.obj.visible = !gp.bankrupt;
-    });
-
-    if (animate) {
+    // Reactions and table sounds (heard by everyone in the room, from the table).
+    if (animate && state) {
+      const board = this.monopoly.root.localToWorld(new THREE.Vector3(0, this.monopoly.boardY, 0));
+      const afterMove = Math.max(0, end - performance.now()) / 1000; // wait for dice + token
       fresh.forEach((ev) => {
-        if (ev.t === 'dice') this.rollDice(ev.dice);
-        if (ev.t === 'move') {
-          const tok = this.tokens.get(ev.pid);
-          if (tok) tok.queue.push(ev);
+        if (ev.t === 'buy') { this.say(ev.pid, pickLine(LINES.buy)); this.playEmote(ev.pid, 'cheer'); sfx.play('coin', { at: board, ref: 2 }); }
+        if (ev.t === 'build') sfx.play('build', { at: board, ref: 2 });
+        if (ev.t === 'jail') {
+          sfx.play('jail', { at: board, ref: 2, delay: afterMove });
+          setTimeout(() => { this.say(ev.pid, pickLine(LINES.jail)); this.playEmote(ev.pid, 'facepalm'); }, afterMove * 1000);
         }
+        if (ev.t === 'pay' && ev.from && ev.amount >= 150) { this.say(ev.from, pickLine(LINES.rent)); this.playEmote(ev.from, 'facepalm'); }
+        if (ev.t === 'win') { this.say(ev.pid, pickLine(LINES.winGame)); this.playEmote(ev.pid, 'dance'); }
       });
     }
-    // Snap anything not animating.
-    state.players.forEach((gp) => {
-      const tok = this.tokens.get(gp.id);
-      tok.target = { space: gp.pos, jail: gp.inJail };
-      if (!tok.anim && !tok.queue.length) this.placeToken(gp.id, tok, gp.pos, gp.inJail);
-    });
-    if (!animate && state.dice) this.dice.forEach((d, k) => d.quaternion.setFromEuler(FACE_UP[state.dice[k]]));
-
-    this.syncProperties(state, colorOf);
+    return end;
   }
 
-  slotFor(pid, space, jail) {
-    const same = this.game.players.filter((p) => !p.bankrupt && p.pos === space && p.inJail === jail);
-    const k = same.findIndex((p) => p.id === pid);
-    return k < 0 ? 7 : k;
-  }
-
-  placeToken(pid, tok, space, jail) {
-    const spot = tokenSpot(space, this.slotFor(pid, space, jail), jail);
-    tok.obj.position.set(spot.x, BOARD_Y, spot.z);
-    tok.obj.rotation.y = (spaceRect(space).side * Math.PI) / 2;
-    tok.space = space;
-  }
-
-  syncProperties(state, colorOf) {
-    const key = JSON.stringify(state.props);
-    if (key === this.propKey) return;
-    this.propKey = key;
-    // Remove all but tokens, then rebuild markers/houses.
-    const keep = new Set([...this.tokens.values()].map((t) => t.obj));
-    [...this.boardObjects.children].forEach((o) => {
-      if (!keep.has(o)) { this.boardObjects.remove(o); o.traverse((c) => c.geometry && c.geometry.dispose()); }
-    });
-    const cellW = (CELL / TEX) * BOARD_SIZE;
-    const cellH = (CORNER / TEX) * BOARD_SIZE;
-    const houseMat = new THREE.MeshStandardMaterial({ color: '#2e7d32', roughness: 0.5 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: '#1b5e20', roughness: 0.5 });
-    const hotelMat = new THREE.MeshStandardMaterial({ color: '#c62828', roughness: 0.5 });
-
-    state.props.forEach((p, i) => {
-      if (!p || !p.owner) return;
-      const o = ownerSpot(i);
-      const marker = new THREE.Mesh(new THREE.BoxGeometry(cellW * 0.85, 0.012, 0.035), new THREE.MeshStandardMaterial({ color: colorOf.get(p.owner) || '#fff', emissive: colorOf.get(p.owner) || '#000', emissiveIntensity: 0.35 }));
-      marker.position.set(o.x, BOARD_Y + 0.006, o.z);
-      marker.rotation.y = -o.rot;
-      this.boardObjects.add(marker);
-
-      if (p.mortgaged) {
-        const c = spaceCenter(i);
-        const side = spaceRect(i).side;
-        const shade = new THREE.Mesh(new THREE.PlaneGeometry(side % 2 ? cellH : cellW, side % 2 ? cellW : cellH), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.45, depthWrite: false }));
-        shade.rotation.x = -Math.PI / 2;
-        shade.position.set(c.x, BOARD_Y + 0.002, c.z);
-        this.boardObjects.add(shade);
+  syncPoker(state, fresh) {
+    this.poker.sync(state, this.localId, fresh);
+    const center = { x: this.poker.center.x, y: TABLE_Y, z: this.poker.center.z };
+    const seatOf = (id) => state.seats.find((s) => s && s.id === id);
+    fresh.forEach((ev) => {
+      if (ev.t === 'deal') {
+        // Two rounds of cards, one at a time around the table.
+        const n = ev.seats.length;
+        for (let r = 0; r < 2; r++) ev.seats.forEach((seat, i) => sfx.play('deal', { at: this.pokerSpot(seat, 0.3), delay: (r * n + i) * 0.08, ref: 1.2 }));
       }
-
-      if (p.houses > 0) {
-        houseSpots(i, p.houses).forEach((h) => {
-          const g = new THREE.Group();
-          if (p.houses === 5) {
-            const hotel = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.07, 0.07), hotelMat);
-            hotel.position.y = 0.035;
-            g.add(hotel);
-          } else {
-            const body = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.045, 0.055), houseMat);
-            body.position.y = 0.0225;
-            const roof = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.035, 4), roofMat);
-            roof.position.y = 0.062;
-            roof.rotation.y = Math.PI / 4;
-            g.add(body, roof);
-          }
-          g.traverse((c) => { c.castShadow = true; });
-          g.position.set(h.x, BOARD_Y, h.z);
-          g.rotation.y = -(spaceRect(i).side * Math.PI) / 2;
-          this.boardObjects.add(g);
+      if (ev.t === 'board') {
+        const count = ev.street === 'flop' ? 3 : 1;
+        for (let i = 0; i < count; i++) sfx.play('deal', { at: center, delay: i * 0.12, ref: 1.2 });
+      }
+      if (ev.t === 'chips') sfx.play('chips', { at: this.pokerSpot(ev.seat), count: Math.round(Math.log2(Math.max(4, ev.amount)) - 1), ref: 1.2 });
+      if (ev.t === 'act') {
+        if (ev.action === 'Check') sfx.play('knock', { at: this.pokerSpot(ev.seat, 0.15), ref: 1.2 });
+        if (ev.action === 'Fold') sfx.play('deal', { at: this.pokerSpot(ev.seat, 0.3), ref: 1.2 });
+        if (ev.action === 'All-in') { const s = state.seats[ev.seat]; if (s) this.say(s.id, pickLine(LINES.allIn)); }
+      }
+      if (ev.t === 'win') {
+        sfx.play('chips', { at: center, count: 10, delay: 0.2, ref: 1.4 });
+        ev.winners.forEach((w) => {
+          if (seatOf(w.id)) this.say(w.id, pickLine(LINES.winPot));
+          this.playEmote(w.id, ev.showdown ? 'cheer' : 'clap');
         });
       }
     });
+  }
+
+  toggleTableView(force) {
+    this.tableView = typeof force === 'boolean' ? force : !this.tableView;
+    return this.tableView;
   }
 
   // ---------------- loop ----------------
@@ -633,77 +326,92 @@ export class World {
       requestAnimationFrame(loop);
       const dt = Math.min(0.05, this.clock.getDelta());
       this.update(dt);
-      this.renderer.render(this.scene, this.camera);
+      if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
     };
     loop();
   }
 
   update(dt) {
     const now = performance.now();
+    const t = this.clock.elapsedTime;
     this.updateLocal(dt);
     this.updateRemotes(dt);
-    this.updateDice(now);
-    this.updateTokens(now);
-    this.updateCamera(dt);
+    this.players.forEach((e) => e.avatar.update(dt));
+    this.room.update(dt, t);
+    this.monopoly.update(now);
+    this.poker.update(now);
+    this.updateCamera(dt, now);
+    this.updatePrompt();
     this.updateHover();
     if (this.onFrame) this.onFrame(dt);
   }
 
   updateLocal(dt) {
     const me = this.me;
-    const local = this.players.get(this.localId);
-    if (this.mode === 'lobby') {
+    const e = this.mine();
+    if (!e) return;
+    const av = e.avatar;
+    const seat = this.mySeat();
+    if (!seat) {
       const k = this.keys;
       const fwd = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
       const str = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
-      const speed = k.has('ShiftLeft') || k.has('ShiftRight') ? RUN_SPEED : WALK_SPEED;
-      let dx = 0, dz = 0;
+      const target = (fwd || str) ? (k.has('ShiftLeft') || k.has('ShiftRight') ? RUN : WALK) : 0;
+      me.speed += (target - me.speed) * Math.min(1, dt * 10);
       if (fwd || str) {
         const len = Math.hypot(fwd, str);
         const sin = Math.sin(me.yaw), cos = Math.cos(me.yaw);
-        dx = ((-sin * fwd + cos * str) / len) * speed * dt;
-        dz = ((-cos * fwd - sin * str) / len) * speed * dt;
+        this.moveDir = { x: (-sin * fwd + cos * str) / len, z: (-cos * fwd - sin * str) / len };
       }
-      this.moveWithCollision(dx, dz);
-      if (k.has('Space') && me.grounded) { me.vy = 5; me.grounded = false; }
-      me.vy -= 14 * dt;
+      const ox = me.x, oz = me.z;
+      if (me.speed > 0.01 && this.moveDir) this.moveWithCollision(this.moveDir.x * me.speed * dt, this.moveDir.z * me.speed * dt);
+      // Animate (and make footsteps) at the speed we actually moved, so pushing into a wall doesn't walk in place.
+      const moved = dt > 0 ? Math.hypot(me.x - ox, me.z - oz) / dt : 0;
+      if (k.has('Space') && me.grounded) { me.vy = 4.6; me.grounded = false; }
+      me.vy -= 13 * dt;
       me.y = Math.max(0, me.y + me.vy * dt);
       if (me.y === 0) { me.vy = 0; me.grounded = true; }
-      me.moving = Boolean(fwd || str);
-      if (local) {
-        local.avatar.group.position.set(me.x, me.y, me.z);
-        local.avatar.group.rotation.y = me.yaw;
-        local.avatar.setSeated(false);
-        local.avatar.group.visible = false;
-      }
-    } else if (local) {
-      const seat = SEATS[local.seat];
-      me.x = seat.x; me.z = seat.z; me.y = 0; me.moving = false;
-      local.avatar.group.position.set(seat.x, 0, seat.z);
-      local.avatar.group.rotation.y = seat.yaw;
-      local.avatar.headYaw = wrapAngle(me.yaw - seat.yaw);
-      local.avatar.headPitch = me.pitch;
-      local.avatar.setSeated(true);
-      local.avatar.group.visible = this.boardView;
-      local.avatar.update(dt, false);
+      av.group.position.set(me.x, me.y, me.z);
+      // Body turns toward the movement direction smoothly; head follows the camera.
+      const bodyYaw = me.speed > 0.3 && this.moveDir ? Math.atan2(-this.moveDir.x, -this.moveDir.z) : me.yaw;
+      av.group.rotation.y += wrap(bodyYaw - av.group.rotation.y) * Math.min(1, dt * 10);
+      av.seated = false;
+      av.speed += (moved - av.speed) * Math.min(1, dt * 12);
+      av.grounded = me.grounded;
+      av.lookYaw = THREE.MathUtils.clamp(wrap(me.yaw - av.group.rotation.y), -1.2, 1.2);
+      av.lookPitch = me.pitch;
+    } else {
+      const s = this.seatPose(seat.table, seat.seat);
+      me.x = s.x; me.z = s.z; me.y = 0; me.speed = 0;
+      av.group.position.set(s.x, 0, s.z);
+      av.group.rotation.y = s.yaw;
+      av.seated = true;
+      av.speed = 0;
+      av.grounded = true;
+      av.lookYaw = THREE.MathUtils.clamp(wrap(me.yaw - s.yaw), -1.3, 1.3);
+      av.lookPitch = me.pitch;
     }
+    const overview = this.isOverview(performance.now());
+    // First person: hide your own head (and everything while walking).
+    av.group.visible = overview || Boolean(seat);
+    av.j.neck.visible = overview;
+    if (av.tag) av.tag.visible = overview;
 
-    const t = performance.now();
-    if (t - this.lastSend > 66) {
-      this.lastSend = t;
-      this.onLocalMove({ x: me.x, y: me.y, z: me.z, ry: me.yaw, rx: me.pitch, m: Boolean(me.moving) });
+    const now = performance.now();
+    if (now - this.lastSend > 66) {
+      this.lastSend = now;
+      this.onLocalMove({ x: me.x, y: me.y, z: me.z, ry: me.yaw, rx: me.pitch, m: Math.min(2, me.speed / 3) });
     }
   }
 
   moveWithCollision(dx, dz) {
     const me = this.me;
-    const tryAxis = (nx, nz) => {
-      const lim = ROOM_HALF - PLAYER_RADIUS;
-      if (Math.abs(nx) > lim || Math.abs(nz) > lim) return false;
-      return !this.colliders.some((c) => nx > c.minX - PLAYER_RADIUS && nx < c.maxX + PLAYER_RADIUS && nz > c.minZ - PLAYER_RADIUS && nz < c.maxZ + PLAYER_RADIUS);
+    const ok = (nx, nz) => {
+      if (Math.abs(nx) > ROOM.halfX - RADIUS || Math.abs(nz) > ROOM.halfZ - RADIUS) return false;
+      return !this.colliders.some((c) => nx > c.minX - RADIUS && nx < c.maxX + RADIUS && nz > c.minZ - RADIUS && nz < c.maxZ + RADIUS);
     };
-    if (tryAxis(me.x + dx, me.z)) me.x += dx;
-    if (tryAxis(me.x, me.z + dz)) me.z += dz;
+    if (ok(me.x + dx, me.z)) me.x += dx;
+    if (ok(me.x, me.z + dz)) me.z += dz;
   }
 
   updateRemotes(dt) {
@@ -711,193 +419,104 @@ export class World {
     this.players.forEach((e, id) => {
       if (id === this.localId) return;
       const g = e.avatar.group;
-      if (this.mode === 'game' && e.seat !== undefined && SEATS[e.seat] && this.isInGame(id)) {
-        const seat = SEATS[e.seat];
-        g.position.set(seat.x, 0, seat.z);
-        g.rotation.y = seat.yaw;
-        e.avatar.setSeated(true);
-        e.avatar.headYaw += (wrapAngle((e.target.ry || 0) - seat.yaw) - e.avatar.headYaw) * a;
-        e.avatar.headPitch += ((e.target.rx || 0) - e.avatar.headPitch) * a;
-        e.avatar.update(dt, false);
+      const av = e.avatar;
+      if (e.table) {
+        const s = this.seatPose(e.table, e.seat);
+        g.position.set(s.x, 0, s.z);
+        g.rotation.y = s.yaw;
+        av.seated = true;
+        av.speed = 0;
+        av.grounded = true;
+        av.lookYaw += (THREE.MathUtils.clamp(wrap((e.target.ry || 0) - s.yaw), -1.3, 1.3) - av.lookYaw) * a;
+        av.lookPitch += ((e.target.rx || 0) - av.lookPitch) * a;
         return;
       }
-      e.avatar.setSeated(false);
+      av.seated = false;
+      const px = g.position.x, pz = g.position.z;
       g.position.x += (e.target.x - g.position.x) * a;
       g.position.y += ((e.target.y || 0) - g.position.y) * a;
       g.position.z += (e.target.z - g.position.z) * a;
-      g.rotation.y += wrapAngle((e.target.ry || 0) - g.rotation.y) * a;
-      e.avatar.headYaw = 0;
-      e.avatar.headPitch += ((e.target.rx || 0) - e.avatar.headPitch) * a;
-      e.avatar.update(dt, e.moving);
+      const v = Math.hypot(g.position.x - px, g.position.z - pz) / Math.max(dt, 1e-3);
+      av.speed += (v - av.speed) * Math.min(1, dt * 8);
+      av.grounded = g.position.y < 0.02;
+      const bodyYaw = av.speed > 0.3 ? Math.atan2(-(g.position.x - px), -(g.position.z - pz)) : (e.target.ry || 0);
+      g.rotation.y += wrap(bodyYaw - g.rotation.y) * Math.min(1, dt * 8);
+      av.lookYaw += (THREE.MathUtils.clamp(wrap((e.target.ry || 0) - g.rotation.y), -1.2, 1.2) - av.lookYaw) * a;
+      av.lookPitch += ((e.target.rx || 0) - av.lookPitch) * a;
     });
   }
 
-  isInGame(id) {
-    return Boolean(this.game && this.game.players.some((p) => p.id === id));
+  isOverview(now) {
+    const seat = this.mySeat();
+    return Boolean(seat && (this.tableView || now < this.autoViewUntil));
   }
 
-  updateDice(now) {
-    this.dice.forEach((d) => {
-      const an = d.userData.anim;
-      if (!an) return;
-      const t = Math.min(1, (now - an.t0) / an.dur);
-      const e = easeInOut(t);
-      d.position.lerpVectors(an.start, an.end, e);
-      d.position.y = BOARD_Y + 0.08 + Math.abs(Math.sin(t * Math.PI * 3)) * (1 - t) * 0.45;
-      if (t < 1) {
-        d.rotation.set(an.spin.x * (1 - e), an.spin.y * (1 - e), an.spin.z * (1 - e));
-        d.quaternion.slerp(an.finalQ, e * e);
-      } else {
-        d.quaternion.copy(an.finalQ);
-        d.userData.anim = null;
-      }
-    });
-  }
-
-  updateTokens(now) {
-    this.tokens.forEach((tok, pid) => {
-      if (!tok.anim && tok.queue.length && now >= this.busyUntil) {
-        const ev = tok.queue.shift();
-        const steps = [];
-        if (ev.direct) steps.push(ev.to);
-        else {
-          let s = ev.from;
-          while (s !== ev.to) { s = (s + 1) % 40; steps.push(s); }
-        }
-        tok.anim = { steps, idx: 0, t0: now, from: tok.obj.position.clone(), hop: ev.direct ? 650 : 170, jailEnd: ev.direct && ev.to === 10 };
-      }
-      const an = tok.anim;
-      if (!an) return;
-      const t = Math.min(1, (now - an.t0) / an.hop);
-      const space = an.steps[an.idx];
-      const last = an.idx === an.steps.length - 1;
-      const jail = last && tok.target && tok.target.space === space ? tok.target.jail : false;
-      const spot = last ? tokenSpot(space, this.slotFor(pid, space, jail), jail) : tokenSpot(space, 7, false);
-      tok.obj.position.x = an.from.x + (spot.x - an.from.x) * t;
-      tok.obj.position.z = an.from.z + (spot.z - an.from.z) * t;
-      tok.obj.position.y = BOARD_Y + Math.sin(t * Math.PI) * (an.hop > 300 ? 0.5 : 0.09);
-      if (t >= 1) {
-        an.idx += 1;
-        an.from = tok.obj.position.clone();
-        an.t0 = now;
-        if (an.idx >= an.steps.length) {
-          tok.anim = null;
-          tok.space = space;
-          tok.obj.rotation.y = (spaceRect(space).side * Math.PI) / 2;
-          if (!tok.queue.length && tok.target) this.placeToken(pid, tok, tok.target.space, tok.target.jail);
-        }
-      }
-    });
-  }
-
-  updateCamera(dt) {
+  updateCamera(dt, now) {
     const me = this.me;
     const cam = this.camera;
-    let pos, quat;
-    if (this.mode === 'game' && this.boardView) {
-      const local = this.players.get(this.localId);
-      const seat = SEATS[local ? local.seat : 0];
-      const fwd = new THREE.Vector3(-Math.sin(seat.yaw), 0, -Math.cos(seat.yaw));
-      // Below the pendant lamp, tilted toward the board from your side.
-      pos = new THREE.Vector3(0, BOARD_Y + 3.35, 0).addScaledVector(fwd, -1.9);
-      quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.055, seat.yaw, 0, 'YXZ'));
+    const seat = this.mySeat();
+    let pos;
+    let quat;
+    if (this.isOverview(now)) {
+      const s = this.seatPose(seat.table, seat.seat);
+      ({ pos, quat } = seat.table === 'monopoly' ? this.monopoly.boardCamera(s.yaw) : this.poker.tableCamera(s.yaw));
     } else {
-      const eye = this.mode === 'game' ? SEAT_EYE : STAND_EYE + me.y;
-      pos = new THREE.Vector3(me.x, eye, me.z);
-      if (this.mode === 'game') pos.add(new THREE.Vector3(-Math.sin(me.yaw), 0, -Math.cos(me.yaw)).multiplyScalar(0.12));
+      const e = this.mine();
+      if (seat && e) {
+        pos = e.avatar.headWorld(new THREE.Vector3()).add(new THREE.Vector3(-Math.sin(me.yaw), 0.02, -Math.cos(me.yaw)).multiplyScalar(0.12));
+      } else {
+        const bob = Math.sin(performance.now() * 0.011) * 0.025 * Math.min(1, me.speed / 3);
+        pos = new THREE.Vector3(me.x, STAND_EYE * (e ? e.avatar.cfg.height : 1) + me.y + bob, me.z);
+      }
       quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(me.pitch, me.yaw, 0, 'YXZ'));
     }
-    const a = this.mode === 'lobby' ? 1 : 1 - Math.exp(-dt * 10);
-    cam.position.lerp(pos, a);
-    cam.quaternion.slerp(quat, a);
+    const snap = !seat && !this.wasOverview;
+    const k = snap ? 1 : 1 - Math.exp(-dt * (this.isOverview(now) || this.wasOverview ? 4.5 : 14));
+    cam.position.lerp(pos, k);
+    cam.quaternion.slerp(quat, k);
+    // Keep easing back after an overview ends.
+    if (this.isOverview(now)) this.wasOverview = true;
+    else if (this.wasOverview && cam.position.distanceTo(pos) < 0.02) this.wasOverview = false;
+  }
+
+  updatePrompt() {
+    if (this.mySeat() || !this.mine()) { this.setPrompt(null); return; }
+    const me = this.me;
+    let best = null;
+    const occupied = new Set([...this.players.values()].filter((p) => p.table).map((p) => `${p.table}:${p.seat}`));
+    Object.entries(this.tables).forEach(([table, tb]) => {
+      tb.seats.forEach((s, seat) => {
+        const d = Math.hypot(s.x - me.x, s.z - me.z);
+        if (d < SIT_RANGE && !occupied.has(`${table}:${seat}`) && (!best || d < best.d)) best = { table, seat, d };
+      });
+    });
+    this.nearSeat = best;
+    this.setPrompt(best ? `Press <kbd>E</kbd> to sit at the ${best.table === 'monopoly' ? 'Monopoly' : 'Poker'} table` : null);
+  }
+
+  setPrompt(html) {
+    if (html === this.promptHtml) return;
+    this.promptHtml = html;
+    this.onPrompt(html);
   }
 
   updateHover() {
-    if (this.mode !== 'game' || this.locked() || this.dragging || !this.mouseOverCanvas) {
-      this.highlight.visible = false;
+    const seat = this.mySeat();
+    if (!seat || seat.table !== 'monopoly' || this.locked() || this.dragging || !this.mouseOverCanvas) {
+      this.monopoly.highlight.visible = false;
       this.onHover(-1);
       return;
     }
     this.raycaster.setFromCamera(this.mouse, this.camera);
-    const hit = this.raycaster.intersectObject(this.boardMesh)[0];
-    const i = hit ? worldToSpace(hit.point.x, hit.point.z) : -1;
-    if (i >= 0) {
-      const r = spaceRect(i);
-      const c = spaceCenter(i);
-      this.highlight.scale.set((r.w / TEX) * BOARD_SIZE, (r.h / TEX) * BOARD_SIZE, 1);
-      this.highlight.position.set(c.x, BOARD_Y + 0.004, c.z);
-      this.highlight.visible = true;
-    } else this.highlight.visible = false;
+    const i = this.monopoly.hoverSpace(this.raycaster);
     this.onHover(i, this.mouseClient.x, this.mouseClient.y);
   }
 
   /** Listener pose for spatial voice. */
   listenerPose() {
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
-    // In board view, voices still come from your seat, not the camera.
-    const pos = this.boardView ? new THREE.Vector3(this.me.x, SEAT_EYE, this.me.z) : this.camera.position.clone();
-    return { pos, fwd, up };
+    const e = this.mine();
+    const head = e ? e.avatar.headWorld(new THREE.Vector3()) : this.camera.position.clone();
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.me.pitch, this.me.yaw, 0, 'YXZ'));
+    return { pos: head, fwd: new THREE.Vector3(0, 0, -1).applyQuaternion(q), up: new THREE.Vector3(0, 1, 0).applyQuaternion(q) };
   }
-}
-
-// ---------------- character preview (menu) ----------------
-export class AvatarPreview {
-  constructor(canvas) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(35, 1, 0.1, 20);
-    this.camera.position.set(0, 1.25, 3.6);
-    this.camera.lookAt(0, 0.95, 0);
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#445', 1.3));
-    const key = new THREE.DirectionalLight('#ffffff', 1.6);
-    key.position.set(2, 3, 3);
-    this.scene.add(key);
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.8, 40), new THREE.MeshStandardMaterial({ color: '#2a3350' }));
-    disc.rotation.x = -Math.PI / 2;
-    this.scene.add(disc);
-    this.avatar = new Avatar(undefined, { showName: false });
-    this.scene.add(this.avatar.group);
-    this.token = null;
-    this.spin = Math.PI;
-    this.drag = null;
-    canvas.addEventListener('pointerdown', (e) => { this.drag = e.clientX; canvas.setPointerCapture(e.pointerId); });
-    canvas.addEventListener('pointermove', (e) => { if (this.drag !== null) { this.spin += (e.clientX - this.drag) * 0.01; this.drag = e.clientX; } });
-    canvas.addEventListener('pointerup', () => { this.drag = null; });
-    this.canvas = canvas;
-    this.running = true;
-    const loop = () => {
-      if (!this.running) return;
-      requestAnimationFrame(loop);
-      this.resize();
-      if (this.drag === null) this.spin += 0.006;
-      this.avatar.group.rotation.y = this.spin;
-      if (this.token) this.token.rotation.y -= 0.02;
-      this.renderer.render(this.scene, this.camera);
-    };
-    loop();
-  }
-
-  resize() {
-    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
-    if (this.canvas.width !== Math.floor(w * this.renderer.getPixelRatio())) {
-      this.renderer.setSize(w, h, false);
-      this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
-    }
-  }
-
-  set(cfg, image) {
-    this.avatar.setConfig(cfg);
-    this.avatar.setImage(image);
-    if (this.token) this.scene.remove(this.token);
-    this.token = createToken(cfg.token, '#ffc107');
-    this.token.scale.setScalar(3);
-    this.token.position.set(0.75, 0, 0.3);
-    this.scene.add(this.token);
-  }
-
-  stop() { this.running = false; this.renderer.dispose(); }
 }

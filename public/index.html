@@ -9,24 +9,25 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css">
-  <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js" } }</script>
+  <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three/addons/" } }</script>
 </head>
 <body>
   <canvas id="scene"></canvas>
 
-  <!-- Main menu -->
+  <!-- ===== Main menu ===== -->
   <section id="menu">
+    <div class="menu-bg"></div>
     <div class="menu-card">
       <header>
         <h1 class="logo">MITROPOLY</h1>
-        <p class="tagline">3D property game with your friends · proximity voice · up to 8 players</p>
+        <p class="tagline">Monopoly &amp; Texas Hold'em with your friends · 3D · proximity voice · up to 16 in a room</p>
       </header>
-      <div class="menu-grid">
-        <div class="preview-wrap">
+      <div class="editor">
+        <div class="stage-wrap">
           <canvas id="preview"></canvas>
-          <span class="hint">drag to rotate</span>
+          <span class="hint">drag to spin · it does emotes on its own</span>
         </div>
-        <div id="customizer"></div>
+        <div id="customizer" class="customizer"></div>
       </div>
       <div class="menu-actions">
         <button id="btn-create" class="btn primary big">🏠 Host a lobby</button>
@@ -39,26 +40,35 @@
       </div>
       <p id="menu-error" class="error"></p>
     </div>
+    <div id="menu-modal" class="modal hidden"><div class="modal-box"></div></div>
   </section>
 
-  <!-- In-room HUD -->
+  <!-- ===== In-room HUD ===== -->
   <section id="hud" class="hidden">
     <div id="topbar">
-      <button id="code-chip" class="chip" title="Copy invite link">Lobby <b id="room-code"></b> 📋</button>
+      <button id="code-chip" class="chip" title="Copy invite link"><span id="room-name"></span> · <b id="room-code"></b> 📋</button>
+      <button id="btn-lobby" class="chip" title="Players &amp; tables">👥 Lobby</button>
       <button id="btn-voice" class="chip">🎤 Join voice</button>
-      <button id="btn-view" class="chip hidden" title="Toggle top-down board view (V)">🗺️ Board view</button>
-      <button id="btn-help" class="chip" title="Controls &amp; rules">❔ Help</button>
+      <button id="btn-view" class="chip hidden" title="Overhead view (V)">🗺️ View</button>
+      <button id="btn-cam" class="chip on" title="Camera swings over the board on every dice roll">🎥 Dice cam</button>
+      <button id="btn-stand" class="chip hidden" title="Stand up (Q)">🚶 Stand up</button>
+      <button id="btn-help" class="chip" title="Controls &amp; rules">❔</button>
       <button id="btn-leave" class="chip danger">Leave</button>
     </div>
 
     <div id="crosshair" class="hidden"></div>
-    <div id="click-hint">Click to look around · <b>WASD</b> move · <b>Shift</b> run · <b>Space</b> jump · <b>Esc</b> free mouse</div>
+    <div id="click-hint">Click to look around · <b>WASD</b> move · <b>Shift</b> run · <b>Space</b> jump · <b>E</b> sit · <b>1–6</b> emotes</div>
+    <div id="sit-prompt" class="hidden"></div>
+    <div id="emote-bar"></div>
 
     <aside id="lobby-panel" class="panel"></aside>
     <aside id="players-panel" class="panel hidden"></aside>
+    <aside id="poker-panel" class="panel hidden"></aside>
     <div id="auction-panel" class="panel hidden"></div>
     <div id="trade-offers"></div>
     <div id="action-bar" class="hidden"></div>
+    <div id="poker-bar" class="hidden"></div>
+    <div id="poker-banner" class="hidden"></div>
 
     <div id="chat" class="panel">
       <div id="feed"></div>
@@ -70,7 +80,7 @@
     <div id="toast"></div>
   </section>
 
-  <div id="modal" class="hidden"><div class="modal-box"></div></div>
+  <div id="modal" class="modal hidden"><div class="modal-box"></div></div>
 
   <script src="/socket.io/socket.io.min.js"></script>
   <script type="module" src="/js/main.js"></script>

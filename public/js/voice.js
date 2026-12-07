@@ -1,6 +1,9 @@
+import * as audio from './audio.js';
+
 /**
- * Proximity voice chat: full-mesh WebRTC audio (≤8 players) with each remote
- * stream routed through a PannerNode positioned at that player's head.
+ * Proximity voice chat: full-mesh WebRTC audio (up to 16 players) with each remote
+ * stream routed through a PannerNode positioned at that player's head, on the shared
+ * audio system's 'voice' channel (the listener is moved by audio.update each frame).
  *
  * Glare avoidance: the player with the lexicographically smaller id sends the offer.
  */
@@ -32,7 +35,7 @@ export class Voice {
       if (Array.isArray(cfg.iceServers)) this.iceServers = cfg.iceServers;
     } catch { /* defaults */ }
 
-    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    this.ctx = audio.context();
     await this.ctx.resume();
     let micError = null;
     try {
@@ -60,7 +63,7 @@ export class Voice {
     [...this.peers.keys()].forEach((id) => this.closePeer(id));
     if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
     this.stream = null;
-    if (this.ctx) this.ctx.close();
+    this.localAnalyser = null; // the shared context stays open for sound effects
     this.ctx = null;
     this.socket.emit('voice', false);
     this.emitState();
@@ -162,7 +165,7 @@ export class Voice {
     const analyser = this.ctx.createAnalyser();
     analyser.fftSize = 512;
     src.connect(analyser);
-    src.connect(panner).connect(this.ctx.destination);
+    src.connect(panner).connect(audio.bus('voice'));
     peer.panner = panner;
     peer.analyser = analyser;
     peer.source = src;
@@ -179,35 +182,13 @@ export class Voice {
     this.peers.delete(id);
   }
 
-  /** Every frame: move the listener to the camera and each voice to its avatar's head. */
+  /** Every frame: move each voice to its avatar's head. */
   update() {
     if (!this.ctx || !this.enabled) return;
-    const L = this.ctx.listener;
-    const { pos, fwd, up } = this.world.listenerPose();
-    const t = this.ctx.currentTime;
-    if (L.positionX) {
-      L.positionX.setTargetAtTime(pos.x, t, 0.05);
-      L.positionY.setTargetAtTime(pos.y, t, 0.05);
-      L.positionZ.setTargetAtTime(pos.z, t, 0.05);
-      L.forwardX.setTargetAtTime(fwd.x, t, 0.05);
-      L.forwardY.setTargetAtTime(fwd.y, t, 0.05);
-      L.forwardZ.setTargetAtTime(fwd.z, t, 0.05);
-      L.upX.setTargetAtTime(up.x, t, 0.05);
-      L.upY.setTargetAtTime(up.y, t, 0.05);
-      L.upZ.setTargetAtTime(up.z, t, 0.05);
-    } else {
-      L.setPosition(pos.x, pos.y, pos.z);
-      L.setOrientation(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
-    }
     this.peers.forEach((peer, id) => {
       if (!peer.panner) return;
       const head = this.world.getHeadPosition(id);
-      if (!head) return;
-      if (peer.panner.positionX) {
-        peer.panner.positionX.setTargetAtTime(head.x, t, 0.05);
-        peer.panner.positionY.setTargetAtTime(head.y, t, 0.05);
-        peer.panner.positionZ.setTargetAtTime(head.z, t, 0.05);
-      } else peer.panner.setPosition(head.x, head.y, head.z);
+      if (head) audio.setPosition(peer.panner, head, 0.05);
     });
   }
 

@@ -8,13 +8,14 @@ const $ = (sel, root = document) => root.querySelector(sel);
  * anything with text inputs (trade) is built once per open so typing isn't clobbered.
  */
 export class Hud {
-  constructor({ board, me, act, emit, onEditCharacter, onLeave }) {
+  constructor({ board, me, act, emit, onEditCharacter, onLeave, onSitAny }) {
     this.board = board;
     this.me = me;
     this.act = act;
     this.emit = emit;
     this.onEditCharacter = onEditCharacter;
     this.onLeave = onLeave;
+    this.onSitAny = onSitAny;
     this.room = null;
     this.game = null;
     this.speaking = new Set();
@@ -24,6 +25,7 @@ export class Hud {
 
     this.el = {
       lobby: $('#lobby-panel'),
+      prompt: $('#sit-prompt'),
       players: $('#players-panel'),
       actions: $('#action-bar'),
       auction: $('#auction-panel'),
@@ -88,59 +90,106 @@ export class Hud {
     this.addFeed(`${this.dot(msg.id)}<b>${esc(msg.name)}:</b> ${esc(msg.text)}`, 'chat');
   }
 
-  // ---------------- lobby ----------------
+  // ---------------- lobby / room panel ----------------
+  myRoomPlayer() { return this.room && this.room.players.find((p) => p.id === this.me); }
+  atMonopoly() { const p = this.myRoomPlayer(); return Boolean(p && p.table === 'monopoly'); }
+
   setRoom(room) {
     this.room = room;
     const isHost = room.hostId === this.me;
+    const me = this.myRoomPlayer();
     $('#room-code').textContent = room.code;
-    this.el.lobby.classList.toggle('hidden', room.started);
-    this.el.hint.classList.toggle('hidden', room.started);
-    this.el.view.classList.toggle('hidden', !room.started);
-    if (room.started) { this.renderPlayers(); return; }
+    $('#room-name').textContent = room.settings.lobbyName;
+    const seated = Boolean(me && me.table);
+    this.el.hint.classList.toggle('hidden', seated);
+    this.el.view.classList.toggle('hidden', !seated);
+    $('#btn-stand').classList.toggle('hidden', !seated);
+    if (!this.lobbyPinned) this.el.lobby.classList.toggle('hidden', seated);
 
-    const connected = room.players.filter((p) => p.connected).length;
+    const where = (p) => (p.table === 'monopoly' ? '<span class="loc m">🎲 Monopoly</span>' : p.table === 'poker' ? '<span class="loc p">♠ Poker</span>' : '<span class="loc">🚶 Walking</span>');
+    const atM = room.players.filter((p) => p.table === 'monopoly' && p.connected).length;
+    const atP = room.players.filter((p) => p.table === 'poker').length;
+    const S = room.settings;
     this.el.lobby.innerHTML = `
-      <h3>Lobby <span class="muted">${room.players.length}/8</span></h3>
+      <div class="lp-head"><div><h3>${esc(S.lobbyName)}</h3><div class="muted small">Code <b class="code">${room.code}</b> · ${room.players.length} in the room</div></div>
+        ${seated ? '<button class="x" id="lp-close" title="Hide">✕</button>' : ''}</div>
       <ul class="lobby-list">
-        ${room.players.sort((a, b) => a.seat - b.seat).map((p) => `
+        ${room.players.map((p) => `
           <li class="${p.connected ? '' : 'off'}">
-            <span class="swatch-mini" style="background:${p.avatar.shirt}"></span>
+            <span class="swatch-mini" style="background:${p.avatar.top}"></span>
             <span class="pname">${esc(p.name)}${p.id === this.me ? ' <span class="muted">(you)</span>' : ''}</span>
             ${p.id === room.hostId ? '<span title="Host">👑</span>' : ''}
             ${p.voice ? '<span title="In voice">🎙️</span>' : ''}
-            ${isHost && p.id !== this.me ? `<button class="x" data-kick="${p.id}" title="Remove">✕</button>` : ''}
+            ${where(p)}
+            ${isHost && p.id !== this.me ? `<button class="x" data-kick="${p.id}" title="Remove from lobby">✕</button>` : ''}
           </li>`).join('')}
       </ul>
-      <button class="btn small ghost" id="btn-edit">🎨 Edit character</button>
-      ${isHost
-        ? `<button class="btn primary" id="btn-start" ${connected < 2 ? 'disabled' : ''}>Start game</button>
-           <p class="muted small">${connected < 2 ? 'Waiting for at least 2 players…' : 'Everyone will be seated when you start.'}</p>`
-        : '<p class="muted small">Waiting for the host to start…</p>'}
-      <p class="muted small">Invite friends: share the code <b>${room.code}</b> or click it at the top to copy a link.</p>`;
-    $('#btn-edit', this.el.lobby).onclick = () => this.onEditCharacter();
-    const start = $('#btn-start', this.el.lobby);
-    if (start) start.onclick = () => this.emit('start', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
+      <div class="tables">
+        <div class="tcard m">
+          <div class="tt">🎲 Monopoly <span class="muted small">${atM}/8 seated</span></div>
+          <div class="muted small">${room.monopolyStarted ? 'Game in progress' : `Start money ${this.money(S.startingCash)}`}</div>
+          ${me && me.table === 'monopoly'
+            ? (room.monopolyStarted ? '' : `<button class="btn small primary" id="lp-start" ${atM < 2 ? 'disabled' : ''}>▶ Start Monopoly${atM < 2 ? ' (need 2)' : ` (${atM})`}</button>`)
+            : (room.monopolyStarted ? '' : '<button class="btn small" data-sit="monopoly">Take a seat</button>')}
+        </div>
+        <div class="tcard p">
+          <div class="tt">♠ Texas Hold'em <span class="muted small">${atP}/8 seated</span></div>
+          <div class="muted small">Buy-in ${this.money(S.buyIn)} · blinds ${S.smallBlind}/${S.bigBlind}</div>
+          ${me && me.table === 'poker' ? '' : '<button class="btn small" data-sit="poker">Take a seat</button>'}
+        </div>
+      </div>
+      <div class="lp-btns">
+        ${seated ? '' : '<button class="btn small ghost" id="btn-edit">🎨 Edit character</button>'}
+      </div>
+      <p class="muted small">Walk up to a chair and press <kbd>E</kbd>, or use “Take a seat”. Share the code <b>${room.code}</b> to invite friends.</p>`;
+    const edit = $('#btn-edit', this.el.lobby);
+    if (edit) edit.onclick = () => this.onEditCharacter();
+    const close = $('#lp-close', this.el.lobby);
+    if (close) close.onclick = () => { this.lobbyPinned = false; this.el.lobby.classList.add('hidden'); };
+    const start = $('#lp-start', this.el.lobby);
+    if (start) start.onclick = () => this.emit('startMonopoly', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
+    this.el.lobby.querySelectorAll('[data-sit]').forEach((b) => { b.onclick = () => this.onSitAny(b.dataset.sit); });
     this.el.lobby.querySelectorAll('[data-kick]').forEach((b) => {
-      b.onclick = () => this.emit('kick', { id: b.dataset.kick }, (res) => !res.ok && this.toast(esc(res.error), 'err'));
+      b.onclick = () => this.confirm(`Remove ${esc(this.nameOf(b.dataset.kick))}?`, 'They will be removed from the lobby.', () => this.emit('kick', { id: b.dataset.kick }, (res) => !res.ok && this.toast(esc(res.error), 'err')));
     });
+    this.refreshMonopolyVisibility();
+  }
+
+  toggleLobby() {
+    const hidden = this.el.lobby.classList.toggle('hidden');
+    this.lobbyPinned = !hidden;
+  }
+
+  refreshMonopolyVisibility() {
+    const show = this.atMonopoly();
+    this.el.players.classList.toggle('hidden', !show || !this.game);
+    this.el.actions.classList.toggle('hidden', !show);
+    this.el.auction.classList.toggle('hidden', !show || !this.game || !this.game.auction);
+    this.el.trades.classList.toggle('hidden', !show);
+    if (show) this.renderActions();
   }
 
   setSpeaking(set) {
     this.speaking = set;
-    if (this.game) this.renderPlayers();
+    if (this.game && this.atMonopoly()) this.renderPlayers();
   }
 
   // ---------------- game ----------------
   setGame(game, fresh, initial) {
+    if (!game) { this.resetGame(); this.refreshMonopolyVisibility(); return; }
     this.game = game;
     if (game.auction) this.auctionReceived = performance.now();
-    // Log lines
-    game.log.filter((l) => l.seq > this.lastLogSeq).forEach((l) => this.addFeed(esc(l.text)));
+    game.log.filter((l) => l.seq > this.lastLogSeq).forEach((l) => this.addFeed(`🎲 ${esc(l.text)}`));
     if (game.log.length) this.lastLogSeq = Math.max(this.lastLogSeq, game.log[game.log.length - 1].seq);
-
-    if (!initial) fresh.forEach((ev) => this.onEvent(ev));
+    const here = this.atMonopoly();
+    if (!initial && here) {
+      // Card popups wait until the dice have landed and the token has moved.
+      const delay = Math.max(0, (this.animEndsAt || 0) - performance.now());
+      fresh.forEach((ev) => (ev.t === 'card' ? setTimeout(() => this.onEvent(ev), Math.min(delay, 4500)) : this.onEvent(ev)));
+    }
+    this.refreshMonopolyVisibility();
+    if (!here) return;
     this.renderPlayers();
-    this.renderActions();
     this.renderAuction();
     this.renderTrades();
     if (this.modalKind === 'manage') this.renderManage();
@@ -151,7 +200,7 @@ export class Hud {
   onEvent(ev) {
     const mine = ev.pid === this.me;
     switch (ev.t) {
-      case 'dice': sfx.play('dice'); break;
+      // Dice, buying, building and jail are heard in 3D from the table (world.js).
       case 'card':
         sfx.play('card');
         this.showCard(ev);
@@ -159,10 +208,8 @@ export class Hud {
       case 'turn':
         if (mine) { sfx.play('turn'); this.toast('🎲 Your turn!', 'good'); }
         break;
-      case 'buy': sfx.play('coin'); break;
       case 'pay': if (ev.from === this.me || ev.to === this.me) sfx.play(ev.to === this.me ? 'coin' : 'pay'); break;
-      case 'jail': sfx.play('jail'); if (mine) this.toast('⛓️ You went to Jail!', 'err'); break;
-      case 'build': sfx.play('build'); break;
+      case 'jail': if (mine) this.toast('⛓️ You went to Jail!', 'err'); break;
       case 'trade': if (ev.to === this.me) { sfx.play('turn'); this.toast(`🤝 ${esc(this.nameOf(ev.from))} sent you a trade offer`); } break;
       case 'win': sfx.play('win'); break;
       default: break;
@@ -216,7 +263,13 @@ export class Hud {
   renderActions() {
     const g = this.game;
     const bar = this.el.actions;
-    bar.classList.remove('hidden');
+    if (!g) {
+      const atM = this.room ? this.room.players.filter((p) => p.table === 'monopoly' && p.connected).length : 0;
+      bar.innerHTML = `<div class="status">🎲 You're at the Monopoly table. ${atM < 2 ? 'Waiting for at least one more player to sit down…' : `${atM} players seated.`}</div>
+        <div class="btns"><button class="btn primary" data-a="startMonopoly" ${atM < 2 ? 'disabled' : ''}>▶ Start Monopoly</button><button class="btn ghost" data-a="stand">🚶 Stand up</button></div>`;
+      bar.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => this.handle(b.dataset.a); });
+      return;
+    }
     const meP = this.gp(this.me);
     if (!meP) { bar.innerHTML = '<div class="status">Spectating</div>'; return; }
     const myTurn = g.current === this.me;
@@ -226,7 +279,7 @@ export class Hud {
 
     if (g.phase === 'over') {
       status = `🏆 <b>${esc(this.nameOf(g.winner))}</b> wins!`;
-      if (this.room && this.room.hostId === this.me) buttons.push(['restart', '🔁 Back to lobby', 'primary']);
+      buttons.push(['restart', '🔁 New game', 'primary']);
     } else if (meP.bankrupt) {
       status = 'You are bankrupt — watching the rest of the game.';
     } else if (this.myDebt()) {
@@ -278,7 +331,9 @@ export class Hud {
     switch (a) {
       case 'manage': return this.openManage();
       case 'trade': return this.openTrade();
-      case 'restart': return this.emit('restart', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
+      case 'restart': return this.emit('resetMonopoly', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
+      case 'startMonopoly': return this.emit('startMonopoly', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
+      case 'stand': return this.emit('stand', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
       case 'bankrupt':
         return this.confirm('Declare bankruptcy?', 'You will be out of the game and your assets go to your creditor.', () => this.act('bankrupt'));
       default: return this.act(a);
@@ -613,15 +668,21 @@ export class Hud {
     this.openModal('help', `
       <h2>How to play</h2>
       <div class="help">
-        <h4>Lobby</h4>
+        <h4>Walking around</h4>
         <p>Click the 3D view to look around. <kbd>W A S D</kbd> move · <kbd>Shift</kbd> run · <kbd>Space</kbd> jump · <kbd>Esc</kbd> free the mouse.</p>
-        <h4>At the table</h4>
-        <p>Hold <kbd>right mouse</kbd> and drag to look around · <kbd>scroll</kbd> to zoom · <kbd>V</kbd> top-down board view · hover a space to see its card.</p>
-        <p>Shortcuts: <kbd>R</kbd> roll · <kbd>B</kbd> buy · <kbd>E</kbd> end turn · <kbd>M</kbd> mute · <kbd>Enter</kbd> chat.</p>
+        <p>Walk up to a chair and press <kbd>E</kbd> to sit. <kbd>Q</kbd> stands you up again.</p>
+        <h4>Emotes</h4>
+        <p><kbd>1</kbd> wave · <kbd>2</kbd> dance · <kbd>3</kbd> laugh · <kbd>4</kbd> facepalm · <kbd>5</kbd> cheer · <kbd>6</kbd> clap. Characters also react by themselves when they buy, pay big rent, go to jail or win a pot.</p>
+        <h4>At a table</h4>
+        <p>Hold <kbd>right mouse</kbd> and drag to look around · <kbd>scroll</kbd> to zoom · <kbd>V</kbd> overhead view.</p>
+        <p>When anyone rolls the dice, the camera swings over the board so you can watch where the token lands (switch off with 🎥 at the top).</p>
+        <p>Monopoly: <kbd>R</kbd> roll · <kbd>B</kbd> buy · <kbd>E</kbd> end turn. Hover a space to see its card.</p>
+        <p>Poker: <kbd>F</kbd> fold · <kbd>C</kbd> check / call. Use the slider or the ½ Pot / Pot buttons to raise.</p>
         <h4>Voice</h4>
-        <p>Click <b>Join voice</b> and allow your microphone. Voices are positional: people closer to you are louder, and you hear them from their direction.</p>
+        <p>Click <b>Join voice</b> and allow your microphone. Voices are positional: people closer to you are louder. <kbd>M</kbd> mutes. Mouths move when people talk!</p>
         <h4>Rules</h4>
-        <p>Classic rules: ${this.money(1500)} start, ${this.money(200)} for passing GO, doubles roll again (three in a row = Jail), unbought property goes to auction, rent doubles on a full colour set, build evenly, mortgage for half, unmortgage +10%. Free Parking does nothing. Last player standing wins.</p>
+        <p><b>Monopoly:</b> classic rules. Doubles roll again (three in a row = Jail), unbought property is auctioned, rent doubles on a full colour set, build evenly, mortgage for half, unmortgage +10%.</p>
+        <p><b>Texas Hold'em:</b> no-limit, blinds rotate, side pots for all-ins, 30 seconds per decision. Run out of chips? Hit Rebuy.</p>
       </div>
       <div class="modal-btns"><button class="btn primary" data-close>Got it</button></div>`);
   }
