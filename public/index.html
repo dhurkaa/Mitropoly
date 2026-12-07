@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MITROPOLY</title>
+  <meta name="theme-color" content="#0f1220">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎩</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css">
+  <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js" } }</script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <!-- Main menu -->
+  <section id="menu">
+    <div class="menu-bg" aria-hidden="true">
+      <span class="float f1">🎲</span><span class="float f2">🏠</span><span class="float f3">💰</span>
+      <span class="float f4">🎩</span><span class="float f5">🎲</span><span class="float f6">🏨</span>
+      <span class="float f7">💸</span><span class="float f8">🔑</span>
+    </div>
+    <div class="menu-shell">
+      <header class="menu-head">
+        <h1 class="logo" aria-label="MITROPOLY">
+          <span>M</span><span>I</span><span>T</span><span>R</span><span>O</span><span>P</span><span>O</span><span>L</span><span>Y</span>
+        </h1>
+        <p class="tagline">Roll, buy, bankrupt your friends · proximity voice · up to 8 players</p>
+      </header>
+      <div class="menu-main">
+        <div class="stage">
+          <canvas id="preview"></canvas>
+          <div class="stage-ui">
+            <div class="stage-name" id="stage-name">Player</div>
+            <div class="stage-btns">
+              <button class="chip small" id="pv-face" title="Zoom to the face">🔍 Face</button>
+              <button class="chip small" id="pv-body" title="Show the whole body">🧍 Body</button>
+              <button class="chip small" id="pv-wave" title="Say hi">👋 Wave</button>
+              <button class="chip small" id="pv-cheer" title="Celebrate">🎉 Cheer</button>
+            </div>
+          </div>
+          <span class="hint">drag to spin · scroll to zoom</span>
+        </div>
+        <div class="menu-side">
+          <div class="card cz-card"><div id="customizer"></div></div>
+          <div class="card play-card">
+            <button id="btn-create" class="btn primary big shine">🏠 Host a lobby</button>
+            <div class="join-row">
+              <input id="join-code" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Lobby code">
+              <button id="btn-join" class="btn big">Join →</button>
+            </div>
+            <button id="btn-rejoin" class="btn ghost small hidden"></button>
+            <p id="menu-error" class="error"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Host setup -->
+    <div id="host-setup" class="hidden" role="dialog" aria-label="Host a lobby">
+      <div class="host-box">
+        <h2>🏠 Host a lobby</h2>
+        <p class="muted small">You can change all of this later from the lobby.</p>
+        <div id="host-form"></div>
+        <div class="modal-btns">
+          <button class="btn ghost" id="host-cancel">Cancel</button>
+          <button class="btn primary big shine" id="host-go">Open the lobby →</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- In-room HUD -->
+  <section id="hud" class="hidden">
+    <div id="topbar">
+      <button id="code-chip" class="chip" title="Copy invite link">Lobby <b id="room-code"></b> 📋</button>
+      <button id="btn-voice" class="chip">🎤 Join voice</button>
+      <button id="btn-view" class="chip hidden" title="Toggle top-down board view (V)">🗺️ Board view</button>
+      <button id="btn-autocam" class="chip hidden" title="Swing the camera over the board on every roll (C)">🎥 Dice cam</button>
+      <button id="btn-help" class="chip" title="Controls &amp; rules">❔ Help</button>
+      <button id="btn-leave" class="chip danger">Leave</button>
+    </div>
+
+    <div id="crosshair" class="hidden"></div>
+    <div id="click-hint">Click to look around · <b>WASD</b> move · <b>Shift</b> run · <b>Space</b> jump · <b>Esc</b> free mouse</div>
+
+    <aside id="lobby-panel" class="panel"></aside>
+    <aside id="players-panel" class="panel hidden"></aside>
+    <div id="auction-panel" class="panel hidden"></div>
+    <div id="trade-offers"></div>
+    <div id="action-bar" class="hidden"></div>
+
+    <div id="chat" class="panel">
+      <div id="feed"></div>
+      <input id="chat-input" maxlength="200" placeholder="Press Enter to chat…" autocomplete="off">
+    </div>
+
+    <div id="tooltip" class="hidden"></div>
+    <div id="card-pop" class="hidden"></div>
+    <div id="toast"></div>
+    <div id="banner" class="hidden"></div>
+  </section>
+
+  <div id="modal" class="hidden"><div class="modal-box"></div></div>
+
+  <script src="/socket.io/socket.io.min.js"></script>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

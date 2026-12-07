@@ -1,0 +1,756 @@
+'use strict';
+
+/**
+ * Authoritative game engine. Pure state machine: no sockets, no timers.
+ * The room calls `act()` for player input and `tick()` once a second (auction timer).
+ *
+ * Phases (for the current player):
+ *   roll    -> may roll (or pay/use card when in jail)
+ *   buy     -> landed on unowned property: buy or auction
+ *   auction -> everyone bids; ends on passes or timer
+ *   end     -> may end turn
+ *   over    -> game finished
+ * Outstanding debts (state.debts) block roll/buy/end until the debtor pays or goes bankrupt.
+ */
+
+const B = require('./board');
+const { CHANCE, CHEST } = require('./cards');
+
+const PLAYER_COLORS = ['#e53935', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#fb8c00', '#00acc1', '#ec407a'];
+const AUCTION_START_MS = 20000;
+const AUCTION_BID_MS = 10000;
+const MAX_EVENTS = 40;
+const MAX_LOG = 80;
+
+class GameError extends Error {}
+const fail = (msg) => { throw new GameError(msg); };
+const int = (v) => (Number.isInteger(v) ? v : NaN);
+
+function shuffle(arr, rng) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+class Game {
+  /**
+   * @param {{id:string,name:string,seat:number}[]} players seat-ordered players
+   * @param {{rng?:()=>number, now?:()=>number}} [opts]
+   */
+  constructor(players, opts = {}) {
+    if (players.length < 2 || players.length > 8) fail('Need 2–8 players');
+    this.rng = opts.rng || Math.random;
+    this.now = opts.now || Date.now;
+    this.goSalary = Number.isInteger(opts.goSalary) ? opts.goSalary : B.GO_SALARY;
+    const startingCash = Number.isInteger(opts.startingCash) ? opts.startingCash : B.STARTING_CASH;
+    this.seq = 0;
+
+    this.players = players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      seat: p.seat,
+      color: PLAYER_COLORS[p.seat % PLAYER_COLORS.length],
+      cash: startingCash,
+      pos: 0,
+      inJail: false,
+      jailTurns: 0,
+      goojf: [], // deck names: 'chance' | 'chest'
+      bankrupt: false,
+    }));
+    this.props = B.SPACES.map((s) => (B.isOwnable(s.index) ? { owner: null, houses: 0, mortgaged: false } : null));
+    this.housesLeft = B.MAX_HOUSES;
+    this.hotelsLeft = B.MAX_HOTELS;
+    this.decks = {
+      chance: shuffle(CHANCE.map((_, i) => i), this.rng),
+      chest: shuffle(CHEST.map((_, i) => i), this.rng),
+    };
+
+    this.turn = Math.floor(this.rng() * this.players.length);
+    this.phase = 'roll';
+    this.dice = null;
+    this.doublesCount = 0;
+    this.extraRoll = false;
+    this.pendingBuy = null;
+    this.auction = null;
+    this.debts = [];
+    this.trades = [];
+    this.tradeSeq = 0;
+    this.events = [];
+    this.log = [];
+    this.winner = null;
+
+    this.addLog(`Game started. ${this.cur.name} goes first.`);
+  }
+
+  // ---------- helpers ----------
+  get cur() { return this.players[this.turn]; }
+  player(id) { return this.players.find((p) => p.id === id); }
+  alive() { return this.players.filter((p) => !p.bankrupt); }
+  money(n) { return B.money(n); }
+
+  addLog(text) {
+    this.log.push({ seq: ++this.seq, text });
+    if (this.log.length > MAX_LOG) this.log.shift();
+  }
+  emit(ev) {
+    this.events.push({ seq: ++this.seq, ...ev });
+    if (this.events.length > MAX_EVENTS) this.events.shift();
+  }
+  roll() {
+    return [1 + Math.floor(this.rng() * 6), 1 + Math.floor(this.rng() * 6)];
+  }
+  hasDebt(pid) { return this.debts.some((d) => d.debtor === pid); }
+  ownedBy(pid) { return this.props.map((p, i) => (p && p.owner === pid ? i : -1)).filter((i) => i >= 0); }
+  ownsGroup(pid, group) { return B.GROUP_MEMBERS[group].every((i) => this.props[i].owner === pid); }
+  groupHasBuildings(group) { return B.GROUP_MEMBERS[group].some((i) => this.props[i].houses > 0); }
+
+  /** Transfer money; if the payer can't cover it, record a debt instead. */
+  pay(from, to, amount, reason) {
+    if (amount <= 0) return;
+    if (from.cash >= amount && !this.hasDebt(from.id)) {
+      from.cash -= amount;
+      if (to) to.cash += amount;
+      this.addLog(`${from.name} paid ${this.money(amount)} ${to ? `to ${to.name}` : 'to the bank'}${reason ? ` (${reason})` : ''}.`);
+      this.emit({ t: 'pay', from: from.id, to: to ? to.id : null, amount });
+    } else {
+      this.debts.push({ debtor: from.id, creditor: to ? to.id : null, amount, reason: reason || 'payment' });
+      this.addLog(`${from.name} owes ${this.money(amount)} ${to ? `to ${to.name}` : 'to the bank'} and must raise money.`);
+    }
+  }
+
+  // ---------- rent ----------
+  rentFor(i, { diceSum = 0, stationMult = 1, utilityTimes = 0 } = {}) {
+    const s = B.SPACES[i];
+    const prop = this.props[i];
+    if (!prop.owner || prop.mortgaged) return 0;
+    if (s.type === 'street') {
+      if (prop.houses > 0) return s.rent[prop.houses];
+      return this.ownsGroup(prop.owner, s.group) ? s.rent[0] * 2 : s.rent[0];
+    }
+    if (s.type === 'station') {
+      const count = B.GROUP_MEMBERS.station.filter((k) => this.props[k].owner === prop.owner).length;
+      return B.STATION_RENT[count] * stationMult;
+    }
+    const count = B.GROUP_MEMBERS.utility.filter((k) => this.props[k].owner === prop.owner).length;
+    return (utilityTimes || B.UTILITY_MULT[count]) * diceSum;
+  }
+
+  // ---------- movement ----------
+  moveTo(p, target, { collectGo = true, direct = false } = {}) {
+    const from = p.pos;
+    if (collectGo && target < from) this.passGo(p);
+    p.pos = target;
+    this.emit({ t: 'move', pid: p.id, from, to: target, direct });
+  }
+  moveBy(p, steps) {
+    const from = p.pos;
+    const to = (((from + steps) % 40) + 40) % 40;
+    if (steps > 0 && from + steps >= 40) this.passGo(p);
+    p.pos = to;
+    this.emit({ t: 'move', pid: p.id, from, to, direct: steps < 0, back: steps < 0 });
+  }
+  passGo(p) {
+    p.cash += this.goSalary;
+    this.addLog(`${p.name} passed GO and collected ${this.money(this.goSalary)}.`);
+  }
+  sendToJail(p) {
+    const from = p.pos;
+    p.pos = B.JAIL_INDEX;
+    p.inJail = true;
+    p.jailTurns = 0;
+    this.extraRoll = false;
+    this.doublesCount = 0;
+    this.emit({ t: 'move', pid: p.id, from, to: B.JAIL_INDEX, direct: true });
+    this.emit({ t: 'jail', pid: p.id });
+    this.addLog(`${p.name} was sent to Jail.`);
+  }
+
+  /** Resolve the space the player is standing on. */
+  landOn(p, opts = {}) {
+    const i = p.pos;
+    const s = B.SPACES[i];
+    if (B.isOwnable(i)) {
+      const prop = this.props[i];
+      if (!prop.owner) {
+        this.pendingBuy = i;
+        this.phase = 'buy';
+        return;
+      }
+      if (prop.owner === p.id) return;
+      if (prop.mortgaged) {
+        this.addLog(`${B.label(i)} is mortgaged — no rent.`);
+        return;
+      }
+      const owner = this.player(prop.owner);
+      const diceSum = opts.diceSum ?? (this.dice ? this.dice[0] + this.dice[1] : 0);
+      const rent = this.rentFor(i, { diceSum, stationMult: opts.stationMult, utilityTimes: opts.utilityTimes });
+      this.pay(p, owner, rent, `rent for ${B.label(i)}`);
+      return;
+    }
+    switch (s.type) {
+      case 'tax':
+        this.pay(p, null, s.amount, s.name);
+        break;
+      case 'chance':
+      case 'chest':
+        this.drawCard(p, s.type);
+        break;
+      case 'gotojail':
+        this.sendToJail(p);
+        break;
+      default:
+        break;
+    }
+  }
+
+  drawCard(p, deckName) {
+    const deck = this.decks[deckName];
+    const idx = deck.shift();
+    const card = (deckName === 'chance' ? CHANCE : CHEST)[idx];
+    if (card.kind === 'goojf') p.goojf.push(deckName);
+    else deck.push(idx);
+
+    const title = deckName === 'chance' ? 'Chance' : 'Community Chest';
+    this.emit({ t: 'card', pid: p.id, deck: deckName, text: card.text });
+    this.addLog(`${p.name} drew ${title}: "${card.text}"`);
+
+    switch (card.kind) {
+      case 'advance':
+        this.moveTo(p, card.to, { collectGo: true });
+        this.landOn(p);
+        break;
+      case 'nearest': {
+        let k = p.pos;
+        do { k = (k + 1) % 40; } while (B.SPACES[k].group !== card.group);
+        this.moveTo(p, k, { collectGo: true });
+        const prop = this.props[k];
+        if (prop.owner && prop.owner !== p.id && !prop.mortgaged) {
+          if (card.group === 'station') {
+            this.landOn(p, { stationMult: 2 });
+          } else {
+            const d = this.roll();
+            this.emit({ t: 'dice', pid: p.id, dice: d, bonus: true });
+            this.addLog(`${p.name} threw ${d[0]} + ${d[1]} for the utility.`);
+            this.landOn(p, { diceSum: d[0] + d[1], utilityTimes: 10 });
+          }
+        } else {
+          this.landOn(p);
+        }
+        break;
+      }
+      case 'collect':
+        p.cash += card.amount;
+        this.emit({ t: 'pay', from: null, to: p.id, amount: card.amount });
+        break;
+      case 'pay':
+        this.pay(p, null, card.amount, title);
+        break;
+      case 'goojf':
+        break;
+      case 'jail':
+        this.sendToJail(p);
+        break;
+      case 'back':
+        this.moveBy(p, -card.n);
+        this.landOn(p);
+        break;
+      case 'repairs': {
+        let houses = 0;
+        let hotels = 0;
+        this.ownedBy(p.id).forEach((i) => {
+          const h = this.props[i].houses;
+          if (h === 5) hotels++;
+          else houses += h;
+        });
+        this.pay(p, null, houses * card.house + hotels * card.hotel, 'repairs');
+        break;
+      }
+      case 'payEach':
+        this.alive().filter((o) => o.id !== p.id).forEach((o) => this.pay(p, o, card.amount, title));
+        break;
+      case 'collectEach':
+        this.alive().filter((o) => o.id !== p.id).forEach((o) => this.pay(o, p, card.amount, 'birthday'));
+        break;
+      default:
+        break;
+    }
+  }
+
+  afterLanding() {
+    if (this.phase === 'buy') return;
+    this.phase = this.extraRoll && !this.cur.inJail && !this.cur.bankrupt ? 'roll' : 'end';
+  }
+
+  // ---------- turn ----------
+  nextTurn() {
+    this.doublesCount = 0;
+    this.extraRoll = false;
+    this.pendingBuy = null;
+    this.dice = null;
+    if (this.alive().length <= 1) return this.finish();
+    let t = this.turn;
+    do { t = (t + 1) % this.players.length; } while (this.players[t].bankrupt);
+    this.turn = t;
+    this.phase = 'roll';
+    this.emit({ t: 'turn', pid: this.cur.id });
+    this.addLog(`It's ${this.cur.name}'s turn.`);
+  }
+
+  finish() {
+    const alive = this.alive();
+    this.phase = 'over';
+    this.winner = alive[0] ? alive[0].id : null;
+    this.auction = null;
+    this.trades = [];
+    if (alive[0]) {
+      this.addLog(`🏆 ${alive[0].name} wins the game!`);
+      this.emit({ t: 'win', pid: alive[0].id });
+    }
+  }
+
+  // ---------- actions ----------
+  act(pid, type, payload = {}) {
+    try {
+      const p = this.player(pid);
+      if (!p) fail('You are not in this game');
+      if (this.phase === 'over') fail('The game is over');
+      if (p.bankrupt) fail('You are bankrupt');
+      const handler = this[`a_${type}`];
+      if (typeof handler !== 'function') fail('Unknown action');
+      handler.call(this, p, payload || {});
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof GameError) return { ok: false, error: err.message };
+      throw err;
+    }
+  }
+
+  requireTurn(p, ...phases) {
+    if (this.cur.id !== p.id) fail("It's not your turn");
+    if (phases.length && !phases.includes(this.phase)) fail('You cannot do that right now');
+    if (this.debts.length) fail('Waiting for outstanding debts to be settled');
+  }
+
+  a_roll(p) {
+    this.requireTurn(p, 'roll');
+    const d = this.roll();
+    const doubles = d[0] === d[1];
+    const sum = d[0] + d[1];
+    this.dice = d;
+    this.emit({ t: 'dice', pid: p.id, dice: d });
+    this.addLog(`${p.name} rolled ${d[0]} + ${d[1]}${doubles ? ' (doubles)' : ''}.`);
+
+    if (p.inJail) {
+      this.extraRoll = false;
+      if (doubles) {
+        p.inJail = false;
+        p.jailTurns = 0;
+        this.addLog(`${p.name} rolled doubles and left Jail.`);
+      } else {
+        p.jailTurns += 1;
+        if (p.jailTurns < 3) {
+          this.phase = 'end';
+          return;
+        }
+        p.inJail = false;
+        p.jailTurns = 0;
+        this.pay(p, null, B.JAIL_FINE, 'jail fine after 3 turns');
+      }
+      this.moveBy(p, sum);
+      this.landOn(p);
+      return this.afterLanding();
+    }
+
+    if (doubles) {
+      this.doublesCount += 1;
+      if (this.doublesCount >= 3) {
+        this.addLog(`${p.name} rolled doubles three times — speeding!`);
+        this.sendToJail(p);
+        this.phase = 'end';
+        return;
+      }
+    }
+    this.extraRoll = doubles;
+    this.moveBy(p, sum);
+    this.landOn(p);
+    this.afterLanding();
+  }
+
+  a_payJail(p) {
+    this.requireTurn(p, 'roll');
+    if (!p.inJail) fail('You are not in Jail');
+    if (p.cash < B.JAIL_FINE) fail('Not enough cash');
+    p.cash -= B.JAIL_FINE;
+    p.inJail = false;
+    p.jailTurns = 0;
+    this.addLog(`${p.name} paid ${this.money(B.JAIL_FINE)} to leave Jail.`);
+  }
+
+  a_useCard(p) {
+    this.requireTurn(p, 'roll');
+    if (!p.inJail) fail('You are not in Jail');
+    if (!p.goojf.length) fail('You have no Get Out of Jail Free card');
+    const deck = p.goojf.shift();
+    const list = deck === 'chance' ? CHANCE : CHEST;
+    this.decks[deck].push(list.findIndex((c) => c.kind === 'goojf'));
+    p.inJail = false;
+    p.jailTurns = 0;
+    this.addLog(`${p.name} used a Get Out of Jail Free card.`);
+  }
+
+  a_buy(p) {
+    this.requireTurn(p, 'buy');
+    const i = this.pendingBuy;
+    const s = B.SPACES[i];
+    if (p.cash < s.price) fail('Not enough cash — mortgage something or auction it');
+    p.cash -= s.price;
+    this.props[i].owner = p.id;
+    this.pendingBuy = null;
+    this.emit({ t: 'buy', pid: p.id, space: i });
+    this.addLog(`${p.name} bought ${B.label(i)} for ${this.money(s.price)}.`);
+    this.afterBuyPhase();
+  }
+
+  a_auction(p) {
+    this.requireTurn(p, 'buy');
+    const i = this.pendingBuy;
+    this.pendingBuy = null;
+    this.auction = {
+      space: i,
+      highBid: 0,
+      highBidder: null,
+      active: this.alive().map((o) => o.id),
+      deadline: this.now() + AUCTION_START_MS,
+    };
+    this.phase = 'auction';
+    this.addLog(`${B.label(i)} is up for auction!`);
+    this.emit({ t: 'auction', space: i });
+  }
+
+  a_bid(p, { amount }) {
+    const a = this.auction;
+    if (this.phase !== 'auction' || !a) fail('No auction running');
+    if (!a.active.includes(p.id)) fail('You have left this auction');
+    amount = int(amount);
+    if (!(amount > a.highBid)) fail(`Bid must be more than ${this.money(a.highBid)}`);
+    if (amount > p.cash) fail('You cannot bid more than your cash');
+    a.highBid = amount;
+    a.highBidder = p.id;
+    a.deadline = Math.max(a.deadline, this.now() + AUCTION_BID_MS);
+    this.addLog(`${p.name} bid ${this.money(amount)}.`);
+    this.checkAuction();
+  }
+
+  a_pass(p) {
+    const a = this.auction;
+    if (this.phase !== 'auction' || !a) fail('No auction running');
+    if (!a.active.includes(p.id)) fail('Already passed');
+    if (a.highBidder === p.id) fail('You are the highest bidder');
+    a.active = a.active.filter((id) => id !== p.id);
+    this.addLog(`${p.name} passed.`);
+    this.checkAuction();
+  }
+
+  checkAuction() {
+    const a = this.auction;
+    if (!a) return;
+    const done = a.active.length === 0 || (a.active.length === 1 && a.active[0] === a.highBidder);
+    if (done) this.endAuction();
+  }
+
+  endAuction() {
+    const a = this.auction;
+    this.auction = null;
+    const winner = a.highBidder && this.player(a.highBidder);
+    if (winner && !winner.bankrupt && winner.cash >= a.highBid) {
+      winner.cash -= a.highBid;
+      this.props[a.space].owner = winner.id;
+      this.emit({ t: 'buy', pid: winner.id, space: a.space });
+      this.addLog(`${winner.name} won ${B.label(a.space)} for ${this.money(a.highBid)}.`);
+    } else {
+      this.addLog(`No one bought ${B.label(a.space)}.`);
+    }
+    this.afterBuyPhase();
+  }
+
+  afterBuyPhase() {
+    if (this.cur.bankrupt) return this.nextTurn();
+    this.phase = this.extraRoll && !this.cur.inJail ? 'roll' : 'end';
+  }
+
+  a_endTurn(p) {
+    this.requireTurn(p, 'end');
+    this.nextTurn();
+  }
+
+  // ---------- property management ----------
+  ownStreet(p, i) {
+    i = int(i);
+    const s = B.SPACES[i];
+    if (!s || !B.isOwnable(i)) fail('Not a property');
+    if (this.props[i].owner !== p.id) fail('You do not own that');
+    return { i, s, prop: this.props[i] };
+  }
+
+  a_build(p, { space }) {
+    const { i, s, prop } = this.ownStreet(p, space);
+    if (s.type !== 'street') fail('You can only build on streets');
+    if (this.hasDebt(p.id)) fail('Settle your debt first');
+    if (this.phase === 'auction') fail('Wait for the auction to finish');
+    if (!this.ownsGroup(p.id, s.group)) fail('You need the whole colour set');
+    const members = B.GROUP_MEMBERS[s.group];
+    if (members.some((k) => this.props[k].mortgaged)) fail('Unmortgage the set first');
+    if (prop.houses >= 5) fail('Already has a hotel');
+    const min = Math.min(...members.map((k) => this.props[k].houses));
+    if (prop.houses > min) fail('Build evenly across the set');
+    const cost = B.GROUPS[s.group].houseCost;
+    if (p.cash < cost) fail('Not enough cash');
+    if (prop.houses === 4) {
+      if (this.hotelsLeft < 1) fail('The bank has no hotels left');
+      this.hotelsLeft -= 1;
+      this.housesLeft += 4;
+    } else {
+      if (this.housesLeft < 1) fail('The bank has no houses left');
+      this.housesLeft -= 1;
+    }
+    prop.houses += 1;
+    p.cash -= cost;
+    this.emit({ t: 'build', pid: p.id, space: i });
+    this.addLog(`${p.name} built ${prop.houses === 5 ? 'a hotel' : 'a house'} on ${B.label(i)}.`);
+  }
+
+  a_sell(p, { space }) {
+    const { i, s, prop } = this.ownStreet(p, space);
+    if (s.type !== 'street' || prop.houses === 0) fail('Nothing to sell there');
+    const members = B.GROUP_MEMBERS[s.group];
+    const max = Math.max(...members.map((k) => this.props[k].houses));
+    if (prop.houses < max) fail('Sell evenly across the set');
+    const half = B.GROUPS[s.group].houseCost / 2;
+    if (prop.houses === 5) {
+      this.hotelsLeft += 1;
+      if (this.housesLeft >= 4) {
+        this.housesLeft -= 4;
+        prop.houses = 4;
+        p.cash += half;
+      } else {
+        // Bank short of houses: the hotel goes back completely.
+        p.cash += half * 5;
+        prop.houses = 0;
+      }
+    } else {
+      prop.houses -= 1;
+      this.housesLeft += 1;
+      p.cash += half;
+    }
+    this.emit({ t: 'build', pid: p.id, space: i });
+    this.addLog(`${p.name} sold a building on ${B.label(i)}.`);
+  }
+
+  a_mortgage(p, { space }) {
+    const { i, s, prop } = this.ownStreet(p, space);
+    if (prop.mortgaged) fail('Already mortgaged');
+    if (s.group && this.groupHasBuildings(s.group) && s.type === 'street') fail('Sell the buildings in this set first');
+    prop.mortgaged = true;
+    p.cash += s.price / 2;
+    this.addLog(`${p.name} mortgaged ${B.label(i)} for ${this.money(s.price / 2)}.`);
+  }
+
+  a_unmortgage(p, { space }) {
+    const { i, s, prop } = this.ownStreet(p, space);
+    if (!prop.mortgaged) fail('Not mortgaged');
+    if (this.hasDebt(p.id)) fail('Settle your debt first');
+    const cost = Math.ceil(s.price * 0.55);
+    if (p.cash < cost) fail('Not enough cash');
+    prop.mortgaged = false;
+    p.cash -= cost;
+    this.addLog(`${p.name} unmortgaged ${B.label(i)} for ${this.money(cost)}.`);
+  }
+
+  // ---------- debts & bankruptcy ----------
+  a_payDebt(p) {
+    const d = this.debts.find((x) => x.debtor === p.id);
+    if (!d) fail('You have no debt');
+    if (p.cash < d.amount) fail(`You need ${this.money(d.amount - p.cash)} more`);
+    const creditor = d.creditor && this.player(d.creditor);
+    p.cash -= d.amount;
+    if (creditor && !creditor.bankrupt) creditor.cash += d.amount;
+    this.debts.splice(this.debts.indexOf(d), 1);
+    this.addLog(`${p.name} paid ${this.money(d.amount)} ${creditor ? `to ${creditor.name}` : 'to the bank'}.`);
+    this.emit({ t: 'pay', from: p.id, to: creditor ? creditor.id : null, amount: d.amount });
+  }
+
+  a_bankrupt(p) {
+    this.declareBankrupt(p);
+  }
+
+  /** Used for voluntary resignation, unpaid debt, and players removed by the host. */
+  declareBankrupt(p) {
+    if (p.bankrupt) return;
+    const myDebts = this.debts.filter((d) => d.debtor === p.id);
+    const creditorIds = [...new Set(myDebts.map((d) => d.creditor))];
+    const creditor = creditorIds.length === 1 && creditorIds[0] ? this.player(creditorIds[0]) : null;
+    const toPlayer = creditor && !creditor.bankrupt ? creditor : null;
+
+    // Buildings go back to the bank at half price first.
+    this.ownedBy(p.id).forEach((i) => {
+      const prop = this.props[i];
+      if (prop.houses > 0) {
+        const half = B.GROUPS[B.SPACES[i].group].houseCost / 2;
+        if (prop.houses === 5) { this.hotelsLeft += 1; p.cash += half * 5; } else { this.housesLeft += prop.houses; p.cash += half * prop.houses; }
+        prop.houses = 0;
+      }
+    });
+
+    if (toPlayer) {
+      toPlayer.cash += p.cash;
+      this.ownedBy(p.id).forEach((i) => { this.props[i].owner = toPlayer.id; });
+      toPlayer.goojf.push(...p.goojf);
+      this.addLog(`${p.name} is bankrupt! Everything goes to ${toPlayer.name}.`);
+    } else {
+      this.ownedBy(p.id).forEach((i) => { this.props[i] = { owner: null, houses: 0, mortgaged: false }; });
+      p.goojf.forEach((deck) => {
+        const list = deck === 'chance' ? CHANCE : CHEST;
+        this.decks[deck].push(list.findIndex((c) => c.kind === 'goojf'));
+      });
+      this.addLog(`${p.name} is bankrupt! Their properties return to the bank.`);
+    }
+    p.cash = 0;
+    p.goojf = [];
+    p.bankrupt = true;
+    p.inJail = false;
+    this.debts = this.debts.filter((d) => d.debtor !== p.id);
+    this.debts.forEach((d) => { if (d.creditor === p.id) d.creditor = null; });
+    this.trades = this.trades.filter((t) => t.from !== p.id && t.to !== p.id);
+    this.emit({ t: 'bankrupt', pid: p.id });
+
+    if (this.auction) {
+      const a = this.auction;
+      a.active = a.active.filter((id) => id !== p.id);
+      if (a.highBidder === p.id) { a.highBidder = null; a.highBid = 0; }
+      this.checkAuction();
+    }
+
+    if (this.alive().length <= 1) return this.finish();
+    if (this.cur.id === p.id) {
+      if (this.auction) return; // auction resolves, then afterBuyPhase advances the turn
+      this.nextTurn();
+    }
+  }
+
+  // ---------- trading ----------
+  normalizeSide(side, owner) {
+    const cash = int(side && side.cash !== undefined ? side.cash : 0);
+    const cards = int(side && side.cards !== undefined ? side.cards : 0);
+    const props = Array.isArray(side && side.props) ? [...new Set(side.props.map(int))] : [];
+    if (!(cash >= 0) || !(cards >= 0)) fail('Invalid amounts');
+    if (cash > owner.cash) fail(`${owner.name} does not have ${this.money(cash)}`);
+    if (cards > owner.goojf.length) fail(`${owner.name} does not have that many jail cards`);
+    props.forEach((i) => {
+      if (!B.isOwnable(i) || this.props[i].owner !== owner.id) fail(`${owner.name} does not own one of those properties`);
+      const s = B.SPACES[i];
+      if (s.type === 'street' && this.groupHasBuildings(s.group)) fail(`Sell buildings in ${B.GROUPS[s.group].label} before trading`);
+    });
+    return { cash, cards, props };
+  }
+
+  a_proposeTrade(p, { to, offer, request }) {
+    const other = this.player(to);
+    if (!other || other.bankrupt || other.id === p.id) fail('Pick another active player');
+    const o = this.normalizeSide(offer, p);
+    const r = this.normalizeSide(request, other);
+    if (!o.cash && !o.cards && !o.props.length && !r.cash && !r.cards && !r.props.length) fail('The trade is empty');
+    this.trades = this.trades.filter((t) => t.from !== p.id);
+    const trade = { id: ++this.tradeSeq, from: p.id, to: other.id, offer: o, request: r };
+    this.trades.push(trade);
+    this.addLog(`${p.name} proposed a trade to ${other.name}.`);
+    this.emit({ t: 'trade', id: trade.id, from: p.id, to: other.id });
+  }
+
+  findTrade(id) {
+    const t = this.trades.find((x) => x.id === int(id));
+    if (!t) fail('That trade no longer exists');
+    return t;
+  }
+
+  a_acceptTrade(p, { id }) {
+    const t = this.findTrade(id);
+    if (t.to !== p.id) fail('This trade is not for you');
+    const from = this.player(t.from);
+    try {
+      this.normalizeSide(t.offer, from);
+      this.normalizeSide(t.request, p);
+    } catch (e) {
+      this.trades = this.trades.filter((x) => x.id !== t.id);
+      throw e;
+    }
+    // Receiving a mortgaged property costs 10% interest.
+    const fee = (ids) => ids.filter((i) => this.props[i].mortgaged).reduce((sum, i) => sum + Math.ceil(B.SPACES[i].price * 0.05), 0);
+    const feeTo = fee(t.offer.props);
+    const feeFrom = fee(t.request.props);
+    if (p.cash - t.request.cash + t.offer.cash < feeTo) fail(`You need ${this.money(feeTo)} for mortgage interest`);
+    if (from.cash - t.offer.cash + t.request.cash < feeFrom) fail(`${from.name} can't cover the mortgage interest`);
+
+    from.cash += t.request.cash - t.offer.cash - feeFrom;
+    p.cash += t.offer.cash - t.request.cash - feeTo;
+    t.offer.props.forEach((i) => { this.props[i].owner = p.id; });
+    t.request.props.forEach((i) => { this.props[i].owner = from.id; });
+    p.goojf.push(...from.goojf.splice(0, t.offer.cards));
+    from.goojf.push(...p.goojf.splice(0, t.request.cards));
+
+    this.trades = this.trades.filter((x) => x.id !== t.id);
+    this.addLog(`${p.name} accepted ${from.name}'s trade.`);
+    this.emit({ t: 'tradeDone', from: from.id, to: p.id });
+  }
+
+  a_rejectTrade(p, { id }) {
+    const t = this.findTrade(id);
+    if (t.to !== p.id && t.from !== p.id) fail('Not your trade');
+    this.trades = this.trades.filter((x) => x.id !== t.id);
+    this.addLog(t.from === p.id ? `${p.name} cancelled their trade.` : `${p.name} rejected the trade.`);
+  }
+
+  // ---------- server hooks ----------
+  /** Called every second by the room; returns true when state changed. */
+  tick() {
+    if (this.auction && this.now() >= this.auction.deadline) {
+      this.endAuction();
+      return true;
+    }
+    return false;
+  }
+
+  removePlayer(pid) {
+    const p = this.player(pid);
+    if (!p || p.bankrupt || this.phase === 'over') return;
+    this.addLog(`${p.name} left the game.`);
+    this.debts = this.debts.filter((d) => d.debtor !== pid);
+    this.declareBankrupt(p);
+  }
+
+  snapshot() {
+    const now = this.now();
+    return {
+      players: this.players,
+      props: this.props,
+      turn: this.turn,
+      current: this.cur.id,
+      phase: this.phase,
+      dice: this.dice,
+      extraRoll: this.extraRoll,
+      pendingBuy: this.pendingBuy,
+      auction: this.auction && { ...this.auction, remaining: Math.max(0, this.auction.deadline - now) },
+      debts: this.debts,
+      trades: this.trades,
+      housesLeft: this.housesLeft,
+      hotelsLeft: this.hotelsLeft,
+      events: this.events,
+      log: this.log,
+      winner: this.winner,
+    };
+  }
+}
+
+module.exports = { Game, PLAYER_COLORS };
