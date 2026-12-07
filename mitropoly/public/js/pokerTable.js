@@ -1,0 +1,361 @@
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import * as TX from './textures.js';
+
+const TOP = 0.78;
+const A = 2.05; // half length (x)
+const B = 1.22; // half width (z)
+const CARD_W = 0.15;
+const CARD_H = 0.21;
+const CHIP_COLORS = [[500, '#6a1b9a'], [100, '#212121'], [25, '#2e7d32'], [5, '#c62828'], [1, '#eeeeee']];
+const easeOut = (t) => 1 - (1 - t) ** 3;
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+const texCache = new Map();
+const cardTex = (code) => { if (!texCache.has(code)) texCache.set(code, TX.cardTexture(code)); return texCache.get(code); };
+
+/** Point on the table ellipse for seat k at a fraction of the radius. */
+function ellipsePoint(k, scale, offset = 0) {
+  const a = Math.PI / 2 + (k * Math.PI) / 4;
+  return { x: Math.cos(a) * (A * scale + offset), z: Math.sin(a) * (B * scale + offset), angle: a };
+}
+
+export class PokerTable {
+  constructor(scene, center) {
+    this.center = new THREE.Vector3(center.x, 0, center.z);
+    this.root = new THREE.Group();
+    this.root.position.copy(this.center);
+    scene.add(this.root);
+    this.tweens = [];
+    this.state = null;
+    this.handNo = -1;
+    this.boardCount = 0;
+    this.cards = new Map(); // key -> mesh
+    this.stackKeys = [];
+    this.seats = Array.from({ length: 8 }, (_, k) => {
+      const p = ellipsePoint(k, 1, 0.85);
+      const yaw = Math.atan2(p.x, p.z); // face the table center
+      return { x: center.x + p.x, z: center.z + p.z, yaw };
+    });
+    this.build();
+  }
+
+  build() {
+    const r = this.root;
+    // Oval shape helper
+    const oval = (a, b) => { const s = new THREE.Shape(); s.absellipse(0, 0, a, b, 0, Math.PI * 2, false, 0); return s; };
+    const woodMat = new THREE.MeshStandardMaterial({ map: TX.darkWood([3, 3]), roughness: 0.35 });
+    const base = new THREE.Mesh(new THREE.ExtrudeGeometry(oval(A + 0.18, B + 0.18), { depth: 0.1, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 3, curveSegments: 64 }), woodMat);
+    base.rotation.x = -Math.PI / 2;
+    base.position.y = TOP - 0.15;
+    base.castShadow = base.receiveShadow = true;
+    r.add(base);
+    // Felt with printed logo
+    const feltTex = TX.felt('#1d7a3a', 'MITROPOLY', "TEXAS HOLD'EM");
+    const felt = new THREE.Mesh(new THREE.ShapeGeometry(oval(A - 0.05, B - 0.05), 64), new THREE.MeshStandardMaterial({ map: feltTex, roughness: 1 }));
+    // ShapeGeometry UVs are in shape units; remap to 0..1
+    const uv = felt.geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) + A) / (2 * A), (uv.getY(i) + B) / (2 * B));
+    felt.rotation.x = -Math.PI / 2;
+    felt.position.y = TOP + 0.001;
+    felt.receiveShadow = true;
+    r.add(felt);
+    // Padded leather rail
+    const pts = [];
+    for (let i = 0; i < 96; i++) { const a = (i / 96) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * (A + 0.08), 0, Math.sin(a) * (B + 0.08))); }
+    const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 160, 0.1, 16, true), new THREE.MeshStandardMaterial({ map: TX.leather('#2b1a12'), roughness: 0.4 }));
+    rail.position.y = TOP + 0.03;
+    rail.scale.y = 0.75;
+    rail.castShadow = true;
+    r.add(rail);
+    // Brass inlay line
+    const inlayPts = [];
+    for (let i = 0; i <= 96; i++) { const a = (i / 96) * Math.PI * 2; inlayPts.push(new THREE.Vector3(Math.cos(a) * (A - 0.32), 0, Math.sin(a) * (B - 0.3))); }
+    const inlay = new THREE.Line(new THREE.BufferGeometry().setFromPoints(inlayPts), new THREE.LineBasicMaterial({ color: '#d4b45a', transparent: true, opacity: 0.6 }));
+    inlay.position.y = TOP + 0.003;
+    r.add(inlay);
+    // Pedestal
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.6, TOP - 0.15, 24), woodMat);
+    ped.position.y = (TOP - 0.15) / 2;
+    ped.castShadow = true;
+    r.add(ped);
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 0.08, 32), woodMat);
+    foot.position.y = 0.04;
+    r.add(foot);
+
+    // Chairs: tufted leather club chairs
+    const leather = new THREE.MeshStandardMaterial({ map: TX.leather('#3a1f14'), roughness: 0.45 });
+    const brass = new THREE.MeshStandardMaterial({ color: '#c9a14a', roughness: 0.25, metalness: 0.9 });
+    this.seats.forEach((s) => {
+      const g = new THREE.Group();
+      const seat = new THREE.Mesh(new RoundedBoxGeometry(0.66, 0.16, 0.62, 3, 0.06), leather); seat.position.y = 0.46;
+      const back = new THREE.Mesh(new RoundedBoxGeometry(0.66, 0.75, 0.14, 3, 0.06), leather); back.position.set(0, 0.88, 0.3); back.rotation.x = 0.1;
+      const armL = new THREE.Mesh(new RoundedBoxGeometry(0.1, 0.22, 0.56, 3, 0.04), leather); armL.position.set(-0.33, 0.62, 0.02);
+      const armR = armL.clone(); armR.position.x = 0.33;
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.36, 10), brass); stem.position.y = 0.2;
+      const star = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.32, 0.04, 5), brass); star.position.y = 0.03;
+      [seat, back, armL, armR, stem, star].forEach((m) => { m.castShadow = true; m.receiveShadow = true; g.add(m); });
+      for (let i = 0; i < 6; i++) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 4), brass); b.position.set(-0.2 + (i % 3) * 0.2, 0.75 + Math.floor(i / 3) * 0.25, 0.225); g.add(b); }
+      g.position.set(s.x - this.center.x, 0, s.z - this.center.z);
+      g.rotation.y = s.yaw;
+      this.root.add(g);
+    });
+
+    // Dealer button
+    const dbTex = TX.canvasTex(128, 128, (g) => { g.fillStyle = '#fff'; g.beginPath(); g.arc(64, 64, 62, 0, Math.PI * 2); g.fill(); g.fillStyle = '#111'; g.font = '900 70px "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('D', 64, 68); });
+    this.dealerBtn = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.02, 24), [new THREE.MeshStandardMaterial({ color: '#ddd' }), new THREE.MeshStandardMaterial({ map: dbTex }), new THREE.MeshStandardMaterial({ color: '#ddd' })]);
+    this.dealerBtn.position.y = TOP + 0.011;
+    this.dealerBtn.visible = false;
+    this.dealerBtn.castShadow = true;
+    r.add(this.dealerBtn);
+
+    // Turn indicator
+    this.turnRing = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.25, 40), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.8, 0.4), transparent: true, opacity: 0.8, toneMapped: false, side: THREE.DoubleSide }));
+    this.turnRing.rotation.x = -Math.PI / 2;
+    this.turnRing.position.y = TOP + 0.004;
+    this.turnRing.visible = false;
+    r.add(this.turnRing);
+
+    // Deck position (dealer shoe in the middle-left)
+    this.deckPos = new THREE.Vector3(-0.85, TOP + 0.03, -0.35);
+    const shoe = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.08, 0.26, 2, 0.02), new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.3 }));
+    shoe.position.copy(this.deckPos).setY(TOP + 0.04);
+    r.add(shoe);
+
+    this.chipGroup = new THREE.Group();
+    r.add(this.chipGroup);
+    this.chipMats = new Map(CHIP_COLORS.map(([v, c]) => [v, new THREE.MeshStandardMaterial({ color: c, roughness: 0.35, metalness: 0.1 })]));
+    this.chipGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.009, 18);
+  }
+
+  collider() {
+    return { minX: this.center.x - A - 0.25, maxX: this.center.x + A + 0.25, minZ: this.center.z - B - 0.25, maxZ: this.center.z + B + 0.25 };
+  }
+
+  seatSpot(k, scale, offset = 0) {
+    const p = ellipsePoint(k, scale, offset);
+    return new THREE.Vector3(p.x, TOP, p.z);
+  }
+
+  // ---------------- cards ----------------
+  makeCard(code) {
+    const mats = [
+      new THREE.MeshStandardMaterial({ color: '#f5f5f5' }), new THREE.MeshStandardMaterial({ color: '#f5f5f5' }),
+      new THREE.MeshStandardMaterial({ map: cardTex(code), roughness: 0.45 }), // +y face
+      new THREE.MeshStandardMaterial({ map: cardTex('??'), roughness: 0.45 }), // -y face (back)
+      new THREE.MeshStandardMaterial({ color: '#f5f5f5' }), new THREE.MeshStandardMaterial({ color: '#f5f5f5' }),
+    ];
+    const m = new THREE.Mesh(this.cardGeo || (this.cardGeo = new RoundedBoxGeometry(CARD_W, 0.003, CARD_H, 2, 0.0012)), mats);
+    m.castShadow = true;
+    m.userData.code = code;
+    this.root.add(m);
+    return m;
+  }
+
+  setFace(m, code) {
+    if (m.userData.code === code) return false;
+    m.userData.code = code;
+    m.material[2].map = cardTex(code);
+    m.material[2].needsUpdate = true;
+    return true;
+  }
+
+  tween(obj, { to, rotTo, dur = 450, delay = 0, arc = 0.15 }) {
+    const now = performance.now();
+    this.tweens = this.tweens.filter((t) => t.obj !== obj);
+    this.tweens.push({ obj, from: obj.position.clone(), to, rotFrom: obj.quaternion.clone(), rotTo, t0: now + delay, dur, arc });
+  }
+
+  clearCards() {
+    this.cards.forEach((m) => { this.root.remove(m); m.material.forEach((x) => x.dispose()); });
+    this.cards.clear();
+    this.tweens = this.tweens.filter((t) => t.obj.parent === this.root && t.obj.userData.chips);
+  }
+
+  /** Card orientation: faceUp = +y face up; yaw aligns with the seat. */
+  cardQuat(faceUp, yaw, tilt = 0) {
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, yaw, faceUp ? 0 : Math.PI, 'YXZ'));
+    return q;
+  }
+
+  sync(state, myId, fresh) {
+    this.state = state;
+    const h = state.hand;
+    // New hand: clear and deal
+    if (!h || state.handNo !== this.handNo) {
+      this.clearCards();
+      this.boardCount = 0;
+    }
+    if (h && state.handNo !== this.handNo) {
+      this.handNo = state.handNo;
+      const order = state.seats.filter((s) => s && s.inHand).map((s) => s.seat);
+      let d = 0;
+      for (let round = 0; round < 2; round++) {
+        order.forEach((k) => {
+          const m = this.makeCard('??');
+          m.position.copy(this.deckPos);
+          m.quaternion.copy(this.cardQuat(false, 0));
+          this.cards.set(`h${k}_${round}`, m);
+          d += 1;
+          m.userData.dealDelay = d * 110;
+        });
+      }
+    }
+    if (!h) { this.handNo = state.handNo; this.dealerBtn.visible = false; this.turnRing.visible = false; this.syncChips(state); return; }
+
+    // Hole cards
+    state.seats.forEach((s) => {
+      if (!s || !s.inHand) return;
+      const k = s.seat;
+      const mine = s.id === myId;
+      [0, 1].forEach((round) => {
+        const m = this.cards.get(`h${k}_${round}`);
+        if (!m) return;
+        if (s.folded) {
+          // Mucked: slide to the middle and fade away.
+          if (!m.userData.mucked) {
+            m.userData.mucked = true;
+            this.tween(m, { to: new THREE.Vector3(-0.5 + round * 0.05, TOP + 0.004, 0.1), rotTo: this.cardQuat(false, 0.3), dur: 400 });
+            setTimeout(() => { m.visible = false; }, 450);
+          }
+          return;
+        }
+        const code = s.hole && s.hole[round];
+        const visible = code && code !== '??';
+        if (visible) this.setFace(m, code);
+        const spot = this.seatSpot(k, mine ? 0.62 : 0.72).add(new THREE.Vector3(...rotate2(round ? 0.085 : -0.085, 0, ellipsePoint(k, 1).angle)));
+        spot.y = TOP + 0.003 + round * 0.002;
+        const yaw = this.seats[k].yaw;
+        const faceUp = visible && (mine || s.hole[0] !== '??');
+        const targetQ = this.cardQuat(faceUp, yaw, mine && !faceUp ? 0 : 0);
+        const key = `${spot.x.toFixed(3)},${faceUp}`;
+        if (m.userData.placed !== key) {
+          m.userData.placed = key;
+          this.tween(m, { to: spot, rotTo: targetQ, dur: 420, delay: m.userData.dealDelay || 0, arc: faceUp && m.userData.dealt ? 0.12 : 0.06 });
+          m.userData.dealDelay = 0;
+          m.userData.dealt = true;
+        }
+      });
+    });
+
+    // Community cards
+    h.board.forEach((code, i) => {
+      let m = this.cards.get(`b${i}`);
+      if (!m) {
+        m = this.makeCard(code);
+        m.position.copy(this.deckPos);
+        m.quaternion.copy(this.cardQuat(false, 0));
+        this.cards.set(`b${i}`, m);
+        const delay = (i - this.boardCount) * 160;
+        this.tween(m, { to: new THREE.Vector3(-0.44 + i * 0.22, TOP + 0.003, -0.12), rotTo: this.cardQuat(true, 0), dur: 520, delay: Math.max(0, delay), arc: 0.18 });
+      }
+    });
+    this.boardCount = h.board.length;
+
+    // Dealer button + turn ring
+    if (state.dealer >= 0) {
+      const p = this.seatSpot(state.dealer, 0.55);
+      const a = ellipsePoint(state.dealer, 1).angle;
+      const off = rotate2(0.32, 0, a);
+      this.dealerBtn.visible = true;
+      this.tween(this.dealerBtn, { to: new THREE.Vector3(p.x + off[0], TOP + 0.011, p.z + off[2]), dur: 500, arc: 0.05 });
+    }
+    if (h.toActSeat >= 0) {
+      const p = this.seatSpot(h.toActSeat, 0.7);
+      this.turnRing.position.set(p.x, TOP + 0.004, p.z);
+      this.turnRing.visible = true;
+    } else this.turnRing.visible = false;
+
+    this.syncChips(state, fresh);
+  }
+
+  /** Stacks per seat (bankroll), bets in front, and the pot in the middle. */
+  syncChips(state, fresh = []) {
+    const h = state.hand;
+    const potTotal = h ? h.pot - state.seats.reduce((s, x) => s + (x ? x.bet : 0), 0) : 0;
+    const key = JSON.stringify([state.seats.map((s) => s && [s.chips, s.bet]), potTotal, h && h.results && h.results.winners.map((w) => w.seat)]);
+    if (key === this.chipKey) return;
+    this.chipKey = key;
+    // Win animation: pot flies to the winners.
+    const win = fresh.find((e) => e.t === 'win');
+    if (win && this.potMesh) {
+      const pm = this.potMesh;
+      this.potMesh = null;
+      const w = win.winners[0];
+      const target = this.seatSpot(w.seat, 0.5);
+      pm.userData.chips = true;
+      this.tween(pm, { to: target, dur: 700, delay: 600, arc: 0.3 });
+      setTimeout(() => { this.chipGroup.remove(pm); pm.geometry.dispose(); }, 1500);
+    }
+    this.chipGroup.children.filter((c) => c !== this.potMesh && !c.userData.flying).forEach((c) => { this.chipGroup.remove(c); c.children.forEach((m) => m.geometry && m.geometry !== this.chipGeo && m.geometry.dispose()); });
+    state.seats.forEach((s) => {
+      if (!s) return;
+      if (s.chips > 0) this.chipGroup.add(this.stack(s.chips, this.seatSpot(s.seat, 0.78).add(new THREE.Vector3(...rotate2(-0.25, 0, ellipsePoint(s.seat, 1).angle))), 4));
+      if (s.bet > 0) this.chipGroup.add(this.stack(s.bet, this.seatSpot(s.seat, 0.5), 2));
+    });
+    if (this.potMesh) { this.chipGroup.remove(this.potMesh); this.potMesh = null; }
+    if (potTotal > 0) {
+      this.potMesh = this.stack(potTotal, new THREE.Vector3(0, TOP, 0.3), 5);
+      this.chipGroup.add(this.potMesh);
+    }
+  }
+
+  /** Build a stack (several columns) for an amount, by denomination. */
+  stack(amount, pos, columns) {
+    const g = new THREE.Group();
+    g.position.copy(pos);
+    let rest = amount;
+    let col = 0;
+    let placed = 0;
+    CHIP_COLORS.forEach(([v]) => {
+      let n = Math.floor(rest / v);
+      rest -= n * v;
+      n = Math.min(n, 20);
+      if (!n) return;
+      const geos = [];
+      for (let i = 0; i < n; i++) {
+        const geo = this.chipGeo.clone();
+        geo.translate(((col % columns) - (columns - 1) / 2) * 0.072 + (Math.random() - 0.5) * 0.004, 0.0046 + i * 0.0092, Math.floor(col / columns) * 0.072);
+        geos.push(geo);
+      }
+      const mesh = new THREE.Mesh(mergeGeometries(geos), this.chipMats.get(v));
+      mesh.castShadow = true;
+      g.add(mesh);
+      col += 1;
+      placed += n;
+    });
+    g.userData.placed = placed;
+    return g;
+  }
+
+  update(now) {
+    this.tweens = this.tweens.filter((tw) => {
+      if (now < tw.t0) return true;
+      const t = Math.min(1, (now - tw.t0) / tw.dur);
+      const e = ease(t);
+      tw.obj.position.lerpVectors(tw.from, tw.to, e);
+      tw.obj.position.y += Math.sin(t * Math.PI) * tw.arc;
+      if (tw.rotTo) tw.obj.quaternion.slerpQuaternions(tw.rotFrom, tw.rotTo, easeOut(t));
+      return t < 1;
+    });
+    if (this.turnRing.visible) {
+      const s = 1 + Math.sin(now * 0.006) * 0.08;
+      this.turnRing.scale.set(s, s, s);
+      this.turnRing.material.opacity = 0.55 + Math.sin(now * 0.006) * 0.3;
+    }
+  }
+
+  tableCamera(seatYaw) {
+    const fwd = new THREE.Vector3(-Math.sin(seatYaw), 0, -Math.cos(seatYaw));
+    const pos = this.center.clone().setY(TOP + 2.6).addScaledVector(fwd, -1.7);
+    const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.98, seatYaw, 0, 'YXZ'));
+    return { pos, quat };
+  }
+}
+
+/** Rotate a local (x, z) offset so +x runs along the seat's tangent. */
+function rotate2(x, y, angle) {
+  const t = angle + Math.PI / 2;
+  return [Math.cos(t) * x, y, Math.sin(t) * x];
+}

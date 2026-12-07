@@ -1,0 +1,22 @@
+{
+  "name": "mitropoly",
+  "version": "1.0.0",
+  "description": "3D multiplayer property-trading board game with proximity voice chat",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node test/rules.js && node test/simulate.js && node test/poker.js"
+  },
+  "author": "",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "express": "^4.22.3",
+    "socket.io": "^4.8.4",
+    "three": "^0.170.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "private": true
+}
