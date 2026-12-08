@@ -1,0 +1,39 @@
+# Security and economy integrity
+
+Model: no accounts. The browser generates `clientId` + `secret` (localStorage); the store keeps a
+SHA hash of the secret with the record. Player IDs are public (every lobby snapshot carries them);
+the secret is the only credential. All client input is untrusted.
+
+## Fixed on this branch
+| ID | Was | Fix | Test |
+|---|---|---|---|
+| H1 | The store's cache is shared by all lobbies and `store.peek(id)` has no key check. Joining any lobby with a victim's ID (wrong secret) left a `walletError`, but buying cigarettes, darts entry fees and gifts read the cached record anyway: a stranger could spend or siphon someone's Maka and see their stats. | (1) `RoomManager.admit`: a saved ID only enters a lobby with its own key, checked before `enterRoom`. (2) `Room.record(id)` replaces every `store.peek` in `Room` and returns nothing for a player whose key was refused (`walletDenied`). (3) A player whose wallet load is refused after entering is removed. | `test/security.js` (fails without the guard) |
+| — | No rate limits on `move`, `chat`, `rtc`, `peek`, `avatar`, `voiceLine`, `create`/`join`; `rtc` relayed payloads up to 512 KB | Token buckets per connection (`server/rateLimit.js`), 16 KB cap on relayed signalling | `test/security.js` |
+| L3 | `/api/voice/:code/:id/:line` looked up arbitrary property names (`__proto__`) | only real line names | `test/security.js` |
+| M2a | A corrupt `players.json` started the server empty and the next save overwrote it (every wallet gone) | the unreadable file is renamed to `players.json.unreadable-<time>` first; if that fails the server refuses to start | `test/security.js` |
+| — | No security headers | `nosniff`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` (no CSP yet: inline import map + Google Fonts need a nonce/hash plan) | — |
+
+## Open (from the server audit, 2026-12-08; verify before fixing — H2–L4 were traced by a sub-audit, not re-verified line by line)
+| ID | Finding | Suggested fix |
+|---|---|---|
+| H2 | **Maka can be minted.** Any new 8–64 char ID gets a wallet equal to the lobby's buy-in (host can choose up to 20000); `rebuyWaits` accepts 0, making rebuys unlimited. Chips can then be dumped to a main account. | Fixed server-side starting balance; a floor on rebuy waits; cap new IDs per IP. **Needs an owner decision** (it changes house rules). |
+| H3 | Darts winnings/refunds paid in lobby B while seated at poker in lobby A are overwritten when A saves the stack (absolute write). | Block Maka tables while in a paid darts game anywhere, or move to balance + deltas (ledger). |
+| H4 | Any seated Okey player can switch the table to Maka mode; everyone who can cover 4× the bet is charged each round, AFK players are auto-played. | Per-player opt-in before the first Maka round; unseat AFK players. |
+| M1 | Host kick mid-hand folds the player (their pot share is lost); no ban list, kicked players rejoin. | Defer the kick to hand end or refund; per-lobby kick list. |
+| M2b | Database unreachable at boot → silent fallback to the JSON file (on Render's temporary disk that data is lost and out of sync with the database). | Fail hard, or retry, when `DATABASE_URL` is set. Needs a deployment decision. |
+| M3 | Hard crash loses in-flight Okey/darts pots and up to 250 ms of writes; shutdown keeps ticking after `saveAll`. | Stop timers and sockets before the final save; ledger with pending entries. |
+| M4 | Resource growth: unlimited lobby creation (now rate-limited per connection, not per IP), store cache never evicted, voice clips ~270 KB × 7 × 20 per lobby. | Per-IP limits, cache eviction, global memory cap for clips. |
+| L1 | Squatting: a fake copy of an ID in lobby X locks the real player out of X; two simultaneous first loads of a brand-new ID race. | Mostly closed by `admit` for saved IDs; the brand-new-ID race remains. |
+| L2 | Okey: sitting in a seat just vacated between rounds can show the previous rack. | Clear `hands[seat]` on leave in every phase. |
+| L4 | Prisma `chips` is a 32-bit Int. | BigInt, or cap balances. |
+| — | Movement is clamped to the room but not validated (teleporting is possible; positions gate only cosmetic range checks such as the bar zone). | Speed check server-side if positions ever gate anything valuable. |
+
+## The economy the game should have (design target, not built)
+An append-only ledger: `{ id, playerId, delta, reason, ref, idempotencyKey, at }`, balance =
+sum; table stacks are escrow entries, not absolute overwrites; every payout carries an
+idempotency key; interrupted operations are settled from pending entries at boot. Maka stays
+fictional: no purchase, no cash-out, no paid random rewards, nothing pay-to-win.
+
+## Privacy
+No accounts, no email. Voice is peer-to-peer WebRTC and never recorded; recorded voice lines are
+explicit uploads kept in memory per lobby. Shirt images are sent to everyone in the lobby.
