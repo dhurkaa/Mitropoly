@@ -142,4 +142,32 @@ function checkout(score, darts = 3, doubleOut = true) {
   return null;
 }
 
-module.exports = { R, SEGMENTS, PLACE, scoreAt, pointOf, resolveThrow, checkout, IDEAL_POWER, POWER_LIFT, SWAY_MAX, SPREAD };
+// ---------------- marks (Cricket, Cricket-Style 21) ----------------
+/** The Cricket targets, in scoreboard order. 25 is the bull. */
+const CRICKET = [20, 19, 18, 17, 16, 15, 25];
+
+/** Marks a dart is worth where it landed: single 1, double 2, treble 3, outer bull 1, inner bull 2, miss 0. */
+function marksOf(d) {
+  if (!d || !(d.seg > 0) || (d.where && d.where !== 'board')) return 0;
+  return d.mult || 0;
+}
+
+/** "T20", "D17", "Bull" (inner), "Outer bull", "20", or "Miss". */
+function hitName(d) {
+  if (!marksOf(d)) return 'Miss';
+  if (d.seg === 25) return d.mult === 2 ? 'Bull' : 'Outer bull';
+  return d.label;
+}
+
+/** How a dart reads on the board in a marks game: "T20 – 3 marks", "Bull – 2 marks", "5 – no marks", "Miss". */
+function markNote(d, counts = true) {
+  const m = marksOf(d);
+  if (!m) return 'Miss';
+  if (!counts) return `${hitName(d)} – no marks`;
+  return `${hitName(d)} – ${m} mark${m === 1 ? '' : 's'}`;
+}
+
+/** Points per extra mark on a Cricket target: the number, or 25 for the bull. */
+const markValue = (t) => (t === 25 ? 25 : t);
+
+module.exports = { R, SEGMENTS, PLACE, scoreAt, pointOf, resolveThrow, checkout, IDEAL_POWER, POWER_LIFT, SWAY_MAX, SPREAD, CRICKET, marksOf, hitName, markNote, markValue };

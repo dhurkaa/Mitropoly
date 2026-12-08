@@ -3,6 +3,7 @@ import { EMOTES } from './avatar.js';
 import { scoreTableHtml } from './chalkboard.js';
 import { tileHtml } from './okeyHud.js';
 import { fade } from './ui.js';
+import * as DS from './dartsScore.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -18,7 +19,7 @@ const HINTS = {
   monopoly: '<b>Monopoly</b> · <kbd>R</kbd> roll · <kbd>B</kbd> buy · <kbd>E</kbd> end turn · <kbd>P</kbd> your property cards · <kbd>T</kbd> trade · <kbd>V</kbd> overhead view · hold <kbd>TAB</kbd> for money &amp; scores',
   poker: '<b>Poker</b> · hold <kbd>SPACE</kbd> to peek · <kbd>F</kbd> fold · <kbd>C</kbd> check / call · type an amount and <kbd>Enter</kbd> to raise · hold <kbd>TAB</kbd> for scores',
   okey: '<b>Okey</b> · drag tiles on your rack · click the pile (or your left neighbour\'s tile) to draw · drag a tile to your discard spot on the right to throw it, or into the middle to finish · hold <kbd>TAB</kbd> for scores',
-  darts: '<b>Darts</b> · aim with the mouse · hold <kbd>left mouse</kbd> to wind up, release to throw · <kbd>right mouse</kbd> steadies your hand · hold <kbd>TAB</kbd> for scores',
+  darts: '<b>Darts</b> · aim with the mouse · hold <kbd>left mouse</kbd> to wind up, release to throw · <kbd>right mouse</kbd> steadies your hand · hold <kbd>TAB</kbd> for the scoreboard (rules: Esc → Controls &amp; rules)',
 };
 
 function loadHud() {
@@ -240,10 +241,11 @@ export class Immersive {
   }
 
   tabDarts(g) {
-    const rows = g.players.map((p) => `<tr class="${p.id === g.turn ? 'turn' : ''} ${p.id === this.app.session.clientId ? 'me' : ''}"><td>${esc(p.name)}</td><td class="num">${g.mode === '501' ? p.score : p.target > 20 ? 'Bull' : p.target}</td></tr>`).join('');
-    return `<section><h4>🎯 ${g.mode === '501' ? `501${g.doubleOut ? ' · double out' : ''}` : 'Around the Clock'} <span class="muted">· ${g.state === 'lobby' ? 'waiting to start' : g.state === 'over' ? 'game over' : 'playing'}${g.fee ? ` · pot ${g.pot}` : ''}</span></h4>
-      ${g.state === 'playing' ? `<div class="tb-okey">This turn: <b>${g.darts.map((d) => esc(d.label)).join(' ') || '—'}</b>${g.hint && g.hint.length ? ` · checkout <b>${g.hint.join(' ')}</b>` : ''}</div>` : ''}
-      <table class="score-table"><thead><tr><th>Player</th><th class="num">${g.mode === '501' ? 'Left' : 'Target'}</th></tr></thead><tbody>${rows}</tbody></table></section>`;
+    const me = this.app.session.clientId;
+    return `<section><h4>🎯 ${esc(g.title)} <span class="muted">· ${g.state === 'lobby' ? 'waiting to start' : g.state === 'over' ? 'game over' : g.mode === 'cricket' && g.roundLimit ? `round ${g.round}/${g.roundLimit}` : 'playing'}${g.fee ? ` · pot ${g.pot}` : ''}</span></h4>
+      ${g.state === 'playing' ? `<div class="tb-darts">${DS.turnHtml(g, me)}</div>` : ''}
+      ${g.state === 'over' ? `<div class="tb-okey">${DS.winnerText(g)}</div>` : ''}
+      ${DS.scoreHtml(g, me)}</section>`;
   }
 
   tabSummary() {

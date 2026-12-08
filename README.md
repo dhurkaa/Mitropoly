@@ -16,7 +16,7 @@ Features:
 - Record your own voice lines ("Check", "Call", "Raise", "All-in", "Fold", "Win", and "Okey finish"). Everyone hears them from your character.
 - Poker rebuys have a cooldown that grows each time (5, 15, 30 minutes, then doubling).
 - Monopoly owners can let someone off the rent, or never charge a friend at all (🤝).
-- Playable darts on the east wall: 501 (double out on or off) and Around the Clock, thrown in first person.
+- Playable darts on the east wall, thrown in first person: 301 and 501 (straight or double in, straight or double out), Cricket (1v1, 2v2 teams or free-for-all), Cricket-Style 21 (solo practice with a saved personal best, or a race) and Around the Clock. The score is chalked on the cabinet doors next to the board.
 - An Okey table (Turkish tile rummy, like Okey Plus): classic 20-point games, or Okey Plus rounds played for Maka.
 - A cigarette machine by the bar. Your Maka (the saved poker bankroll) buys packs; smoke, offer one to a friend, or light theirs. Anyone can hide it all in Settings.
 
@@ -55,7 +55,7 @@ A Render web service forgets its files on every restart and redeploy. To keep ev
 3. Open the web service → **Environment** → add `DATABASE_URL` with that URL, and save. Render redeploys.
 4. The deploy log should say `poker bankrolls (Maka wallets) are saved in PostgreSQL`.
 
-That's all: `npm install` generates the Prisma client, and the server creates the `PokerPlayer` table the first time it starts (and adds new columns to a table made by an older version). The same row holds the player's Maka, poker stats, rebuy cooldown and cigarettes. To create it by hand instead, run `npm run db:push` with `DATABASE_URL` set. If the database can't be reached, the server logs why and falls back to the JSON file, so the game keeps working.
+That's all: `npm install` generates the Prisma client, and the server creates the `PokerPlayer` table the first time it starts (and adds new columns to a table made by an older version). The same row holds the player's Maka, poker stats, rebuy cooldown, cigarettes and Cricket-Style 21 personal best. To create it by hand instead, run `npm run db:push` with `DATABASE_URL` set. If the database can't be reached, the server logs why and falls back to the JSON file, so the game keeps working.
 
 When the server is stopped or redeployed in the middle of a hand, everyone at the poker table keeps their chips, including what they had in the pot. Bets in an unfinished Okey Plus round and darts entry fees go back to the players.
 
@@ -86,7 +86,7 @@ The screen shows the room, not panels. By default there's only a small dot in th
 - **Monopoly:** on your turn a small pill shows what you can do (Roll **R**, Buy **B**, Auction, End turn **E**). **P** fans your property cards out in front of you: click one to build, sell or mortgage. **T** trades. Chance and Community Chest cards flip over above the board. Rent decisions (**Y** collect / **N** let it slide) and trade offers slide in from the right; auctions get a slim strip at the top.
 - **Poker:** everything is on the table. On your turn a slim bet strip appears, with the clock as a thin line running around it. Players' actions pop up over their heads ("Raise 60"); at showdown the winning hand floats over the winner.
 - **Okey:** you look down at your rack and play on it in 3D: drag tiles to sort them, click the pile (or your left neighbour's tile) to draw, drag a tile to your discard spot on the right to throw it, or into the middle to finish. A glowing line along your rack is your clock; the indicator glows. A small icon row has Arrange runs / pairs, the rules sheet and the score sheet.
-- **Darts:** at the line, a thin power arc fills around the crosshair while you wind up, and each dart's score floats up at the board.
+- **Darts:** at the line, a thin power arc fills around the crosshair while you wind up, and each dart floats up at the board as it lands ("T20 – 60" in 301/501, "T20 – 3 marks" in Cricket and Cricket-Style 21). A small line under the crosshair shows the darts you have left and, in Cricket-Style 21, your target ("Target: 18 (1 mark left)"). Hold **TAB** for the full scoreboard.
 - The first time you sit at each table you get a short hint; dismiss it and it won't come back.
 
 Prefer panels? **⚙️ Settings → Immersive HUD** off brings back the classic layout below. There's also a HUD opacity slider.
@@ -125,6 +125,25 @@ If the game runs slowly on a weak laptop, add `?lowgfx=1` to the URL. This turns
 - Free Parking does nothing.
 - **Rent is the owner's call.** When someone lands on your property (also when a card sends them there, like double rent at the nearest station), you get 8 seconds: **Collect** or **Let it slide**. Doing nothing collects. Letting it slide waives all of it (it never becomes a debt), the log says "Eris let Dhurka off the hook (350 Maka)" and your character waves. If you're disconnected, the rent is collected straight away. Meanwhile the player who landed can look at their properties but can't roll or end the turn.
 - **Free rent for…**: the 🤝 switch next to a player in the Players list means they never pay you rent, with no prompt (for alliances). Players who get free rent from someone show a small 🤝 badge.
+
+**Darts.** Walk up to the throw line and press **E** to set up a game (or join one); whoever set it up starts it. 3 darts a turn. The server decides where every dart lands from your aim, power and sway, and works out all the scoring. The host can set an entry fee; the winner takes the pot, and a team or a tie shares it.
+
+- **Marks** (Cricket and Cricket-Style 21): every dart counts exactly where it lands. Single 1 mark, double 2, treble 3, outer bull 1, inner bull 2. Anything outside the targets in play, or off the board, is no marks. When a dart scores points (Cricket only) it's worth its number × multiplier (T20 = 60, D18 = 36), outer bull 25, inner bull 50. Each dart shows as it lands: "T20 – 3 marks", "D17 – 2 marks", "Bull – 2 marks", "Miss".
+- **301 / 501:** count down to exactly 0. Straight in, or double in (nothing counts until you hit a double); straight out, or double out (finish on a double or the bull). Going below 0, onto 1 with double out, or reaching 0 without a double is a bust: back to the score at the start of the turn.
+- **Cricket** (standard American Cricket): 1v1, 2v2 teams (1st and 3rd to join against 2nd and 4th; partners alternate, A1, B1, A2, B2) or a 3–4 player free-for-all.
+  - Targets are 20, 19, 18, 17, 16, 15 and the bull; darts on any other number don't count. 3 marks close a target, in any order, spread over as many darts and turns as you like.
+  - Once you've closed a target, every extra mark on it scores its number (bull 25 a mark), but only while at least one opponent still has it open. A dart that closes a target scores its extra marks right away (1 mark on 20, then a T20: closed, plus 20 points).
+  - When every player or team has closed a target it's dead: nothing more scores on it, and it's crossed out on the board.
+  - You win as soon as you've closed all seven targets and have at least as many points as every opponent. Closed everything but behind? Keep scoring on targets your opponents haven't closed until you're level or ahead.
+  - Round limit (set when the game is created; 20 by default, or none): after the last round, the most points wins; if level, the most closed targets; still level, a shared win.
+  - Scoreboard (the chalkboard on the cabinet's left door, and **TAB**): the classic grid with the targets down the middle and a column per player or team; "/" is 1 mark, "X" 2, a circled X closed; points and marks per round (MPR) at the bottom; dead targets crossed out; the thrower's column is boxed. The right door shows the darts left this turn and each dart thrown.
+- **Cricket-Style 21** (practice): 3 marks on each of 20, 19, 18, 17, 16, 15 and the bull, in that order, for 21 marks counted down to 0. No points.
+  - Only the current target counts. Hits on any other number, later targets included, count for nothing.
+  - Single 1 mark, double 2, treble 3; outer bull 1, inner bull 2 when the bull is the target. A target is done at 3 marks, and extra marks from the dart that completes it don't carry over (a T20 when you need 1 more only completes 20). The next dart goes straight at the next target, in the same turn too.
+  - **Solo practice:** darts thrown, rounds used, marks per round, hit rate per target, and your personal best (fewest darts to finish 21), saved with your profile so it's there next time.
+  - **Race** (2–8 players): everyone throws 3 darts in turn. Players who reach 0 in the same round all finish the round; then the fewest darts wins, and still level is a shared win. (A finish in a race also counts toward your personal best.)
+  - Scoreboard (chalkboard and **TAB**): the 7 targets in order with a chalk arrow on the current one, the marks as /, X and circled X, and the countdown ("12 left"); in solo also darts used, MPR and your personal best.
+- **Around the Clock:** hit 1, 2, 3 … 20 in order, then the bull.
 
 ## Poker: bankroll, peeking, scoreboard, voice lines
 
@@ -230,8 +249,8 @@ server/
   game/engine.js    Monopoly rules engine (pure state machine)
   game/poker.js     Texas Hold'em engine (blinds, betting, side pots, showdown)
   game/pokerEval.js Poker hand ranking
-  game/darts.js     Darts games (501 / Around the Clock), turns, entry fees
-  game/dartsBoard.js Dartboard geometry, scoring, throw physics, checkouts (shared with the browser)
+  game/darts.js     Darts games (301/501, Cricket, Cricket-Style 21, Around the Clock), turns, teams, round limit, entry fees, personal bests
+  game/dartsBoard.js Dartboard geometry, scoring, marks, throw physics, checkouts (shared with the browser)
   game/okey.js      Okey table engine (dealing, turns, timers, both scoring modes, private racks)
   game/okeyRules.js Okey tiles, run/set/pair checks, auto-arrange (shared with the browser)
   game/roomSpots.js Ashtrays, fireplace, smoke alarm, tables: where butts can go (shared with the browser)
@@ -242,7 +261,8 @@ public/
   js/room.js        The detailed club room (bar, fireplace, posters, lights…)
   js/monopolyTable.js / js/pokerTable.js / js/okeyTable.js   The tables and their animations
   js/okeyHud.js     The Okey rack panel (drag and drop, arrange, finish)
-  js/dartsArea.js   The darts corner: board, cabinet with chalk doors, oche, dart flights
+  js/dartsArea.js   The darts corner: board, cabinet with chalk doors (score grids), oche, dart flights
+  js/dartsScore.js  Darts scoreboards as HTML (Cricket grid, Cricket-Style 21) for TAB and the darts panel
   js/smoking.js     Cigarettes, butts, lighter, pack, ashtrays, smoke, sparks and cartoon stars
   js/avatar.js      Caricature characters, pose blending, emotes, hood physics + tokens
   js/textures.js    Procedural textures and the posters (no image files needed)
@@ -272,10 +292,15 @@ test/
   okey.js           Okey: the okey from the indicator, hand checks, both scoring modes, private racks, 3000 bot rounds
   extras.js         Rebuy cooldown, darts scoring and server-side throws, cigarettes (pack count, putting out,
                     every flick outcome, the empty pack), Okey Plus wallets, refunds on shutdown
+  darts.js          Darts: marks for every ring, 301/501 in/out, Cricket (closing, points, overflow, dead
+                    targets, winning, round limit, 2v2 order) and Cricket-Style 21 (order, no carry-over,
+                    countdown, race tiebreaks, personal bests saved and reloaded)
   bets.mjs          The bet box rejects non-numbers, decimals, too little and too much
   browser.mjs       Two players in headless Chrome: drinks, peeking, a typed raise with a voice line, the chalkboard
   browser-games.mjs Two players: buying and smoking, giving a cigarette, flicking one, filling an ashtray,
                     a darts turn, waiving rent, a full Okey round
+  browser-darts.mjs Two players: the darts menu, a Cricket game (marks, grid on the panel and in TAB),
+                    Cricket-Style 21 solo with its target hint
 ```
 
-Run the tests with `npm test`. The two browser tests need Google Chrome: `npm run test:browser` (set `CHROME_PATH` if Chrome isn't found).
+Run the tests with `npm test`. The browser tests need Google Chrome: `npm run test:browser` (set `CHROME_PATH` if Chrome isn't found).

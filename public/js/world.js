@@ -1294,7 +1294,7 @@ export class World {
       if (ev.t === 'oneEighty') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3, big: true }); this.playEmote(ev.id, 'cheer'); this.say(ev.id, 'One hundred and eighty!'); }, after);
       if (ev.t === 'bull') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3 }); this.say(ev.id, ev.double ? 'Bullseye!' : 'Bull!'); }, after);
       if (ev.t === 'bust') setTimeout(() => { sfx.play('groan', { at: center, ref: 3 }); this.playEmote(ev.id, 'facepalm'); }, after);
-      if (ev.t === 'win') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3, big: true }); this.playEmote(ev.id, 'dance'); }, after);
+      if (ev.t === 'win') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3, big: true }); (ev.ids || [ev.id]).forEach((id) => this.playEmote(id, 'dance')); }, after);
       if (ev.t === 'pull') {
         setTimeout(() => {
           this.darts.pullOut();

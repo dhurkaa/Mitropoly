@@ -170,6 +170,11 @@ class Room {
         charge: (id, amount) => this.spend(id, amount, 'the entry fee'),
         give: (id, amount) => this.adjustWallet(id, amount),
       },
+      // Cricket-Style 21 personal bests (fewest darts) live in the player's saved record.
+      bests: {
+        get: (id) => { const rec = this.store.peek(id); return rec && rec.darts21Best > 0 ? rec.darts21Best : null; },
+        set: (id, darts) => { if (this.store.peek(id)) this.store.update(id, { darts21Best: darts }); },
+      },
     });
     // The Okey table; Okey Plus tables play for Maka from the wallet.
     this.okey = new OkeyTable({
@@ -770,6 +775,7 @@ class Room {
     if ((type === 'create' || type === 'join') && p.table) throw new Error('Stand up first: darts are played at the board');
     const fee = type === 'create' ? this.settings.dartsFee : 0;
     if (type === 'create' || (type === 'join' && this.darts.game && this.darts.game.fee)) await this.needRecord(id);
+    else if (type === 'join' && this.darts.game && this.darts.game.mode === 'c21') await this.needRecord(id).catch(() => null); // personal best
     const res = this.darts.act(id, p.name, type, type === 'create' ? { ...data, fee } : data);
     if (!res.ok) throw new Error(res.error);
     this.broadcastDarts();

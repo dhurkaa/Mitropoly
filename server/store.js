@@ -2,8 +2,8 @@
 
 /**
  * Saved players, keyed by the player ID the browser keeps in localStorage: the poker bankroll
- * (which is also everyone's Maka wallet), poker stats, the rebuy cooldown and the cigarettes
- * they carry.
+ * (which is also everyone's Maka wallet), poker stats, the rebuy cooldown, the cigarettes
+ * they carry and their darts personal best (Cricket-Style 21, fewest darts).
  *
  *   - PostgreSQL through Prisma when DATABASE_URL is set (e.g. a Render Postgres database).
  *   - Otherwise a JSON file (data/players.json) for running on your own PC.
@@ -19,7 +19,7 @@ const crypto = require('crypto');
 
 const STAT_FIELDS = ['chips', 'handsPlayed', 'handsWon', 'biggestPot', 'totalWon', 'rebuys'];
 /** Saved besides the stats. Times are epoch milliseconds (0 = never). */
-const EXTRA_FIELDS = ['rebuyStep', 'lastRebuyAt', 'rebuyReadyAt', 'cigarettes', 'packs'];
+const EXTRA_FIELDS = ['rebuyStep', 'lastRebuyAt', 'rebuyReadyAt', 'cigarettes', 'packs', 'darts21Best'];
 const ALL_FIELDS = [...STAT_FIELDS, ...EXTRA_FIELDS];
 const SAVE_DELAY_MS = 250;
 
@@ -30,7 +30,7 @@ function hashKey(secret) {
 function blank(id, keyHash, name, chips) {
   return {
     id, keyHash, name, chips, handsPlayed: 0, handsWon: 0, biggestPot: 0, totalWon: 0, rebuys: 0,
-    rebuyStep: 0, lastRebuyAt: 0, rebuyReadyAt: 0, cigarettes: 0, packs: 0, updatedAt: new Date().toISOString(),
+    rebuyStep: 0, lastRebuyAt: 0, rebuyReadyAt: 0, cigarettes: 0, packs: 0, darts21Best: 0, updatedAt: new Date().toISOString(),
   };
 }
 
@@ -114,8 +114,8 @@ class PrismaBackend {
       "rebuys" INTEGER NOT NULL DEFAULT 0,
       "updatedAt" TIMESTAMP(3) NOT NULL,
       CONSTRAINT "PokerPlayer_pkey" PRIMARY KEY ("id"))`);
-    // Columns added later (rebuy cooldown, cigarettes): add them to tables made by older versions.
-    for (const col of ['"rebuyStep" INTEGER NOT NULL DEFAULT 0', '"lastRebuyAt" BIGINT NOT NULL DEFAULT 0', '"rebuyReadyAt" BIGINT NOT NULL DEFAULT 0', '"cigarettes" INTEGER NOT NULL DEFAULT 0', '"packs" INTEGER NOT NULL DEFAULT 0']) {
+    // Columns added later (rebuy cooldown, cigarettes, darts personal best): add them to tables made by older versions.
+    for (const col of ['"rebuyStep" INTEGER NOT NULL DEFAULT 0', '"lastRebuyAt" BIGINT NOT NULL DEFAULT 0', '"rebuyReadyAt" BIGINT NOT NULL DEFAULT 0', '"cigarettes" INTEGER NOT NULL DEFAULT 0', '"packs" INTEGER NOT NULL DEFAULT 0', '"darts21Best" INTEGER NOT NULL DEFAULT 0']) {
       await this.db.$executeRawUnsafe(`ALTER TABLE "PokerPlayer" ADD COLUMN IF NOT EXISTS ${col}`);
     }
   }

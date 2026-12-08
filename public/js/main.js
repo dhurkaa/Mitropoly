@@ -14,6 +14,7 @@ import { scoreTableHtml } from './chalkboard.js';
 import { LinePlayer, mountRecorder, getLines, hasAnyLine, announce, announcerEnabled, setAnnouncer } from './voiceLines.js';
 import { Immersive } from './immersive.js';
 import { isImmersive } from './ui.js';
+import * as DS from './dartsScore.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -523,10 +524,13 @@ function onDarts(state) {
   if (state.log.length) app.dartsLog = state.log[state.log.length - 1].seq;
   app.gotDartsLog = true;
   fresh.forEach((ev) => {
+    if (ev.t === 'pb' && ev.id === app.session.clientId) setTimeout(() => toast(`🎉 New personal best: <b>${ev.darts} darts</b> for 21${ev.before ? ` (was ${ev.before})` : ''}`, 'good'), 900);
     // Immersive HUD: the score floats up at the board instead (world.onDartLand).
     if (ev.t === 'dart' && ev.id === app.session.clientId && !isImmersive()) {
       const d = ev.dart;
-      setTimeout(() => toast(d.where === 'board' ? `🎯 <b>${d.label === 'MISS' ? 'Off the scoring area' : d.label}</b>${d.score ? ` · ${d.score}` : ''}${d.bust ? ' · <b>BUST</b>' : ''}` : d.where === 'wall' ? '🎯 Into the wall!' : '🎯 On the floor…', d.bust ? 'err' : ''), (d.flight || 0.4) * 1000);
+      const marksGame = dartsGame() && (dartsGame().mode === 'cricket' || dartsGame().mode === 'c21');
+      const what = marksGame ? `<b>${esc(d.note || 'Miss')}</b>` : `<b>${d.label === 'MISS' ? 'Off the scoring area' : d.label}</b>${d.score ? ` · ${d.score}` : ''}`;
+      setTimeout(() => toast(d.where === 'board' ? `🎯 ${what}${d.bust ? ' · <b>BUST</b>' : ''}` : d.where === 'wall' ? `🎯 Into the wall!${marksGame ? ' Miss' : ''}` : `🎯 On the floor…${marksGame ? ' Miss' : ''}`, d.bust ? 'err' : ''), (d.flight || 0.4) * 1000);
     }
   });
   renderDartsHud();
@@ -539,23 +543,36 @@ function renderDartsHud() {
   const near = app.world && Math.hypot(app.world.me.x - 12.5, app.world.me.z + 0.8) < 6;
   const show = Boolean(g && g.state !== 'over' && (inDarts() || near) && !myTable()) || Boolean(g && g.state === 'over' && inDarts() && near);
   el.classList.toggle('hidden', !show);
+  renderDartsTip();
   if (!show) return;
   // Only rebuild when something changed (this runs twice a second).
-  const key = JSON.stringify([g.state, g.turn, g.darts, g.players.map((p) => [p.score, p.target]), g.hint, g.pot, g.winner, app.session.clientId === g.turn]);
+  const me = app.session.clientId;
+  const key = JSON.stringify([g.state, g.turn, g.darts, g.players, g.sides, g.hint, g.tip, g.pot, g.winners, g.pulling, me]);
   if (key === app.dartsHudKey) return;
   app.dartsHudKey = key;
-  const cur = g.players.find((p) => p.id === g.turn);
-  const left = g.state === 'playing' ? 3 - g.darts.length : 3;
-  const mine = g.turn === app.session.clientId;
   el.innerHTML = `
-    <div class="dh-head"><b>🎯 ${g.mode === '501' ? `501${g.doubleOut ? ' · double out' : ''}` : 'Around the Clock'}</b>${g.fee ? `<span class="muted small"> · pot ${g.pot}</span>` : ''}</div>
-    ${g.state === 'lobby' ? `<div class="muted small">${g.players.length} waiting · ${g.creator === app.session.clientId ? 'you start it (E at the line)' : 'the creator starts it'}</div>` : ''}
-    ${g.state === 'playing' ? `<div class="dh-turn ${mine ? 'mine' : ''}">${mine ? '<b>Your throw</b>' : `<b>${esc(cur ? cur.name : '')}</b> to throw`} <span class="darts-left">${'<i class="dart-ico"></i>'.repeat(Math.max(0, left))}${'<i class="dart-ico used"></i>'.repeat(3 - Math.max(0, left))}</span></div>
-      <div class="dh-darts">${g.darts.map((d) => `<span class="${d.bust ? 'bad' : ''}">${d.label}</span>`).join(' ') || '&nbsp;'}</div>` : ''}
-    ${g.state === 'over' ? `<div>🏆 <b>${esc((g.players.find((p) => p.id === g.winner) || {}).name || '')}</b> wins!</div>` : ''}
-    <div class="dh-scores">${g.players.map((p) => `<div class="${p.id === g.turn ? 'cur' : ''}"><span>${esc(p.name)}</span><b>${g.mode === '501' ? p.score : p.target > 20 ? 'Bull' : p.target}</b></div>`).join('')}</div>
-    ${g.hint && g.hint.length ? `<div class="dh-hint">Checkout: <b>${g.hint.join(' ')}</b></div>` : ''}`;
+    <div class="dh-head"><b>🎯 ${esc(g.title)}</b>${g.fee ? `<span class="muted small"> · pot ${g.pot}</span>` : ''}${g.state === 'playing' && g.mode === 'cricket' && g.roundLimit ? `<span class="muted small"> · round ${g.round}/${g.roundLimit}</span>` : ''}</div>
+    ${g.state === 'lobby' ? `<div class="muted small">${g.players.length} waiting · ${g.creator === me ? 'you start it (E at the line)' : 'the creator starts it'}</div>` : ''}
+    ${DS.turnHtml(g, me)}
+    ${g.state === 'over' ? `<div>${DS.winnerText(g)}</div>` : ''}
+    ${g.mode === 'cricket' || g.mode === 'c21' ? `<div class="dh-grid">${DS.scoreHtml(g, me)}</div>`
+    : `<div class="dh-scores">${g.players.map((p) => `<div class="${p.id === g.turn ? 'cur' : ''}"><span>${esc(p.name)}</span><b>${DS.simpleValue(g, p)}</b></div>`).join('')}</div>`}`;
 }
+
+/** The small hint under the crosshair on your turn: darts left, and the Cricket-Style 21 target. */
+function renderDartsTip() {
+  const el = $('#darts-tip');
+  const g = dartsGame();
+  const on = Boolean(g && g.state === 'playing' && g.turn === app.session.clientId && app.world && app.world.stance);
+  el.classList.toggle('hidden', !on);
+  if (!on) return;
+  const html = `${g.tip ? esc(g.tip) : g.hint && g.hint.length ? `Checkout: ${g.hint.join(' ')}` : g.mode === 'cricket' ? `${esc(g.sides[(g.players.find((p) => p.id === g.turn) || {}).side]?.name || '')} · ${(g.sides[(g.players.find((p) => p.id === g.turn) || {}).side] || {}).points || 0} pts` : ''} <span class="darts-left">${'<i class="dart-ico"></i>'.repeat(Math.max(0, DS.dartsLeft(g)))}</span>`;
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
+
+const DARTS_MODES = [
+  ['501', '501'], ['301', '301'], ['cricket', 'Cricket'], ['c21', 'Cricket-Style 21 (practice)'], ['clock', 'Around the Clock (1–20, then the bull)'],
+];
 
 function renderDartsPanel() {
   const f = app.float;
@@ -565,22 +582,66 @@ function renderDartsPanel() {
   const fee = app.room.settings.dartsFee || 0;
   const body = $('.fp-darts', f.el);
   if (!g || g.state === 'over') {
+    const tag = g ? `over:${g.winners.join(',')}` : 'none';
+    if (body.querySelector('#dg-create') && body.dataset.menu === tag) return; // keep the menu as the player set it
+    body.dataset.menu = tag;
     body.innerHTML = `
-      ${g && g.state === 'over' ? `<p>🏆 Last game: <b>${esc((g.players.find((p) => p.id === g.winner) || {}).name || '')}</b> won.</p>` : '<p class="muted">No game waiting. Set one up and others can join.</p>'}
-      <label class="field"><span>Game</span><select id="dg-mode"><option value="501">501</option><option value="clock">Around the Clock (1–20, then the bull)</option></select></label>
-      <label class="check-row" id="dg-do-row"><input type="checkbox" id="dg-do" checked> Double out (finish on a double or the bull)</label>
-      ${fee ? `<p class="muted small">Entry fee: <b>${fee} ${esc(app.board.currency)}</b> each, from your bankroll. The winner takes the pot.</p>` : ''}
+      ${g && g.state === 'over' ? `<p>Last game: ${DS.winnerText(g)}</p>` : '<p class="muted">No game waiting. Set one up and others can join.</p>'}
+      <label class="field"><span>Game</span><select id="dg-mode">${DARTS_MODES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
+      <label class="field" data-for="x01"><span>In / out</span><select id="dg-io">
+        <option value="so">Straight in / straight out</option><option value="do" selected>Double out</option><option value="di">Double in</option><option value="dido">Double in + double out</option></select></label>
+      <label class="field hidden" data-for="cricket"><span>Players</span><select id="dg-format">
+        <option value="1v1">1v1 (2 players)</option><option value="teams">2v2 teams (4 players: partners alternate)</option><option value="ffa">Free-for-all (2–4 players)</option></select></label>
+      <label class="field hidden" data-for="cricket"><span>Round limit</span><select id="dg-rounds">
+        ${[0, 10, 15, 20, 25, 30].map((n) => `<option value="${n}" ${n === 20 ? 'selected' : ''}>${n ? `${n} rounds` : 'No limit'}</option>`).join('')}</select></label>
+      <label class="field hidden" data-for="c21"><span>Play</span><select id="dg-style">
+        <option value="solo">Solo practice (personal best is saved)</option><option value="race">Race with friends (2–8 players)</option></select></label>
+      <p class="muted small" id="dg-rules"></p>
+      ${fee ? `<p class="muted small" id="dg-fee">Entry fee: <b>${fee} ${esc(app.board.currency)}</b> each, from your bankroll. The winner takes the pot.</p>` : ''}
       <div class="modal-btns"><button class="btn primary" id="dg-create">🎯 Create game</button></div>`;
-    $('#dg-mode', body).onchange = (e) => { $('#dg-do-row', body).classList.toggle('hidden', e.target.value !== '501'); };
-    $('#dg-create', body).onclick = () => dartsAct('create', { mode: $('#dg-mode', body).value, doubleOut: $('#dg-do', body).checked });
+    const RULES = {
+      x01: 'Count down to exactly 0. Double in: nothing counts until you hit a double. Double out: finish on a double or the bull.',
+      cricket: '20–15 and the bull. 3 marks close a number; extra marks score while an opponent still has it open. Close everything with at least as many points to win.',
+      c21: '3 marks on 20, 19, 18, 17, 16, 15 and the bull, in that order. Only the current target counts. 21 marks to 0.',
+      clock: 'Hit 1, 2, 3 … 20 in order, then the bull.',
+    };
+    const sync = () => {
+      const m = $('#dg-mode', body).value;
+      const kind = m === '301' || m === '501' ? 'x01' : m;
+      body.querySelectorAll('[data-for]').forEach((x) => x.classList.toggle('hidden', x.dataset.for !== kind));
+      $('#dg-rules', body).textContent = RULES[kind];
+      const feeEl = $('#dg-fee', body);
+      if (feeEl) feeEl.classList.toggle('hidden', m === 'c21' && $('#dg-style', body).value === 'solo');
+    };
+    $('#dg-mode', body).onchange = sync;
+    $('#dg-style', body).onchange = sync;
+    sync();
+    $('#dg-create', body).onclick = () => {
+      const io = $('#dg-io', body).value;
+      dartsAct('create', {
+        mode: $('#dg-mode', body).value,
+        doubleIn: io === 'di' || io === 'dido',
+        doubleOut: io === 'do' || io === 'dido',
+        format: $('#dg-format', body).value,
+        rounds: Number($('#dg-rounds', body).value),
+        style: $('#dg-style', body).value,
+      });
+    };
     return;
   }
+  body.dataset.menu = '';
   const joined = g.players.some((p) => p.id === me);
+  const full = g.players.length >= (g.maxPlayers || 8);
+  const teams = g.mode === 'cricket' && g.format === 'teams' && g.state === 'lobby'
+    ? `<p class="muted small">Teams: 1st &amp; 3rd to join are Team A, 2nd &amp; 4th Team B. Turns go A1, B1, A2, B2.</p>` : '';
   body.innerHTML = `
-    <p><b>${g.mode === '501' ? `501${g.doubleOut ? ' · double out' : ''}` : 'Around the Clock'}</b>${g.fee ? ` · entry ${g.fee} · pot <b>${g.pot}</b>` : ''} · ${g.state === 'lobby' ? 'waiting to start' : 'playing'}</p>
-    <ul class="dp-list">${g.players.map((p) => `<li>${esc(p.name)}${p.id === g.creator ? ' <span class="muted small">(host)</span>' : ''}${p.id === me ? ' <span class="muted small">(you)</span>' : ''}<b>${g.mode === '501' ? p.score : p.target > 20 ? 'Bull' : p.target}</b></li>`).join('')}</ul>
+    <p><b>${esc(g.title)}</b>${g.fee ? ` · entry ${g.fee} · pot <b>${g.pot}</b>` : ''} · ${g.state === 'lobby' ? 'waiting to start' : 'playing'}</p>
+    ${g.state === 'lobby' || (g.mode !== 'cricket' && g.mode !== 'c21')
+    ? `<ul class="dp-list">${g.players.map((p) => `<li>${esc(p.name)}${p.id === g.creator ? ' <span class="muted small">(host)</span>' : ''}${p.id === me ? ' <span class="muted small">(you)</span>' : ''}<b>${g.state === 'lobby' && (g.mode === 'cricket' || g.mode === 'c21') ? '' : DS.simpleValue(g, p)}</b></li>`).join('')}</ul>`
+    : DS.scoreHtml(g, me)}
+    ${teams}
     <div class="modal-btns">
-      ${!joined && g.state === 'lobby' ? `<button class="btn primary" id="dg-join">Join${g.fee ? ` (${g.fee} ${esc(app.board.currency)})` : ''}</button>` : ''}
+      ${!joined && g.state === 'lobby' && !full ? `<button class="btn primary" id="dg-join">Join${g.fee ? ` (${g.fee} ${esc(app.board.currency)})` : ''}</button>` : ''}
       ${joined && g.state === 'lobby' && g.creator === me ? `<button class="btn primary" id="dg-start">▶ Start (${g.players.length} player${g.players.length === 1 ? '' : 's'})</button>` : ''}
       ${joined ? `<button class="btn ghost" id="dg-leave">Leave${g.state === 'playing' && g.fee ? ' (fee stays in the pot)' : ''}</button>` : ''}
     </div>
@@ -682,8 +743,9 @@ function setupImmersive() {
   w.onDartLand = (ev, dart, at) => {
     if (!app.imm.on || !at) return;
     const miss = dart.where !== 'board' || dart.label === 'MISS';
-    const text = dart.where === 'wall' ? 'Wall!' : dart.where !== 'board' ? 'Floor…' : miss ? 'Miss' : `${esc(dart.label)} – ${dart.score}${dart.bust ? ' · BUST' : ''}`;
-    app.imm.floatAt(at.clone().setX(at.x - 0.08), text, { cls: miss || dart.bust ? 'bad' : dart.score >= 50 ? 'big' : '' });
+    const marks = dart.marks !== undefined; // Cricket / Cricket-Style 21: "T20 – 3 marks"
+    const text = dart.where === 'wall' ? 'Wall! Miss' : dart.where !== 'board' ? 'Floor… Miss' : miss ? 'Miss' : marks ? esc(dart.note) : `${esc(dart.label)} – ${dart.score}${dart.bust ? ' · BUST' : ''}`;
+    app.imm.floatAt(at.clone().setX(at.x - 0.08), text, { cls: miss || dart.bust || (marks && !dart.marks) ? 'bad' : (marks ? dart.marks >= 3 || dart.closed || dart.completed : dart.score >= 50) ? 'big' : '' });
   };
 }
 
