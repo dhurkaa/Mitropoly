@@ -64,7 +64,16 @@ class FileBackend {
       const raw = JSON.parse(await fs.promises.readFile(this.file, 'utf8'));
       (raw.players || []).forEach((r) => { if (r && r.id && r.keyHash) this.all.set(r.id, r); });
     } catch (err) {
-      if (err.code !== 'ENOENT') console.warn(`[store] could not read ${this.file}: ${err.message}. Starting empty.`);
+      if (err.code === 'ENOENT') return;
+      // Unreadable (a crash mid-write, a bad edit): the next save would overwrite it with an almost
+      // empty file and every wallet would be gone. Keep it under another name first.
+      const kept = `${this.file}.unreadable-${Date.now()}`;
+      try {
+        await fs.promises.rename(this.file, kept);
+        console.error(`[store] could not read ${this.file}: ${err.message}. It was kept as ${kept}; starting empty.`);
+      } catch (moveErr) {
+        throw new Error(`[store] ${this.file} is unreadable (${err.message}) and could not be set aside (${moveErr.message}). Not starting, so it isn't overwritten.`);
+      }
     }
   }
 

@@ -72,5 +72,24 @@ const fakeIo = { to: () => ({ emit() {} }) };
   assert.ok(allow(sock, 'no-such-rule'));
 
   await store.close();
-  console.log('OK: a saved wallet only answers to its own key (door check + no reads or spending from another lobby), voice-line names, rate limits.');
+
+  // --- an unreadable players.json is set aside, never overwritten by the next save ---
+  const fs = require('fs');
+  const path = require('path');
+  const file = tempFile('corrupt');
+  const good = await makeStore(file);
+  await good.ensure('carol_0001', 'secret-of-carol_0001', 'Carol', 4321);
+  await good.close();
+  const saved = fs.readFileSync(file, 'utf8');
+  assert.ok(saved.includes('carol_0001'));
+  fs.writeFileSync(file, saved.slice(0, saved.length / 2)); // cut off mid-write
+  const after = await makeStore(file);
+  await after.ensure('dave_00001', 'secret-of-dave_00001', 'Dave', 1000);
+  await after.close();
+  const kept = fs.readdirSync(path.dirname(file)).filter((f) => f.includes('.unreadable-'));
+  assert.strictEqual(kept.length, 1, 'the unreadable file was not kept');
+  assert.ok(fs.readFileSync(path.join(path.dirname(file), kept[0]), 'utf8').includes('carol_0001'), "Carol's record is gone for good");
+  assert.ok(fs.readFileSync(file, 'utf8').includes('dave_00001'));
+
+  console.log('OK: a saved wallet only answers to its own key (door check + no reads or spending from another lobby), voice-line names, rate limits, an unreadable store file is kept.');
 })().catch((err) => { console.error(err); process.exit(1); });
