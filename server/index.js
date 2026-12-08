@@ -8,6 +8,7 @@ const { Server } = require('socket.io');
 const B = require('./game/board');
 const { RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES } = require('./rooms');
 const { PlayerStore } = require('./store');
+const { limiter } = require('./rateLimit');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = path.join(__dirname, '..');
@@ -15,7 +16,18 @@ const ROOT = path.join(__dirname, '..');
 // ---------- HTTP ----------
 const app = express();
 app.disable('x-powered-by');
-app.use(express.static(path.join(ROOT, 'public'), { maxAge: '1h' }));
+app.use((_req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'microphone=(self), camera=(), geolocation=()',
+  });
+  next();
+});
+// In development the game's own files are never cached, so an edit shows up on reload.
+const PROD = process.env.NODE_ENV === 'production';
+app.use(express.static(path.join(ROOT, 'public'), { maxAge: PROD ? '1h' : 0 }));
 app.use('/vendor/three/addons', express.static(path.join(ROOT, 'node_modules/three/examples/jsm'), { maxAge: '7d' }));
 app.use('/vendor/three', express.static(path.join(ROOT, 'node_modules/three/build'), { maxAge: '7d' }));
 
@@ -72,6 +84,9 @@ app.get('/api/voice/:code/:id/:line', (req, res) => {
   res.send(clip.buf);
 });
 app.get('/health', (_req, res) => res.json({ ok: true }));
+/** Ready once the player store is open (Render's health check can point here). */
+let ready = false;
+app.get('/ready', (_req, res) => res.status(ready ? 200 : 503).json({ ok: ready, lobbies: ready ? rooms.rooms.size : 0 }));
 app.use((err, _req, res, _next) => {
   console.error(err);
   res.status(500).json({ error: 'Internal error' });
@@ -85,6 +100,27 @@ const rooms = new RoomManager(io, store);
 // ---------- Socket helpers ----------
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const finite = (v, min, max) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : 0);
+const allow = limiter();
+/** For events with an answer: too fast gets "Slow down" instead of being dropped silently. */
+const throttle = (socket, key) => { if (!allow(socket.data, key)) throw new Error('Slow down a moment'); };
+const MAX_RTC_CHARS = 16 * 1024; // an SDP offer is a few KB
+
+/** A saved player ID only gets into a lobby with its own key (checked before it enters anything). */
+async function admit(payload) {
+  const { clientId, secret } = payload || {};
+  if (!ID_RE.test(clientId || '') || !ID_RE.test(secret || '')) throw new Error('Invalid client id');
+  await rooms.admit(clientId, secret);
+}
+
+/** After the wallet loaded: if the key turned out wrong after all (two tabs racing for a new ID), out. */
+function expelIfDenied(socket, room, id) {
+  const p = room.players.get(id);
+  if (!p || !p.walletDenied) return;
+  socket.leave(room.channel);
+  socket.data.roomCode = null;
+  room.remove(id);
+  throw new Error('That player ID belongs to someone else');
+}
 
 /** Wrap a handler so thrown errors go back through the ack instead of crashing. */
 function safe(handler) {
@@ -159,6 +195,8 @@ function detach(socket) {
 // ---------- Socket events ----------
 io.on('connection', (socket) => {
   socket.on('create', safe(async (payload = {}) => {
+    throttle(socket, 'lobby');
+    await admit(payload);
     const room = rooms.create(payload.settings);
     let res;
     try {
@@ -168,20 +206,25 @@ io.on('connection', (socket) => {
       throw err;
     }
     await room.loadWallet(res.you);
+    try { expelIfDenied(socket, room, res.you); } catch (err) { if (room.isEmpty()) rooms.rooms.delete(room.code); throw err; }
     return res;
   }));
 
   socket.on('join', safe(async (payload) => {
     const room = rooms.get(payload && payload.code);
     if (!room) throw new Error('No lobby with that code');
+    throttle(socket, 'lobby');
+    await admit(payload);
     const res = enterRoom(socket, room, payload);
     await room.loadWallet(res.you); // your Maka wallet and cigarettes
+    expelIfDenied(socket, room, res.you);
     room.broadcastPoker();
     return res;
   }));
 
   socket.on('avatar', safe((payload = {}) => {
     const { room, player } = ctx(socket);
+    throttle(socket, 'avatar');
     if (payload.name !== undefined && !player.table) player.name = sanitizeName(payload.name);
     if (payload.avatar) player.avatar = sanitizeAvatar(payload.avatar);
     if (payload.image !== undefined) {
@@ -196,7 +239,7 @@ io.on('connection', (socket) => {
 
   socket.on('move', (t) => {
     const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
-    if (!room || !t || typeof t !== 'object') return;
+    if (!room || !t || typeof t !== 'object' || !allow(socket.data, 'move')) return;
     const player = room.players.get(socket.data.clientId);
     if (!player) return;
     player.transform = {
@@ -250,7 +293,7 @@ io.on('connection', (socket) => {
 
   socket.on('peek', (on) => {
     const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
-    if (room) room.setPeek(socket.data.clientId, on);
+    if (room && allow(socket.data, 'peek')) room.setPeek(socket.data.clientId, on);
   });
 
   socket.on('drink', safe((payload = {}) => {
@@ -334,6 +377,7 @@ io.on('connection', (socket) => {
 
   socket.on('voiceLine', safe((payload = {}) => {
     const { room, player } = ctx(socket);
+    throttle(socket, 'voiceLine');
     room.setVoiceLine(player.id, String(payload.line || ''), payload.data === null ? null : payload.data);
   }));
 
@@ -350,6 +394,7 @@ io.on('connection', (socket) => {
     const { room, player } = ctx(socket);
     const clean = String(text || '').trim().slice(0, 200);
     if (!clean) return;
+    throttle(socket, 'chat');
     const msg = { id: player.id, name: player.name, text: clean, ts: Date.now() };
     room.chat.push(msg);
     if (room.chat.length > 50) room.chat.shift();
@@ -365,9 +410,12 @@ io.on('connection', (socket) => {
   // WebRTC signaling relay (offers/answers/ICE) between players in the same room.
   socket.on('rtc', (msg) => {
     const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
-    if (!room || !msg || typeof msg !== 'object') return;
+    if (!room || !msg || typeof msg !== 'object' || !allow(socket.data, 'rtc')) return;
     const target = room.players.get(msg.to);
     if (!target || !target.connected) return;
+    let size = 0;
+    try { size = JSON.stringify(msg.data === undefined ? null : msg.data).length; } catch { return; }
+    if (size > MAX_RTC_CHARS) return;
     io.to(target.socketId).emit('rtc', { from: socket.data.clientId, data: msg.data });
   });
 
@@ -401,6 +449,7 @@ io.on('connection', (socket) => {
 });
 
 store.init().then(() => {
+  ready = true;
   server.listen(PORT, () => console.log(`${B.GAME_TITLE} running on http://localhost:${PORT}`));
 });
 

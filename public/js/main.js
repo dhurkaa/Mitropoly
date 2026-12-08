@@ -15,6 +15,7 @@ import { LinePlayer, mountRecorder, getLines, hasAnyLine, announce, announcerEna
 import { Immersive } from './immersive.js';
 import { isImmersive } from './ui.js';
 import * as DS from './dartsScore.js';
+import { LEVELS, ORDER } from './perf.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -875,6 +876,9 @@ function openSettings() {
     </div>
     <label class="check-row"><input type="checkbox" id="set-ann" ${announcerEnabled() ? 'checked' : ''}> Poker announcer reads out actions for lines nobody recorded</label>
     <label class="check-row"><input type="checkbox" id="set-smoke" ${showSmoking() ? 'checked' : ''}> Show smoking (cigarettes, smoke and offers; only on your screen)</label>
+    <h4>Graphics</h4>
+    <label class="vol"><span>Quality</span><select id="set-gfx">${gfxOptions()}</select><b></b></label>
+    <p class="muted small">Auto watches the frame rate and picks a level for this computer<span id="set-gfx-now"></span>. Ultra is only ever picked by hand.</p>
     <h4>HUD</h4>
     <label class="check-row"><input type="checkbox" id="set-imm" ${app.imm.on ? 'checked' : ''}> Immersive HUD (the room on screen, UI only when it's needed). Off: the classic panels.</label>
     <label class="vol"><span>HUD opacity</span><input type="range" min="0.3" max="1" step="0.05" id="set-hud-op" value="${app.imm.settings.opacity}"><b>${Math.round(app.imm.settings.opacity * 100)}%</b></label>
@@ -890,13 +894,25 @@ function openSettings() {
       localStorage.setItem(VOLUME_KEY, JSON.stringify(app.volumes));
     };
   });
+  const q = app.world.quality;
+  const showGfx = () => { const el = $('#set-gfx-now', f.el); if (el) el.textContent = q.mode === 'auto' ? ` (right now: ${LEVELS[q.level].label})` : ''; };
+  $('#set-gfx', f.el).onchange = (e) => { q.setMode(e.target.value); showGfx(); };
+  q.onChange = showGfx;
+  showGfx();
   $('#set-ann', f.el).onchange = (e) => setAnnouncer(e.target.checked);
   $('#set-smoke', f.el).onchange = (e) => { localStorage.setItem(SMOKING_KEY, e.target.checked ? 'on' : 'off'); app.world.setShowSmoking(e.target.checked); };
   $('#set-imm', f.el).onchange = (e) => app.imm.setEnabled(e.target.checked);
   $('#set-hud-op', f.el).oninput = (e) => { app.imm.setOpacity(e.target.value); e.target.nextElementSibling.textContent = `${Math.round(app.imm.settings.opacity * 100)}%`; };
   $('#set-hints', f.el).onclick = () => { app.imm.resetHints(); toast('💡 Hints will show again.'); if (myTable()) app.imm.hint(myTable()); };
   const rec = mountRecorder($('.fp-rec', f.el), { onChange: sendVoiceLine });
-  f.onClose = () => rec.destroy();
+  f.onClose = () => { rec.destroy(); q.onChange = null; };
+}
+
+/** The graphics levels, best first, with Auto on top. */
+function gfxOptions() {
+  const mode = app.world.quality.mode;
+  const opt = (v, label) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${label}</option>`;
+  return opt('auto', 'Auto') + [...ORDER].reverse().map((k) => opt(k, LEVELS[k].label)).join('');
 }
 
 const S = app.socket;

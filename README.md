@@ -106,7 +106,7 @@ Prefer panels? **⚙️ Settings → Immersive HUD** off brings back the classic
 | Okey | Drag tiles to sort your rack. Click the pile (or drag your left neighbour's tile onto the rack) to draw. Drag a tile to **Discard**, or your last tile onto 🏁 to finish. **Arrange runs** / **Arrange pairs** sort for you |
 | Anywhere | Hold **B** (or **1–6**) emotes, hold **TAB** for players and scores, **Esc** menu, **M** mute, **Enter** chat, **⚙️** volume, voice lines and HUD. The 🎥 button (classic HUD) or the Esc menu turns the dice camera on or off |
 
-If the game runs slowly on a weak laptop, add `?lowgfx=1` to the URL. This turns off shadows and antialiasing.
+**Graphics.** **⚙️ Settings → Graphics** picks a level: Auto (the default: it watches the frame rate and chooses for this computer), Ultra, High, Medium, Low or Potato. Low and Potato turn off shadows, glow, dust and antialiasing. `?lowgfx=1` in the URL still forces Low.
 
 ## Rules
 
@@ -242,6 +242,7 @@ server/
   index.js          Express + Socket.IO: lobby/game events, WebRTC signaling relay, voice-line clips
   rooms.js          Lobbies, seats, host, reconnects, drinks, peeking, voice lines, wallet, rebuy cooldown,
                     cigarettes and gifts, darts and Okey hooks, input sanitizing
+  rateLimit.js      Per-connection limits for chat, movement, voice signalling and lobby creation
   store.js          Saved players (bankroll = Maka, stats, rebuy cooldown, cigarettes): PostgreSQL via Prisma, or data/players.json
   session.js        The lobby's poker scoreboard (Profit / Rebuys / Total Loss)
   game/board.js     Board data (names, prices, rents)
@@ -259,6 +260,8 @@ prisma/
 public/
   js/world.js       Renderer, bloom, walking/sitting, cameras (dice cam, peeking), players, drinks, bartender
   js/room.js        The detailed club room (bar, fireplace, posters, lights…)
+  js/atmosphere.js  The air: reflections captured from the room, contact shadows, dust, lamp cones, final vignette
+  js/perf.js        Graphics levels (Potato to Ultra), the auto picker, merging of static meshes
   js/monopolyTable.js / js/pokerTable.js / js/okeyTable.js   The tables and their animations
   js/okeyHud.js     The Okey rack panel (drag and drop, arrange, finish)
   js/dartsArea.js   The darts corner: board, cabinet with chalk doors (score grids), oche, dart flights
@@ -296,11 +299,15 @@ test/
                     targets, winning, round limit, 2v2 order) and Cricket-Style 21 (order, no carry-over,
                     countdown, race tiebreaks, personal bests saved and reloaded)
   bets.mjs          The bet box rejects non-numbers, decimals, too little and too much
+  quality.mjs       Graphics levels: auto steps down and back up, a covered window is not a slow computer
+  security.js       A saved wallet only answers to its own key (also from another lobby); rate limits
   browser.mjs       Two players in headless Chrome: drinks, peeking, a typed raise with a voice line, the chalkboard
   browser-games.mjs Two players: buying and smoking, giving a cigarette, flicking one, filling an ashtray,
                     a darts turn, waiving rent, a full Okey round
   browser-darts.mjs Two players: the darts menu, a Cricket game (marks, grid on the panel and in TAB),
                     Cricket-Style 21 solo with its target hint
 ```
+
+Project documentation for developers (plan, audit, architecture, security, performance) is in `docs/` and `CLAUDE.md`.
 
 Run the tests with `npm test`. The browser tests need Google Chrome: `npm run test:browser` (set `CHROME_PATH` if Chrome isn't found).

@@ -1,0 +1,69 @@
+# MITROPOLY
+
+A 3D first-person clubhouse for friends, in the browser: Monopoly-style board game, Texas Hold'em,
+Okey and darts in one room, with caricature characters, proximity voice and a persistent fictional
+currency (Maka). Codename for the 2.0 work: **Ascension**. Branch: `development/mitropoly-2.0`.
+
+> This file is the project's own. A `CLAUDE.md` one folder up (TuneVerdict, an unrelated thesis
+> project) may also be loaded if the repo lives under that folder: ignore it here.
+
+## Start here
+1. `docs/PROGRESS.md` — where the work stands and the exact next task.
+2. `docs/MASTERPLAN.md` — phases and priorities. `docs/AUDIT.md` — what is actually weak.
+3. `README.md` — the player-facing feature and rules reference (long, accurate, keep it updated).
+
+## Commands
+```
+npm ci                 # install (lockfile)
+npm start              # http://localhost:3000   (npm run dev = restart on change)
+npm test               # 11 node suites: rules, 400 bot games, poker, persistence, okey, darts, quality, security…
+npm run test:browser   # 5 headless-Chrome suites (needs Google Chrome; CHROME_PATH to override)
+```
+Env: see `.env.example`. With no `DATABASE_URL` wallets are saved in `data/players.json`.
+`npm ci` may report Prisma's install scripts as blocked (npm 12 `allowScripts`); the JSON store
+works without Prisma. For PostgreSQL run `npx prisma generate` once.
+
+## Architecture in one screen
+- `server/index.js` Express + Socket.IO: events, rate limits, identity admission, WebRTC relay.
+- `server/rooms.js` lobbies, seats, wallet, cigarettes, gifts, hooks into the games.
+- `server/game/*` pure rules engines (Monopoly `engine.js`, `poker.js`, `okey.js`, `darts.js`).
+  Three files are served to the browser as ES modules via `/shared/:file`.
+- `server/store.js` player records: PostgreSQL (Prisma) or a JSON file; write-behind cache.
+- `public/js/world.js` renderer, input, cameras, players. `room.js` the clubhouse.
+  `atmosphere.js` reflections / contact shadows / dust / cones / grade. `perf.js` quality levels
+  and static-mesh merging. `avatar.js` procedural rig. One file per table and per HUD.
+- No build step, no framework, no image or model assets: everything is procedural
+  (canvas textures, Three.js geometry, WebAudio synthesis). Three.js r170 from `node_modules`.
+
+## Conventions
+- Plain ES modules in the browser, CommonJS on the server. No bundler, no TypeScript.
+- The server is authoritative: rules, turns, randomness, hidden cards/tiles, wallets. The client
+  sends intent only. Never send another player's hidden information.
+- Every read of a saved record inside a `Room` goes through `room.record(id)`, never
+  `store.peek(id)` (see docs/SECURITY.md).
+- Anything that moves or is looked up later in the room gets `userData.dynamic = true`, or
+  `mergeStatic` bakes it into one mesh.
+- New visual effects must be gated by a graphics level in `perf.js` `LEVELS`.
+- Comments explain why, in plain words. Match the existing voice.
+- Every fixed bug gets a regression test where practical. Never disable a test to pass.
+- Maka is fictional and non-redeemable: no real money, no cash-out, no paid random rewards.
+
+## Tools and how they were used (verify each session; they change)
+| Tool | Status when last checked (2026-12-08) | Use |
+|---|---|---|
+| Playwright MCP | working | drive the real game, screenshots, in-page benchmarks |
+| Built-in browser / preview server | working (`.claude/launch.json`) | dev server |
+| Context7 | available | version-specific docs before using an unfamiliar API |
+| Blender MCP | installed, **not connected** (start the add-on's server inside Blender) | modelled GLB assets |
+| Sentry MCP, 21st.dev MCP | **need authorisation** (`/mcp`) | error reports, UI references |
+| GitHub MCP, Render MCP, Chrome DevTools MCP, Paprika3D | **not present in the session** | use `git`/`gh`; in-page measurements |
+Do not claim a tool was used when it was unavailable. Document the gap and use the alternative.
+
+## Measuring performance
+Browser windows that are covered or in the background are throttled to ~1 frame a second, so FPS
+read from a hidden automation window is meaningless. Measure render cost instead (see
+docs/PERFORMANCE.md for the snippet): N frames of `world.update` + render, then `gl.readPixels`.
+
+## Never without the owner's explicit approval
+Deploying, touching a production database or player wallets, force-pushing, spending money,
+publishing anything, adding paid services.

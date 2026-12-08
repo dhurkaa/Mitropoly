@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node test/rules.js && node test/simulate.js && node test/poker.js && node test/persist.js && node test/scoreboard.js && node test/okey.js && node test/extras.js && node test/darts.js && node test/bets.mjs",
+    "test": "node test/rules.js && node test/simulate.js && node test/poker.js && node test/persist.js && node test/scoreboard.js && node test/okey.js && node test/extras.js && node test/darts.js && node test/bets.mjs && node test/quality.mjs && node test/security.js",
     "test:browser": "node test/browser-spawn.mjs && node test/browser.mjs && node test/browser-games.mjs && node test/browser-immersive.mjs && node test/browser-darts.mjs",
     "db:push": "prisma db push --skip-generate",
     "postinstall": "prisma generate --no-hints || exit 0"

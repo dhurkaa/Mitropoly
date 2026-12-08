@@ -172,8 +172,8 @@ class Room {
       },
       // Cricket-Style 21 personal bests (fewest darts) live in the player's saved record.
       bests: {
-        get: (id) => { const rec = this.store.peek(id); return rec && rec.darts21Best > 0 ? rec.darts21Best : null; },
-        set: (id, darts) => { if (this.store.peek(id)) this.store.update(id, { darts21Best: darts }); },
+        get: (id) => { const rec = this.record(id); return rec && rec.darts21Best > 0 ? rec.darts21Best : null; },
+        set: (id, darts) => { if (this.record(id)) this.store.update(id, { darts21Best: darts }); },
       },
     });
     // The Okey table; Okey Plus tables play for Maka from the wallet.
@@ -255,7 +255,7 @@ class Room {
 
   pokerView(id) {
     const view = this.poker.snapshot(id);
-    const rec = this.store.peek(id);
+    const rec = this.record(id);
     if (rec) {
       const seated = this.poker.seatChips(id);
       view.me = { ...publicStats(rec), bankroll: seated === null ? rec.chips : seated, ...this.rebuyInfo(rec) };
@@ -278,25 +278,39 @@ class Room {
     try {
       const rec = await this.store.ensure(id, p.secret, p.name, this.settings.buyIn);
       p.walletError = null;
+      p.walletDenied = false;
       this.sendWallet(id);
       return rec;
     } catch (err) {
       p.walletError = err.message;
+      // Someone else's saved ID: nothing in this lobby may read or spend that record (see record()).
+      p.walletDenied = err.code === 'KEY_MISMATCH';
       this.sendWallet(id);
       return null;
     }
   }
 
+  /**
+   * The saved record of a player, for everything that reads or spends it. Never the record of an
+   * ID that joined with the wrong key: the store's cache is shared by every lobby, so without
+   * this check a stranger could spend someone's Maka just by knowing their (public) player ID.
+   */
+  record(id) {
+    const p = this.players.get(id);
+    return p && p.walletDenied ? null : this.store.peek(id);
+  }
+
   async needRecord(id) {
     const p = this.players.get(id);
     if (!p) throw new Error('Not in this lobby');
-    const rec = this.store.peek(id) || (await this.store.ensure(id, p.secret, p.name, this.settings.buyIn));
+    if (p.walletDenied) throw new Error(p.walletError || 'That player ID belongs to someone else');
+    const rec = this.record(id) || (await this.store.ensure(id, p.secret, p.name, this.settings.buyIn));
     return rec;
   }
 
   /** Maka right now: the stack in front of them at this poker table, otherwise the saved bankroll. */
   walletOf(id) {
-    const rec = this.store.peek(id);
+    const rec = this.record(id);
     if (!rec) return null;
     const seated = this.poker.seatChips(id);
     return seated === null ? rec.chips : seated;
@@ -305,7 +319,7 @@ class Room {
   sendWallet(id) {
     const p = this.players.get(id);
     if (!p || !p.connected) return;
-    const rec = this.store.peek(id);
+    const rec = this.record(id);
     this.io.to(p.socketId).emit('wallet', rec ? {
       maka: this.walletOf(id), cigarettes: rec.cigarettes, packs: rec.packs, ...this.rebuyInfo(rec),
     } : { maka: null, cigarettes: 0, packs: 0, error: p.walletError || null });
@@ -334,7 +348,7 @@ class Room {
 
   /** Change the wallet; seated at poker here, it's the stack in front of them. */
   adjustWallet(id, delta) {
-    const rec = this.store.peek(id);
+    const rec = this.record(id);
     if (!rec || !delta) return;
     const s = this.poker.seatOf(id);
     if (s >= 0) {
@@ -406,7 +420,7 @@ class Room {
       if (this.players.get(id) !== p) throw new Error('Not in this lobby');
       if (p.table === table && p.seat === seat) return;
       if (this.seatTaken(table, seat)) throw new Error('Someone is already sitting there');
-      if (!rec) rec = this.store.peek(id) || this.store.create(id, p.secret, p.name, this.settings.buyIn);
+      if (!rec) rec = this.record(id) || this.store.create(id, p.secret, p.name, this.settings.buyIn);
       else this.store.update(id, { name: p.name });
       const other = this.busyElsewhere(id);
       if (table === 'poker') {
@@ -462,7 +476,7 @@ class Room {
     let rec = null;
     if (type === 'rebuy') {
       // The cooldown belongs to the player (saved with their bankroll), not to the table or lobby.
-      rec = this.store.peek(id);
+      rec = this.record(id);
       const now = this.now();
       if (rec && (rec.rebuyReadyAt || 0) > now) return { ok: false, error: `You can rebuy in ${fmtWait(rec.rebuyReadyAt - now)}` };
     }
@@ -484,7 +498,7 @@ class Room {
   /** A hand was decided: update everyone's saved bankroll and stats, and the session board. */
   onHandEnd(summary) {
     summary.players.forEach((pl) => {
-      const rec = this.store.peek(pl.id);
+      const rec = this.record(pl.id);
       if (!rec) return;
       const patch = { handsPlayed: rec.handsPlayed + 1, totalWon: rec.totalWon + pl.won - pl.put };
       if (pl.won > 0) { patch.handsWon = rec.handsWon + 1; patch.biggestPot = Math.max(rec.biggestPot, pl.won); }
@@ -530,7 +544,7 @@ class Room {
     await this.needRecord(id);
     const price = this.settings.cigPrice;
     this.spend(id, price, 'a pack');
-    const rec = this.store.peek(id);
+    const rec = this.record(id);
     this.store.update(id, { packs: rec.packs + 1 });
     this.io.to(this.channel).emit('shopFx', { id, at: inZone(CIG_ZONE, p.transform) ? 'machine' : 'bar' });
     this.sendWallet(id);
@@ -542,7 +556,7 @@ class Room {
    * none. When the last one leaves an open pack, the empty pack is crumpled and thrown away.
    */
   takeCigarette(id) {
-    const rec = this.store.peek(id);
+    const rec = this.record(id);
     if (!rec) return false;
     if (rec.cigarettes > 0) this.store.update(id, { cigarettes: rec.cigarettes - 1 });
     else if (rec.packs > 0) this.store.update(id, { packs: rec.packs - 1, cigarettes: PACK - 1 });
@@ -555,7 +569,7 @@ class Room {
     }
     return true;
   }
-  cigarettesOf(id) { const rec = this.store.peek(id); return rec ? rec.cigarettes + rec.packs * PACK : 0; }
+  cigarettesOf(id) { const rec = this.record(id); return rec ? rec.cigarettes + rec.packs * PACK : 0; }
   outOfCigarettes() { return `Out of cigarettes – buy a pack at the machine (${this.settings.cigPrice} Maka)`; }
 
   /**
@@ -711,7 +725,7 @@ class Room {
     const near = p.transform && o.transform && Math.hypot(p.transform.x - o.transform.x, p.transform.z - o.transform.z) <= GIFT_RANGE;
     if (!near && (kind === 'light' || !viaLobby)) throw new Error(`Walk up to ${o.name} first`);
     if (kind === 'cig' && this.cigarettesOf(id) < 1) throw new Error("You don't have any cigarettes");
-    if (kind === 'pack' && !(this.store.peek(id) && this.store.peek(id).packs > 0)) throw new Error("You don't have an unopened pack");
+    if (kind === 'pack' && !(this.record(id) && this.record(id).packs > 0)) throw new Error("You don't have an unopened pack");
     if (kind === 'light') {
       if (o.smoke) throw new Error(`${o.name} is already smoking`);
       if (this.cigarettesOf(o.id) < 1) throw new Error(`${o.name} has no cigarettes to light`);
@@ -742,8 +756,8 @@ class Room {
       this.lightUp(me, o.from);
       return;
     }
-    const a = this.store.peek(o.from);
-    const b = this.store.peek(id);
+    const a = this.record(o.from);
+    const b = this.record(id);
     if (!a || !b) throw new Error('Wallet not loaded yet');
     if (o.kind === 'pack') {
       if (a.packs < 1) throw new Error(`${giver.name} has no pack left`);
@@ -824,7 +838,7 @@ class Room {
 
   voiceClip(id, line) {
     const p = this.players.get(id);
-    return (p && p.lines && p.lines[line]) || null;
+    return (p && p.lines && VOICE_LINES.includes(line) && p.lines[line]) || null;
   }
 
   /** Peeking at your hole cards: only "on/off" is shared, never the cards. */
@@ -974,6 +988,18 @@ class RoomManager {
   }
 
   get(code) { return this.rooms.get(String(code || '').toUpperCase().trim()); }
+
+  /**
+   * Before anyone enters a lobby: a player ID that is already saved only gets in with its own key.
+   * (New IDs pass. If the store can't be reached they pass too, and play without a wallet.)
+   */
+  async admit(clientId, secret) {
+    try {
+      await this.store.load(clientId, secret);
+    } catch (err) {
+      if (err.code === 'KEY_MISMATCH') throw new Error('That player ID belongs to someone else');
+    }
+  }
 
   tick() {
     const now = Date.now();
