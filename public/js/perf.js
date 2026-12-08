@@ -112,13 +112,26 @@ export function trimShadowCasters(root, minRadius = 0.07) {
 
 // ---------------- quality ----------------
 const QUALITY_KEY = 'mitropoly.quality';
-/** Settings per level. shadowEvery: shadows are redrawn every n-th frame. */
+/**
+ * Settings per level. shadowEvery: shadows are redrawn every n-th frame. grade: the final vignette /
+ * dither pass. dust: how many dust motes float in the lamp light. cones: the soft light cones under
+ * the table lamps. envSize: resolution of the reflection map captured from the room itself.
+ */
 export const LEVELS = {
-  high: { label: 'High', ratio: 1.5, shadows: true, shadowSize: 2048, shadowEvery: 2, bloom: true, msaa: 4 },
-  medium: { label: 'Medium', ratio: 1.1, shadows: true, shadowSize: 1024, shadowEvery: 3, bloom: true, msaa: 2 },
-  low: { label: 'Low', ratio: 0.85, shadows: false, shadowSize: 512, shadowEvery: 4, bloom: false, msaa: 0 },
+  ultra: { label: 'Ultra', ratio: 2, shadows: true, shadowSize: 2048, shadowEvery: 1, bloom: true, msaa: 4, grade: true, dust: 520, cones: true, envSize: 256 },
+  high: { label: 'High', ratio: 1.5, shadows: true, shadowSize: 2048, shadowEvery: 2, bloom: true, msaa: 4, grade: true, dust: 320, cones: true, envSize: 256 },
+  medium: { label: 'Medium', ratio: 1.1, shadows: true, shadowSize: 1024, shadowEvery: 3, bloom: true, msaa: 2, grade: true, dust: 160, cones: true, envSize: 128 },
+  low: { label: 'Low', ratio: 0.85, shadows: false, shadowSize: 512, shadowEvery: 4, bloom: false, msaa: 0, grade: false, dust: 0, cones: false, envSize: 128 },
+  potato: { label: 'Potato', ratio: 0.6, shadows: false, shadowSize: 512, shadowEvery: 4, bloom: false, msaa: 0, grade: false, dust: 0, cones: false, envSize: 64 },
 };
-const ORDER = ['low', 'medium', 'high'];
+/** Worst to best. 'auto' moves between potato and high; Ultra is only ever picked by hand. */
+export const ORDER = ['potato', 'low', 'medium', 'high', 'ultra'];
+const AUTO_MAX = ORDER.indexOf('high');
+/**
+ * A frame this long isn't a slow GPU: the browser is throttling a window that is covered or in the
+ * background (Chrome drops to about one frame a second). Those frames say nothing about quality.
+ */
+export const THROTTLED_MS = 500;
 
 /**
  * Picks a graphics level. In 'auto' it starts at medium (high on strong machines), watches the
@@ -127,7 +140,8 @@ const ORDER = ['low', 'medium', 'high'];
 export class Quality {
   constructor(world) {
     this.world = world;
-    this.mode = localStorage.getItem(QUALITY_KEY) || 'auto';
+    const saved = localStorage.getItem(QUALITY_KEY);
+    this.mode = saved === 'auto' || LEVELS[saved] ? saved : 'auto';
     const strong = (navigator.hardwareConcurrency || 4) >= 8 && window.devicePixelRatio <= 2;
     this.level = this.mode === 'auto' ? (strong ? 'high' : 'medium') : this.mode;
     this.samples = [];
@@ -136,12 +150,18 @@ export class Quality {
     this.frame = 0;
     this.lastChange = performance.now();
     this.ups = 0;
+    this.onChange = null; // (level, mode) => void: the settings panel shows what 'auto' picked
   }
 
   setMode(mode) {
+    if (mode !== 'auto' && !LEVELS[mode]) return;
     this.mode = mode;
     localStorage.setItem(QUALITY_KEY, mode);
+    this.samples = [];
+    this.slowSince = 0;
+    this.fastSince = 0;
     if (mode !== 'auto') this.apply(mode);
+    else if (this.onChange) this.onChange(this.level, this.mode);
   }
 
   apply(level) {
@@ -149,12 +169,20 @@ export class Quality {
     this.lastChange = performance.now();
     this.samples = [];
     this.world.applyQuality(LEVELS[level]);
+    if (this.onChange) this.onChange(this.level, this.mode);
   }
 
   /** Called every frame with the frame time (ms). */
   sample(ms) {
     this.frame++;
     if (this.mode !== 'auto' || document.hidden) return;
+    if (ms > THROTTLED_MS) {
+      // Throttled (window covered or in the background), not slow: forget this stretch.
+      this.samples = [];
+      this.slowSince = 0;
+      this.fastSince = 0;
+      return;
+    }
     this.samples.push(ms);
     if (this.samples.length < 60) return;
     const avg = this.samples.reduce((a, b) => a + b, 0) / this.samples.length;
@@ -167,7 +195,7 @@ export class Quality {
       this.slowSince = this.slowSince || now;
       if (now - this.slowSince > 2500) { this.slowSince = 0; this.apply(ORDER[i - 1]); }
     } else this.slowSince = 0;
-    if (avg < 11 && i < ORDER.length - 1 && this.ups < 2) {
+    if (avg < 11 && i < AUTO_MAX && this.ups < 2) {
       // Comfortably above 90 fps for a long time: try one step up (at most twice).
       this.fastSince = this.fastSince || now;
       if (now - this.fastSince > 20000) { this.fastSince = 0; this.ups++; this.apply(ORDER[i + 1]); }

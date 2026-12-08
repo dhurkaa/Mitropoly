@@ -7,6 +7,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Avatar, STAND_EYE, DRINK_ACTIONS, ACTIONS, FLICK_RELEASE } from './avatar.js';
 import SPOTS from '/shared/roomSpots.js';
 import { buildRoom, ROOM, TABLES } from './room.js';
+import { Atmosphere } from './atmosphere.js';
 import { MonopolyTable, TABLE_TOP as MONO_TOP } from './monopolyTable.js';
 import { PokerTable } from './pokerTable.js';
 import { createDrink, DRINKS, DRINK_SIPS } from './drinks.js';
@@ -177,6 +178,28 @@ export class World {
     this.composer.addPass(new OutputPass());
     this.useBloom = Q.bloom;
 
+    // The air: reflections captured from the room itself, contact shadows, dust, light cones, grade.
+    const foot = (c, a) => ({ x: (c.minX + c.maxX) / 2, z: (c.minZ + c.maxZ) / 2, w: (c.maxX - c.minX) * 1.3, d: (c.maxZ - c.minZ) * 1.3, a });
+    const contacts = [...this.room.footprints];
+    Object.values(this.tables).forEach((tb) => {
+      contacts.push({ ...foot(tb.collider(), 0.8), round: tb !== this.okey && tb !== this.monopoly });
+      tb.seats.forEach((s) => contacts.push({ x: s.x, z: s.z, w: 1.15, d: 1.15, round: true, a: 0.8 }));
+    });
+    this.atmo = new Atmosphere(this.scene, this.renderer, {
+      room: ROOM,
+      contacts,
+      lamps: [
+        ...this.room.tableLamps.map((l) => ({ x: l.x, z: l.z, r: l.wide ? 3.4 : 2.8, glow: 1 })),
+        { x: 0, z: ROOM.halfZ - 2.6, r: 3.2, glow: 0.8 },   // the fire
+        { x: 0, z: -ROOM.halfZ + 2.4, r: 3.6, glow: 0.7 },  // the bar and its neon
+        { x: TABLES.okey.x, z: TABLES.okey.z, r: 2.4, glow: 0.45 },
+      ],
+      cones: this.room.tableLamps.map((l) => ({ x: l.x, z: l.z, top: 3.02, bottom: 0.95, rTop: 0.36, rBottom: l.wide ? 1.9 : 1.75, sx: l.wide ? 1.75 : 1 })),
+    });
+    this.composer.addPass(this.atmo.grade);
+    this.atmo.applyQuality(Q);
+    this.refreshReflections();
+
     // Fewer draw calls: small props don't cast shadows; the tables' static parts are merged.
     [this.okey.statics, this.poker.statics].forEach((g) => { if (g) mergeStatic(g); });
     trimShadowCasters(this.scene);
@@ -259,8 +282,20 @@ export class World {
     this.applyShadowSize(Q.shadowSize);
     this.renderer.shadowMap.needsUpdate = true;
     this.useBloom = Q.bloom;
+    this.atmo.applyQuality(Q);
     [this.composer.renderTarget1, this.composer.renderTarget2].forEach((t) => { if (t.samples !== Q.msaa) { t.samples = Q.msaa; t.dispose(); } });
     this.resize();
+  }
+
+  /**
+   * Capture the reflection map from the room as it is lit right now (atmosphere.js). Players are
+   * left out, so nobody is frozen into the brass.
+   */
+  refreshReflections() {
+    const people = [...this.players.values()].map((e) => e.avatar.group);
+    if (this.bartender) people.push(this.bartender.group);
+    this.atmo.captureEnvironment(LEVELS[this.quality.level].envSize, people);
+    this.scene.environmentIntensity = 1.6;
   }
 
   applyShadowSize(size) {
@@ -1575,6 +1610,8 @@ export class World {
     const T = this.room.setTheme(name);
     this.monopoly.setFelt(T.felt.monopoly);
     this.poker.setFelt(T.felt.poker);
+    this.atmo.setTint(T.spot[0]);
+    this.refreshReflections();
   }
 
   /** True while the dice or a token are still showing the last roll. */
@@ -1612,8 +1649,11 @@ export class World {
     const loop = () => {
       requestAnimationFrame(loop);
       const t0 = performance.now();
-      const dt = Math.min(0.05, this.clock.getDelta());
-      this.update(dt);
+      // Animation never takes a step longer than 50 ms; walking gets the real time (in sub-steps),
+      // so a slow computer shows fewer frames but you still cross the room at the same speed.
+      const real = Math.min(0.25, this.clock.getDelta());
+      const dt = Math.min(0.05, real);
+      this.update(dt, real);
       if (this.renderer.shadowMap.enabled && this.quality.shadowFrame()) this.renderer.shadowMap.needsUpdate = true;
       if (this.useBloom) this.composer.render(); else this.renderer.render(this.scene, this.camera);
       this.quality.sample(t0 - last);
@@ -1622,13 +1662,15 @@ export class World {
     loop();
   }
 
-  update(dt) {
+  update(dt, real = dt) {
     const now = performance.now();
     const t = this.clock.elapsedTime;
-    this.updateLocal(dt);
+    const steps = Math.max(1, Math.ceil(real / 0.05 - 1e-6));
+    for (let i = 0; i < steps; i++) this.updateLocal(real / steps);
     this.updateRemotes(dt);
     this.updateAvatars(dt);
     this.room.update(dt, t);
+    this.atmo.update(t);
     this.monopoly.update(now, dt, this.camera);
     this.poker.update(now, dt);
     this.updateBartender(dt);
