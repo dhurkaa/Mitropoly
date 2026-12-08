@@ -1,4 +1,4 @@
-// Saved players: poker bankroll (= Maka wallet), stats, rebuy cooldown, cigarettes (see server/store.js).
+// Saved players: poker bankroll (= Maka wallet), stats, rebuy cooldown, cigarettes, darts personal best (see server/store.js).
 // Used only when DATABASE_URL is set.
 // The server creates this table on startup if it is missing; `npm run db:push` does the same by hand.
 
@@ -26,5 +26,6 @@ model PokerPlayer {
   rebuyReadyAt BigInt   @default(0) // epoch ms: no rebuy before this
   cigarettes   Int      @default(0) // loose, from an opened pack
   packs        Int      @default(0) // unopened packs of 20
+  darts21Best  Int      @default(0) // Cricket-Style 21 personal best: fewest darts (0 = none yet)
   updatedAt    DateTime @updatedAt
 }

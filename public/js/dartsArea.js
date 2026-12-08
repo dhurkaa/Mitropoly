@@ -125,6 +125,44 @@ function chalkText(g, text, x, y, size, { color = 'rgba(245,245,240,0.92)', alig
   g.fillText(text, x, y);
 }
 
+const GOLD = 'rgba(255,226,122,0.95)';
+const BLUE = 'rgba(159,217,255,0.92)';
+const PINK = 'rgba(255,158,196,0.9)';
+const CHALK_W = 'rgba(245,245,240,0.92)';
+
+/** A slightly wobbly chalk stroke. */
+function chalkLine(g, x0, y0, x1, y1, width = 4, color = CHALK_W) {
+  g.strokeStyle = color;
+  g.lineWidth = width;
+  g.lineCap = 'round';
+  g.beginPath();
+  g.moveTo(x0, y0);
+  g.quadraticCurveTo((x0 + x1) / 2 + (Math.random() - 0.5) * 3, (y0 + y1) / 2 + (Math.random() - 0.5) * 3, x1, y1);
+  g.stroke();
+}
+
+/** Cricket marks in chalk: "/" for 1, "X" for 2, a circled X when closed. */
+function chalkMark(g, cx, cy, n, r = 24) {
+  if (n >= 1) chalkLine(g, cx - r * 0.75, cy + r * 0.75, cx + r * 0.75, cy - r * 0.75, 5);
+  if (n >= 2) chalkLine(g, cx - r * 0.75, cy - r * 0.75, cx + r * 0.75, cy + r * 0.75, 5);
+  if (n >= 3) {
+    g.strokeStyle = CHALK_W;
+    g.lineWidth = 4;
+    g.beginPath();
+    g.arc(cx, cy, r * 1.15, 0, Math.PI * 2);
+    g.stroke();
+  }
+}
+
+/** A little dart drawn in chalk (darts left this turn); a thrown one is just a faint outline. */
+function chalkDart(g, x, y, live) {
+  const c = live ? CHALK_W : 'rgba(245,245,240,0.18)';
+  chalkLine(g, x - 22, y, x + 22, y, 5, c);
+  chalkLine(g, x + 22, y, x + 30, y, 2, c);
+  chalkLine(g, x - 22, y, x - 32, y - 9, 3, c);
+  chalkLine(g, x - 22, y, x - 32, y + 9, 3, c);
+}
+
 export class DartsArea {
   constructor(scene) {
     this.scene = scene;
@@ -252,61 +290,159 @@ export class DartsArea {
       g.fillRect(0, 0, w, h);
       for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(255,255,255,${0.012 + Math.random() * 0.02})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 20 + Math.random() * 60, 0, Math.PI * 2); g.fill(); }
     };
-    // Left door: the players.
-    {
-      const cv = this.doorCanvas[0];
-      const g = cv.getContext('2d');
-      slate(g, cv.width, cv.height);
-      chalkText(g, 'DARTS', cv.width / 2, 70, 58, { align: 'center', color: 'rgba(255,226,122,0.95)' });
-      if (!s) {
-        chalkText(g, 'Step up to', cv.width / 2, 300, 40, { align: 'center' });
-        chalkText(g, 'the line and', cv.width / 2, 350, 40, { align: 'center' });
-        chalkText(g, 'press E', cv.width / 2, 400, 40, { align: 'center' });
-        chalkText(g, '501 · Around', cv.width / 2, 520, 34, { align: 'center', color: 'rgba(159,217,255,0.9)' });
-        chalkText(g, 'the Clock', cv.width / 2, 560, 34, { align: 'center', color: 'rgba(159,217,255,0.9)' });
+    const doors = this.doorCanvas.map((cv) => { const g = cv.getContext('2d'); slate(g, cv.width, cv.height); return { cv, g, w: cv.width, h: cv.height }; });
+    const playing = s && s.state !== 'lobby';
+    if (playing && s.mode === 'cricket' && s.sides && s.sides.length) { this.drawCricket(doors[0], s); this.drawTurn(doors[1], s); }
+    else if (playing && s.mode === 'c21') { this.draw21(doors[0], s); this.drawTurn(doors[1], s); }
+    else { this.drawPlayers(doors[0], s); if (playing) this.drawTurn(doors[1], s); else this.drawRules(doors[1], s); }
+    this.doorTex.forEach((t) => { t.needsUpdate = true; });
+  }
+
+  /** Left door, 301/501, Around the Clock, and any game waiting to start: the players and their scores. */
+  drawPlayers({ g, w, h }, s) {
+    chalkText(g, 'DARTS', w / 2, 70, 58, { align: 'center', color: GOLD });
+    if (!s) {
+      chalkText(g, 'Step up to', w / 2, 300, 40, { align: 'center' });
+      chalkText(g, 'the line and', w / 2, 350, 40, { align: 'center' });
+      chalkText(g, 'press E', w / 2, 400, 40, { align: 'center' });
+      ['301 · 501', 'Cricket', 'Cricket 21', 'Around', 'the Clock'].forEach((t, i) => chalkText(g, t, w / 2, 500 + i * 44, 34, { align: 'center', color: BLUE }));
+      return;
+    }
+    const short = { '301': '301', '501': '501', cricket: 'CRICKET', c21: 'CRICKET 21', clock: 'CLOCK' }[s.mode] || '';
+    chalkText(g, `${short}${(s.mode === '301' || s.mode === '501') ? `${s.doubleIn ? ' D/I' : ''}${s.doubleOut ? ' D/O' : ''}` : ''}`, w / 2, 125, 36, { align: 'center', color: BLUE });
+    s.players.slice(0, 8).forEach((p, i) => {
+      const y = 200 + i * 82;
+      const won = (s.winners || []).includes(p.id);
+      if (s.turn === p.id) chalkText(g, '▸', 14, y, 44, { color: GOLD });
+      chalkText(g, p.name.slice(0, 9), 46, y, 40, { color: won ? GOLD : CHALK_W });
+      const v = s.state === 'lobby' && (s.mode === 'cricket' || s.mode === 'c21') ? '' : (s.mode === '301' || s.mode === '501') ? String(p.score) : s.mode === 'clock' ? (p.target > 20 ? 'BULL' : String(p.target)) : '';
+      chalkText(g, won ? '★' : v, w - 20, y, 44, { align: 'right', color: won ? GOLD : CHALK_W });
+    });
+    if (s.state === 'lobby') chalkText(g, `${s.players.length} waiting…`, w / 2, h - 60, 34, { align: 'center', color: PINK });
+  }
+
+  /** Right door before the game: house rules for the chosen game. */
+  drawRules({ g, w }, s) {
+    chalkText(g, 'HOUSE', w / 2, 90, 44, { align: 'center', color: GOLD });
+    chalkText(g, 'RULES', w / 2, 140, 44, { align: 'center', color: GOLD });
+    const rules = !s || s.mode === '301' || s.mode === '501' ? ['3 darts a turn', 'Bust = back', 'to your score', 'Toe the line!']
+      : s.mode === 'cricket' ? ['20 to 15 + bull', '3 marks close', 'Extras score', 'Close all to win']
+        : s.mode === 'c21' ? ['20 down to bull', 'in order', '3 marks each', '21 to zero']
+          : ['1 to 20 in order', 'then the bull', '3 darts a turn', 'Toe the line!'];
+    rules.forEach((t, i) => chalkText(g, t, w / 2, 260 + i * 60, 34, { align: 'center' }));
+    if (s && s.fee) chalkText(g, `Pot ${s.pot}`, w / 2, 600, 40, { align: 'center', color: PINK });
+  }
+
+  /** Right door during a game: who's throwing, darts left, this turn's darts, the hint. */
+  drawTurn({ g, w, h }, s) {
+    const marks = s.mode === 'cricket' || s.mode === 'c21';
+    const cur = s.players.find((p) => p.id === (s.turn || s.winner));
+    chalkText(g, cur ? cur.name.slice(0, 10) : '', w / 2, 70, 42, { align: 'center', color: GOLD });
+    if (s.state === 'over') {
+      const names = (s.winners || []).map((id) => (s.players.find((p) => p.id === id) || {}).name).filter(Boolean);
+      chalkText(g, s.mode === 'c21' && s.style === 'solo' ? 'DONE!' : names.length > 1 ? 'SHARED WIN' : 'WINNER', w / 2, 170, 44, { align: 'center', color: GOLD });
+      names.slice(0, 4).forEach((n, i) => chalkText(g, n.slice(0, 11), w / 2, 240 + i * 52, 40, { align: 'center' }));
+      if (s.result) chalkText(g, s.result.replace(/ · /g, ', ').slice(0, 22), w / 2, 480, 28, { align: 'center', color: BLUE });
+    } else {
+      // Darts left: three chalk darts, rubbed out as they're thrown.
+      const left = s.pulling ? 0 : 3 - s.darts.length;
+      for (let i = 0; i < 3; i++) chalkDart(g, w / 2 - 70 + i * 70, 112, i < left);
+      for (let i = 0; i < 3; i++) {
+        const d = s.darts[i];
+        const y = 205 + i * 72;
+        chalkText(g, `${i + 1}.`, 24, y, 34, { color: 'rgba(200,200,200,0.7)' });
+        const text = !d ? '—' : marks ? (d.note || 'Miss') : `${d.label}${d.bust ? ' ✗' : ''}`;
+        chalkText(g, text.slice(0, 18), 74, y, marks && d ? (text.length > 12 ? 26 : 32) : 44);
+      }
+      if (!marks) chalkText(g, `= ${s.darts.reduce((n, d) => n + d.score, 0)}`, w - 30, 440, 46, { align: 'right' });
+      if (s.hint && s.hint.length) {
+        chalkText(g, 'Checkout', w / 2, 520, 34, { align: 'center', color: BLUE });
+        chalkText(g, s.hint.join(' '), w / 2, 576, 44, { align: 'center', color: BLUE });
+      }
+      if (s.tip) {
+        const [a, b] = s.tip.split(' (');
+        chalkText(g, a, w / 2, 470, 40, { align: 'center', color: BLUE });
+        if (b) chalkText(g, `(${b}`, w / 2, 515, 30, { align: 'center', color: BLUE });
+      }
+      if (s.mode === 'cricket' && s.roundLimit) chalkText(g, `Round ${s.round}/${s.roundLimit}`, w / 2, 470, 34, { align: 'center', color: BLUE });
+    }
+    if (s.mode === 'c21') {
+      if (s.style === 'solo') {
+        const p = s.players[0];
+        const rows = [['Darts', p.darts], ['MPR', (p.mpr || 0).toFixed(2)], ['Best', p.best ? p.best : '—']];
+        rows.forEach(([k, v], i) => { chalkText(g, k, 40, 620 + i * 60, 34, { color: 'rgba(200,200,200,0.8)' }); chalkText(g, String(v), w - 40, 620 + i * 60, 38, { align: 'right' }); });
       } else {
-        chalkText(g, s.mode === '501' ? `501${s.doubleOut ? ' D/O' : ''}` : 'CLOCK', cv.width / 2, 125, 36, { align: 'center', color: 'rgba(159,217,255,0.9)' });
-        s.players.slice(0, 8).forEach((p, i) => {
-          const y = 200 + i * 82;
-          const cur = s.turn === p.id;
-          const won = s.winner === p.id;
-          if (cur) chalkText(g, '▸', 14, y, 44, { color: 'rgba(255,226,122,0.95)' });
-          chalkText(g, p.name.slice(0, 9), 46, y, 40, { color: won ? 'rgba(255,226,122,1)' : 'rgba(245,245,240,0.92)' });
-          const v = s.mode === '501' ? String(p.score) : p.target > 20 ? 'BULL' : String(p.target);
-          chalkText(g, won ? '★' : v, cv.width - 20, y, 44, { align: 'right', color: won ? 'rgba(255,226,122,1)' : 'rgba(245,245,240,0.92)' });
+        // Race: everyone's countdown.
+        s.players.slice(0, 6).forEach((p, i) => {
+          const y = 590 + i * 44;
+          chalkText(g, `${s.turn === p.id ? '▸' : ''}${p.name.slice(0, 9)}`, 24, y, 30, { color: s.turn === p.id ? GOLD : CHALK_W });
+          chalkText(g, p.left ? `${p.left} left` : `✓ ${p.finished}`, w - 24, y, 30, { align: 'right' });
         });
-        if (s.state === 'lobby') chalkText(g, `${s.players.length} waiting…`, cv.width / 2, cv.height - 60, 34, { align: 'center', color: 'rgba(255,158,196,0.9)' });
       }
-      this.doorTex[0].needsUpdate = true;
     }
-    // Right door: this turn's darts and the checkout.
-    {
-      const cv = this.doorCanvas[1];
-      const g = cv.getContext('2d');
-      slate(g, cv.width, cv.height);
-      if (!s || s.state === 'lobby') {
-        chalkText(g, 'HOUSE', cv.width / 2, 90, 44, { align: 'center', color: 'rgba(255,226,122,0.95)' });
-        chalkText(g, 'RULES', cv.width / 2, 140, 44, { align: 'center', color: 'rgba(255,226,122,0.95)' });
-        ['3 darts a turn', 'Bust = back', 'to your score', 'Toe the line!'].forEach((t, i) => chalkText(g, t, cv.width / 2, 260 + i * 60, 34, { align: 'center' }));
-        if (s && s.fee) chalkText(g, `Pot ${s.pot}`, cv.width / 2, 600, 40, { align: 'center', color: 'rgba(255,158,196,0.9)' });
-      } else {
-        const cur = s.players.find((p) => p.id === (s.turn || s.winner));
-        chalkText(g, cur ? cur.name.slice(0, 10) : '', cv.width / 2, 80, 42, { align: 'center', color: 'rgba(255,226,122,0.95)' });
-        for (let i = 0; i < 3; i++) {
-          const d = s.darts[i];
-          chalkText(g, `${i + 1}.`, 40, 200 + i * 80, 38, { color: 'rgba(200,200,200,0.7)' });
-          chalkText(g, d ? `${d.label}${d.bust ? ' ✗' : ''}` : '—', 110, 200 + i * 80, 46);
-        }
-        const total = s.darts.reduce((n, d) => n + d.score, 0);
-        chalkText(g, `= ${total}`, cv.width - 30, 470, 46, { align: 'right' });
-        if (s.hint && s.hint.length) {
-          chalkText(g, 'Checkout', cv.width / 2, 580, 34, { align: 'center', color: 'rgba(159,217,255,0.9)' });
-          chalkText(g, s.hint.join(' '), cv.width / 2, 640, 44, { align: 'center', color: 'rgba(159,217,255,0.95)' });
-        }
-        if (s.fee) chalkText(g, `Pot ${s.pot || 0}`, cv.width / 2, cv.height - 50, 36, { align: 'center', color: 'rgba(255,158,196,0.9)' });
-      }
-      this.doorTex[1].needsUpdate = true;
+    if (s.fee) chalkText(g, `Pot ${s.pot || 0}`, w / 2, h - 30, 32, { align: 'center', color: PINK });
+  }
+
+  /** Left door, Cricket: the classic grid, numbers down the middle, a column per player/team. */
+  drawCricket({ g, w, h }, s) {
+    const sides = s.sides;
+    const half = Math.ceil(sides.length / 2);
+    const numW = 78;
+    const colW = (w - numW - 16) / sides.length;
+    const colX = (k) => 8 + (k < half ? k * colW : half * colW + numW + (k - half) * colW) + colW / 2; // centre of a side's column
+    const numX = 8 + half * colW + numW / 2;
+    const turnSide = s.turn ? (s.players.find((p) => p.id === s.turn) || {}).side : -1;
+    chalkText(g, 'CRICKET', w / 2, 52, 40, { align: 'center', color: GOLD });
+    const top = 150;
+    const rowH = 76;
+    // Whose turn: a light box round their column.
+    if (turnSide >= 0 && s.state === 'playing') {
+      g.fillStyle = 'rgba(255,226,122,0.08)';
+      g.fillRect(colX(turnSide) - colW / 2 + 2, 70, colW - 4, top + rowH * 7 + 60 - 70);
+      g.strokeStyle = 'rgba(255,226,122,0.55)';
+      g.lineWidth = 3;
+      g.strokeRect(colX(turnSide) - colW / 2 + 2, 70, colW - 4, top + rowH * 7 + 60 - 70);
     }
+    const headSize = sides.length > 2 ? 24 : 30;
+    sides.forEach((sd, k) => {
+      const won = (s.winners || []).some((id) => sd.members.includes(id));
+      const name = s.format === 'teams' ? sd.name.replace('Team ', 'TEAM ') : sd.name;
+      chalkText(g, name.slice(0, sides.length > 2 ? 6 : 8), colX(k), 112, headSize, { align: 'center', color: won ? GOLD : sd.out ? 'rgba(245,245,240,0.4)' : CHALK_W });
+    });
+    D.CRICKET.forEach((t, i) => {
+      const y = top + i * rowH;
+      const cy = y + rowH / 2;
+      chalkText(g, t === 25 ? 'B' : String(t), numX, cy + 14, 42, { align: 'center', color: GOLD });
+      sides.forEach((sd, k) => chalkMark(g, colX(k), cy, sd.marks[t], Math.min(26, colW * 0.32)));
+      if ((s.dead || []).includes(t)) chalkLine(g, 14, cy, w - 14, cy + 2, 4, 'rgba(245,245,240,0.75)');
+    });
+    const fy = top + rowH * 7 + 46;
+    chalkLine(g, 14, fy - 38, w - 14, fy - 38, 2, 'rgba(245,245,240,0.35)');
+    sides.forEach((sd, k) => {
+      chalkText(g, String(sd.points), colX(k), fy, sides.length > 2 ? 30 : 40, { align: 'center' });
+      chalkText(g, (sd.mpr || 0).toFixed(1), colX(k), fy + 52, 26, { align: 'center', color: 'rgba(200,200,200,0.8)' });
+    });
+    chalkText(g, 'PTS', numX, fy, 24, { align: 'center', color: 'rgba(200,200,200,0.7)' });
+    chalkText(g, 'MPR', numX, fy + 52, 22, { align: 'center', color: 'rgba(200,200,200,0.7)' });
+    void h;
+  }
+
+  /** Left door, Cricket-Style 21: the seven targets in order for whoever is throwing, an arrow on the current one, the countdown. */
+  draw21({ g, w, h }, s) {
+    const p = s.players.find((x) => x.id === (s.turn || s.winner)) || s.players[0];
+    chalkText(g, 'CRICKET 21', w / 2, 56, 38, { align: 'center', color: GOLD });
+    chalkText(g, p.name.slice(0, 12), w / 2, 104, 30, { align: 'center', color: BLUE });
+    const top = 140;
+    const rowH = 78;
+    D.CRICKET.forEach((t, i) => {
+      const cy = top + i * rowH + rowH / 2;
+      const now = p.current === t;
+      if (now) { chalkText(g, '➜', 30, cy + 14, 44, { color: BLUE }); chalkLine(g, 90, cy + 28, 210, cy + 28, 2, 'rgba(159,217,255,0.6)'); }
+      chalkText(g, t === 25 ? 'BULL' : String(t), 150, cy + 15, 44, { align: 'center', color: now ? BLUE : p.c21[i] >= 3 ? 'rgba(245,245,240,0.5)' : GOLD });
+      chalkMark(g, 290, cy, p.c21[i], 24);
+    });
+    const left = p.left;
+    chalkText(g, left ? `${left} left` : 'DONE!', w / 2, h - 60, 56, { align: 'center', color: left ? CHALK_W : GOLD });
   }
 
   // ---------------- state ----------------

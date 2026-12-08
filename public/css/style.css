@@ -743,6 +743,33 @@ body:not(.immersive) #okey-tools { display: none !important; }
 #dart-arc .da-steady { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 8px; font-size: 11px; color: rgba(255,255,255,.75); white-space: nowrap; text-shadow: 0 1px 3px #000; }
 body.immersive #dart-meter { display: none !important; }
 body:not(.immersive) #dart-arc { display: none !important; }
+/* On your throw: "Target: 18 (1 mark left)" and the darts you have left, under the crosshair. */
+#darts-tip { position: absolute; left: 50%; top: calc(50% + 74px); transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: rgba(10,12,14,.55); color: #fff; font-size: 13px; white-space: nowrap; pointer-events: none; text-shadow: 0 1px 2px #000; z-index: 4; }
+#darts-tip .dart-ico { height: 16px; }
+
+/* Cricket / Cricket-Style 21 scoreboard (TAB overlay, darts panel) */
+.cricket-grid { border-collapse: collapse; margin: 6px auto 4px; font-size: 14px; min-width: 220px; }
+.cricket-grid th, .cricket-grid td { padding: 3px 10px; text-align: center; border-bottom: 1px solid rgba(255,255,255,.06); }
+.cricket-grid .cr-num { font-family: var(--display); color: var(--gold); min-width: 44px; }
+.cricket-grid .cr-mark { font-family: "Gochi Hand", "Comic Sans MS", cursive; font-size: 19px; min-width: 52px; }
+.cricket-grid .turn { background: rgba(255,201,64,.12); }
+.cricket-grid th.turn { color: var(--gold); }
+.cricket-grid .won { color: #8be3b0; }
+.cricket-grid .out { opacity: .45; }
+.cricket-grid tr.dead td, .cricket-grid tr.dead th { text-decoration: line-through; opacity: .45; }
+.cricket-grid tr.dead { background: linear-gradient(transparent 47%, rgba(255,255,255,.35) 47% 53%, transparent 53%); }
+.cricket-grid .cr-foot td { font-size: 13px; }
+.cricket-grid .now { background: rgba(159,217,255,.12); }
+.cricket-grid .cr-arrow { color: #9fd9ff; margin-right: 4px; font-size: 14px; }
+.cr-mpr { text-align: center; margin-top: 2px; }
+.cr-mpr .cur { color: var(--gold); }
+.tb-darts { margin-bottom: 8px; }
+.tb-darts .dh-turn { display: flex; align-items: center; gap: 10px; }
+.tb-darts .dh-turn.mine b { color: var(--gold); }
+.tb-darts .dh-darts { font-family: var(--display); color: #b9f6ca; min-height: 18px; }
+.tb-darts .dh-darts .bad { color: #ff8a80; }
+.tb-darts .dh-hint { color: #9fd9ff; }
+#darts-hud .dh-grid { margin-top: 6px; max-height: 60vh; overflow: auto; }
 
 /* panels pinned from the Esc menu fade in too */
 body.immersive.pin-lobby #lobby-panel, body.immersive.pin-table .panel { animation: fadeIn .25s ease; }
