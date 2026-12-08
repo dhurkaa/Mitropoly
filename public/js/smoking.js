@@ -73,6 +73,27 @@ export function createCigarette() {
   return api;
 }
 
+/** A cigarette butt: the filter and a short, bent, burnt stub. */
+export function createButt({ bent = 0.5 } = {}) {
+  const g = new THREE.Group();
+  const filter = new THREE.Mesh(new THREE.CylinderGeometry(CIG_R, CIG_R, FILTER, 8), filterMat);
+  filter.rotation.x = Math.PI / 2;
+  filter.position.z = FILTER / 2;
+  const stub = new THREE.Group();
+  stub.position.z = FILTER;
+  stub.rotation.x = bent;
+  const paper = new THREE.Mesh(new THREE.CylinderGeometry(CIG_R * 0.95, CIG_R * 0.8, 0.014, 8), paperMat);
+  paper.rotation.x = Math.PI / 2;
+  paper.position.z = 0.007;
+  const burnt = new THREE.Mesh(new THREE.SphereGeometry(CIG_R * 0.85, 8, 6), mat('#2b2622', { roughness: 1 }));
+  burnt.position.z = 0.014;
+  burnt.scale.z = 0.5;
+  stub.add(paper, burnt);
+  g.add(filter, stub);
+  g.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+  return g;
+}
+
 /** A disposable lighter with a flame sprite on top (setFlame 0..1). */
 export function createLighter() {
   const g = new THREE.Group();
@@ -85,16 +106,12 @@ export function createLighter() {
   flame.position.y = 0.043;
   flame.scale.set(0.016, 0.04, 1);
   g.add(body, top, flame);
-  const light = new THREE.PointLight('#ffb35c', 0, 1.2, 2);
-  light.position.y = 0.06;
-  g.add(light);
   return {
     group: g,
     setFlame(v, t = 0) {
       flame.visible = v > 0.02;
       const f = 0.85 + Math.sin(t * 40) * 0.1 + Math.sin(t * 67) * 0.06;
       flame.scale.set(0.016 * v, 0.042 * v * f, 1);
-      light.intensity = v * 0.6 * f;
     },
     flameWorld(out = new THREE.Vector3()) { return flame.getWorldPosition(out).add(new THREE.Vector3(0, 0.03, 0)); },
   };
@@ -165,6 +182,20 @@ function flameTexture() {
   flameTex = new THREE.CanvasTexture(c);
   return flameTex;
 }
+let starTex = null;
+function starTexture() {
+  if (starTex) return starTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  g.beginPath();
+  for (let i = 0; i < 10; i++) { const r = i % 2 ? 12 : 30; const a = -Math.PI / 2 + (i * Math.PI) / 5; g.lineTo(32 + Math.cos(a) * r, 32 + Math.sin(a) * r); }
+  g.closePath();
+  g.fill();
+  starTex = new THREE.CanvasTexture(c);
+  return starTex;
+}
 let puffTex = null;
 function puffTexture() {
   if (puffTex) return puffTex;
@@ -196,13 +227,19 @@ export class Smoke {
     this.wind = new THREE.Vector3(0.025, 0, 0.012);
   }
 
-  emit(pos, { vel = new THREE.Vector3(0, 0.12, 0), size = 0.02, life = 3, opacity = 0.35, grow = 0.09, color = '#d8d8d8', ash = false } = {}) {
-    if (!this.visible || this.list.length >= this.max) return;
+  emit(pos, { vel = new THREE.Vector3(0, 0.12, 0), size = 0.02, life = 3, opacity = 0.35, grow = 0.09, color = '#d8d8d8', ash = false, spark = false, star = false, force = false } = {}) {
+    if ((!this.visible && !force) || this.list.length >= this.max) return;
     let s = this.pool.pop();
     if (!s) {
       s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTexture(), transparent: true, depthWrite: false }));
       s.renderOrder = 5;
     }
+    // Sparks and cartoon stars glow; smoke doesn't.
+    const glow = spark || star;
+    s.material.map = star ? starTexture() : spark ? glowTexture() : puffTexture();
+    s.material.blending = glow ? THREE.AdditiveBlending : THREE.NormalBlending;
+    s.material.toneMapped = !glow;
+    s.material.needsUpdate = true;
     s.material.color.set(color);
     s.material.opacity = opacity;
     s.material.rotation = Math.random() * Math.PI * 2;
@@ -210,7 +247,7 @@ export class Smoke {
     s.scale.setScalar(size);
     s.visible = true;
     this.scene.add(s);
-    this.list.push({ s, vel: vel.clone(), age: 0, life, size, grow, opacity, ash, spin: (Math.random() - 0.5) * 0.8 });
+    this.list.push({ s, vel: vel.clone(), age: 0, life, size, grow, opacity, ash: ash || spark, spin: (Math.random() - 0.5) * 0.8, fall: spark });
   }
 
   /** A falling flake of ash. */
@@ -225,6 +262,7 @@ export class Smoke {
         this.pool.push(p.s);
         return false;
       }
+      if (p.fall) p.vel.y -= 2.5 * dt;
       if (!p.ash) {
         p.vel.multiplyScalar(1 - dt * 0.9);
         p.vel.y += dt * 0.05; // warm smoke keeps rising

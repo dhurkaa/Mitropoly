@@ -351,6 +351,59 @@ const SOUNDS = {
   /** Something handed over. */
   handover(c, d, t) { return hiss(c, d, t, { type: 'bandpass', f: 2500, q: 1, attack: 0.03, dur: 0.12, gain: 0.05 }); },
 
+  // ---- cigarette butts ----
+  /** An empty pack crumpled in the fist. */
+  crunch(c, d, t) {
+    for (let i = 0; i < 14; i++) hiss(c, d, t + rnd(0, 0.35), { type: 'bandpass', f: rnd(2500, 6000), q: 1.5, dur: rnd(0.01, 0.04), gain: rnd(0.04, 0.1) });
+    return 0.45;
+  },
+  /** "Tsk": tongue click as the butt is flicked. */
+  tsk(c, d, t) {
+    hiss(c, d, t, { type: 'highpass', f: 3500, dur: 0.02, gain: 0.25 });
+    tone(c, d, t, { f: 1800, f2: 900, dur: 0.02, gain: 0.08 });
+    return 0.06;
+  },
+  /** Grinding it out in an ashtray. */
+  grind(c, d, t) {
+    for (let i = 0; i < 3; i++) hiss(c, d, t + i * 0.12, { type: 'bandpass', f: 1400, f2: 800, q: 2, attack: 0.02, dur: 0.09, gain: 0.07 });
+    return 0.4;
+  },
+  /** A butt landing on something hard. */
+  tap(c, d, t) { tone(c, d, t, { f: rnd(1500, 2200), dur: 0.02, gain: 0.05 }); return hiss(c, d, t, { type: 'highpass', f: 3000, dur: 0.01, gain: 0.05 }); },
+  /** Cartoon bonk on the head. */
+  bonk(c, d, t) {
+    tone(c, d, t, { type: 'triangle', f: 700, f2: 260, dur: 0.18, gain: 0.25 });
+    tone(c, d, t + 0.02, { type: 'sine', f: 1500, f2: 1200, dur: 0.12, gain: 0.05 });
+    return 0.25;
+  },
+  /** Splash into a drink, then the fizz as the ember goes out. */
+  splash(c, d, t) {
+    hiss(c, d, t, { type: 'bandpass', f: 1200, q: 0.8, attack: 0.005, dur: 0.18, gain: 0.2 });
+    for (let i = 0; i < 6; i++) tone(c, d, t + rnd(0, 0.15), { f: rnd(600, 1400), f2: rnd(1400, 2400), dur: 0.03, gain: 0.04 });
+    hiss(c, d, t + 0.18, { type: 'highpass', f: 4500, attack: 0.02, dur: 0.6, gain: 0.08 }); // pssst
+    return 0.85;
+  },
+  /** The smoke alarm's chirp. */
+  chirp(c, d, t) {
+    [0, 0.35, 0.7].forEach((k) => tone(c, d, t + k, { type: 'square', f: 3150, dur: 0.12, gain: 0.05 }));
+    return 0.9;
+  },
+  /** A cough (deeper or higher with pitch). */
+  cough(c, d, t, o) {
+    const p = o.pitch || 1;
+    [0, 0.28].forEach((k, i) => {
+      hiss(c, d, t + k, { type: 'bandpass', f: 600 * p, f2: 350 * p, q: 1.2, attack: 0.01, dur: 0.16, gain: 0.18 - i * 0.05 });
+      tone(c, d, t + k, { type: 'sawtooth', f: 140 * p, f2: 90 * p, dur: 0.1, gain: 0.03 });
+    });
+    return 0.5;
+  },
+  /** The fire flaring up. */
+  flare(c, d, t) {
+    hiss(c, d, t, { type: 'lowpass', f: 400, f2: 1800, attack: 0.1, dur: 0.6, gain: 0.2 });
+    for (let i = 0; i < 10; i++) tone(c, d, t + 0.1 + rnd(0, 0.5), { f: rnd(2500, 5000), dur: 0.01, gain: 0.04 });
+    return 0.8;
+  },
+
   // ---- interface cues ----
   /** The rebuy button lights up again. */
   ready(c, d, t) { [784, 1175].forEach((f, i) => tone(c, d, t + i * 0.1, { type: 'triangle', f, dur: 0.25, gain: 0.08 })); return 0.4; },

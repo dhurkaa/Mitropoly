@@ -5,6 +5,7 @@ const { PokerGame, POKER_SEATS } = require('./game/poker');
 const { DartsGame } = require('./game/darts');
 const { OkeyTable, OKEY_SEATS } = require('./game/okey');
 const DB = require('./game/dartsBoard');
+const SPOTS = require('./game/roomSpots');
 const { SessionBoard } = require('./session');
 const { publicStats } = require('./store');
 const B = require('./game/board');
@@ -31,6 +32,11 @@ const TABLES = { monopoly: MONOPOLY_SEATS, poker: POKER_SEATS, okey: OKEY_SEATS 
 const CIG_ZONE = { minX: -7.3, maxX: -5.0, minZ: -10.9, maxZ: -8.9 };
 const PACK = 20;
 const SMOKE_MS = 3 * 60 * 1000;
+const FINISH_MS = 6000;          // the "put it out / flick it" choice
+const FLICK_GAP_MS = 20 * 1000;  // one flick every 20 seconds
+const ASHTRAY_REACH = 1.6;       // standing this close to an ashtray, you can grind it out there
+const FLICK_RANGE = 7;           // heads and drinks within this distance can get hit
+const DRINK_NAMES = { beer: 'beer', wine: 'wine', cocktail: 'cocktail', rakia: 'rakia', coffee: 'coffee', soda: 'soda' };
 const PUFF_GAP_MS = 1200;
 const OFFER_GAP_MS = 4000;
 const OFFER_TTL_MS = 20000;
@@ -156,6 +162,7 @@ class Room {
     this.lastActive = Date.now();
     this.now = () => Date.now();
     this.offers = new Map(); // gift offers waiting for an answer
+    this.trays = SPOTS.ASHTRAYS.map(() => 0); // butts in each ashtray: they fill up during the night
     this.offerSeq = 0;
     // Darts at the east wall; entry fees come out of the Maka wallet.
     this.darts = new DartsGame({
@@ -192,8 +199,8 @@ class Room {
     return [...this.players.values()].map((p) => ({
       id: p.id, name: p.name, avatar: p.avatar, imageVersion: p.imageVersion,
       connected: p.connected, voice: p.voice, table: p.table, seat: p.seat,
-      drink: p.drink ? { type: p.drink.type, sips: p.drink.sips } : null,
-      smoke: p.smoke ? { age: this.now() - p.smoke.since, puffs: p.smoke.puffs } : null,
+      drink: p.drink ? { type: p.drink.type, sips: p.drink.sips, cloudy: Boolean(p.drink.cloudy) } : null,
+      smoke: p.smoke ? { age: this.now() - p.smoke.since, puffs: p.smoke.puffs, finishing: Boolean(p.smoke.finishAt) } : null,
       lines: Object.fromEntries(Object.entries(p.lines || {}).map(([k, v]) => [k, v.v])),
     }));
   }
@@ -216,6 +223,7 @@ class Room {
       monopolyStarted: Boolean(this.monopoly),
       players: this.publicPlayers(),
       scoreboard,
+      trays: this.trays,
     });
     this.players.forEach((p) => this.sendWallet(p.id));
   }
@@ -524,39 +532,158 @@ class Room {
     return { price };
   }
 
-  /** One cigarette out of the open pack (opening a new one if needed). false if they have none. */
+  /**
+   * One cigarette out of the player's own pack (opening a new one if needed). false if they have
+   * none. When the last one leaves an open pack, the empty pack is crumpled and thrown away.
+   */
   takeCigarette(id) {
     const rec = this.store.peek(id);
     if (!rec) return false;
     if (rec.cigarettes > 0) this.store.update(id, { cigarettes: rec.cigarettes - 1 });
     else if (rec.packs > 0) this.store.update(id, { packs: rec.packs - 1, cigarettes: PACK - 1 });
     else return false;
+    if (rec.cigarettes === 0) {
+      const p = this.players.get(id);
+      const t = p && p.transform;
+      const tray = t ? SPOTS.nearestAshtray(t.x, t.z) : { index: -1, dist: Infinity };
+      this.io.to(this.channel).emit('packFx', { id, tray: tray.dist < 8 ? tray.index : -1 });
+    }
     return true;
   }
   cigarettesOf(id) { const rec = this.store.peek(id); return rec ? rec.cigarettes + rec.packs * PACK : 0; }
+  outOfCigarettes() { return `Out of cigarettes – buy a pack at the machine (${this.settings.cigPrice} Maka)`; }
 
-  /** C: light up / take a puff; twice quickly: put it out. */
+  /**
+   * C: light up / take a drag. C twice quickly ('finish'), or burning down to the filter, offers
+   * the choice: 'out' (grind it into an ashtray, or underfoot) or 'flick' (comedy). After 6 seconds
+   * it's put out automatically.
+   */
   smoke(id, op) {
     const p = this.players.get(id);
     if (!p) throw new Error('Not in this lobby');
     const now = this.now();
     if (op === 'light') {
       if (p.smoke) return this.smoke(id, 'puff');
-      if (!this.takeCigarette(id)) throw new Error('No cigarettes. Buy a pack at the machine by the bar.');
+      if (!this.takeCigarette(id)) throw new Error(this.outOfCigarettes());
       this.lightUp(p, null);
-      return;
+      return null;
     }
-    if (!p.smoke) return;
+    if (!p.smoke) return null;
     if (op === 'puff') {
-      if (now - p.smoke.lastPuff < PUFF_GAP_MS) return;
+      if (p.smoke.finishAt || now - p.smoke.lastPuff < PUFF_GAP_MS) return null;
       p.smoke.lastPuff = now;
       p.smoke.puffs += 1;
       this.io.to(this.channel).emit('smokeFx', { id, op: 'puff' });
+    } else if (op === 'finish') {
+      this.startFinish(p);
     } else if (op === 'out') {
-      p.smoke = null;
-      this.io.to(this.channel).emit('smokeFx', { id, op: 'out' });
-      this.broadcastRoom();
+      this.putOut(p);
+    } else if (op === 'flick') {
+      return this.flick(p);
     }
+    return null;
+  }
+
+  startFinish(p) {
+    if (!p.smoke || p.smoke.finishAt) return;
+    p.smoke.finishAt = this.now() + FINISH_MS;
+    const flickIn = Math.max(0, (p.lastFlick || 0) + FLICK_GAP_MS - this.now());
+    this.io.to(this.channel).emit('smokeFx', { id: p.id, op: 'finish', seconds: FINISH_MS / 1000, flickIn });
+    this.broadcastRoom();
+  }
+
+  /** Grind it into the nearest ashtray (seated, or standing next to one), or stub it out underfoot. */
+  putOut(p) {
+    if (!p.smoke) return;
+    p.smoke = null;
+    const t = p.transform;
+    const near = t ? SPOTS.nearestAshtray(t.x, t.z) : { index: -1, dist: Infinity };
+    const into = near.index >= 0 && (p.table ? near.dist < 3 : near.dist <= ASHTRAY_REACH);
+    if (into) this.trays[near.index] += 1;
+    this.io.to(this.channel).emit('smokeFx', {
+      id: p.id, op: 'out', tray: into ? near.index : -1,
+      pos: !into && t ? { x: t.x, y: 0.006, z: t.z } : null,
+    });
+    this.broadcastRoom();
+  }
+
+  /** A comedy flick: the server picks what it hits so everyone sees the same thing. */
+  flick(p) {
+    const now = this.now();
+    if (now - (p.lastFlick || 0) < FLICK_GAP_MS) throw new Error(`Easy, cowboy: you can flick again in ${Math.ceil(((p.lastFlick || 0) + FLICK_GAP_MS - now) / 1000)} s`);
+    p.lastFlick = now;
+    p.smoke = null;
+    const t = p.transform || { x: 0, y: 0, z: 0 };
+    const near = (o) => o.transform && Math.hypot(o.transform.x - t.x, o.transform.z - t.z) <= FLICK_RANGE;
+    const others = [...this.players.values()].filter((o) => o.id !== p.id && o.connected && near(o));
+    const drinks = others.filter((o) => o.drink);
+    const pick = (list) => list[Math.floor(Math.random() * list.length)];
+    const options = [
+      ['head', others.length ? 3 : 0],
+      ['drink', drinks.length ? 2.5 : 0],
+      ['ashtray', 2],
+      ['dartboard', 1.5],
+      ['wall', 2],
+      ['alarm', 1],
+      ['fireplace', 1],
+    ];
+    const total = options.reduce((n, [, w]) => n + w, 0);
+    let r = Math.random() * total;
+    const outcome = options.find(([, w]) => (r -= w) < 0)[0];
+    const fx = { id: p.id, outcome };
+    let text;
+    if (outcome === 'head') {
+      const o = pick(others);
+      fx.target = o.id;
+      text = `and it bounced off ${o.name}'s head!`;
+    } else if (outcome === 'drink') {
+      const o = pick(drinks);
+      fx.target = o.id;
+      o.drink.cloudy = true;
+      text = `straight into ${o.name}'s ${DRINK_NAMES[o.drink.type] || 'drink'}!`;
+    } else if (outcome === 'ashtray') {
+      // Across the room: any ashtray but the one right next to you.
+      const far = SPOTS.ASHTRAYS.map((a, i) => [i, Math.hypot(a.x - t.x, a.z - t.z)]).filter(([, d]) => d > 1.2 && d < 14);
+      const i = far.length ? pick(far)[0] : SPOTS.nearestAshtray(t.x, t.z).index;
+      fx.tray = i;
+      this.trays[i] += 1;
+      text = `and it landed in the ashtray on ${SPOTS.ASHTRAYS[i].where}. Nothing but net!`;
+    } else if (outcome === 'dartboard') {
+      const bull = Math.random() < 0.15;
+      const a = Math.random() * Math.PI * 2;
+      const rr = bull ? Math.random() * DB.R.bull * 0.8 : DB.R.outerBull + Math.random() * (DB.R.doubleOut - DB.R.outerBull);
+      fx.board = { x: Math.cos(a) * rr, y: Math.sin(a) * rr };
+      fx.bull = bull;
+      text = bull ? 'and it stuck in the dartboard… BULLSEYE?!' : 'and it stuck in the dartboard like a dart!';
+    } else if (outcome === 'wall') {
+      // Off the nearest wall, then it rolls under the nearest table.
+      const walls = [
+        { x: -SPOTS.ROOM.halfX + 0.05, z: t.z, d: t.x + SPOTS.ROOM.halfX },
+        { x: SPOTS.ROOM.halfX - 0.05, z: t.z, d: SPOTS.ROOM.halfX - t.x },
+        { x: t.x, z: -SPOTS.ROOM.halfZ + 0.05, d: t.z + SPOTS.ROOM.halfZ },
+        { x: t.x, z: SPOTS.ROOM.halfZ - 0.05, d: SPOTS.ROOM.halfZ - t.z },
+      ].sort((a, b) => a.d - b.d)[0];
+      const table = SPOTS.UNDER_TABLES.map((u) => [u, Math.hypot(u.x - t.x, u.z - t.z)]).sort((a, b) => a[1] - b[1])[0][0];
+      fx.via = { x: walls.x, y: 1.2, z: walls.z };
+      fx.end = { x: table.x + (Math.random() - 0.5) * 0.6, y: 0.008, z: table.z + (Math.random() - 0.5) * 0.6 };
+      text = `it bounced off the wall and rolled under ${table.name}.`;
+    } else if (outcome === 'alarm') {
+      text = 'and set off the smoke alarm!';
+    } else {
+      text = 'into the fireplace. Whoosh!';
+    }
+    this.io.to(this.channel).emit('flickFx', fx);
+    this.systemChat(`😎 ${p.name} flicked a cigarette… ${text}`);
+    this.broadcastRoom();
+    return { outcome };
+  }
+
+  /** A line in the chat from the room itself. */
+  systemChat(text) {
+    const msg = { id: null, name: '', text, ts: Date.now(), sys: true };
+    this.chat.push(msg);
+    if (this.chat.length > 50) this.chat.shift();
+    this.io.to(this.channel).emit('chat', msg);
   }
 
   lightUp(p, by) {
@@ -801,11 +928,9 @@ class Room {
     const now = this.now();
     let room = false;
     this.players.forEach((p) => {
-      if (p.smoke && now - p.smoke.since >= SMOKE_MS) {
-        p.smoke = null;
-        this.io.to(this.channel).emit('smokeFx', { id: p.id, op: 'done' });
-        room = true;
-      }
+      // Burnt down to the filter: put it out or flick it? Nothing chosen in 6 s: put out.
+      if (p.smoke && !p.smoke.finishAt && now - p.smoke.since >= SMOKE_MS) this.startFinish(p);
+      else if (p.smoke && p.smoke.finishAt && now >= p.smoke.finishAt) { this.putOut(p); room = false; }
     });
     this.offers.forEach((o) => { if (now > o.expires) this.offers.delete(o.id); });
     if (room) this.broadcastRoom();

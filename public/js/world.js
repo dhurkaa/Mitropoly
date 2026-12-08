@@ -4,16 +4,18 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Avatar, STAND_EYE, DRINK_ACTIONS, ACTIONS } from './avatar.js';
+import { Avatar, STAND_EYE, DRINK_ACTIONS, ACTIONS, FLICK_RELEASE } from './avatar.js';
+import SPOTS from '/shared/roomSpots.js';
 import { buildRoom, ROOM, TABLES } from './room.js';
 import { MonopolyTable, TABLE_TOP as MONO_TOP } from './monopolyTable.js';
 import { PokerTable } from './pokerTable.js';
 import { createDrink, DRINKS, DRINK_SIPS } from './drinks.js';
 import { Chalkboard } from './chalkboard.js';
 import { OkeyTable } from './okeyTable.js';
-import { DartsArea, DARTS, STANCE, WAIT_SPOT, nearOche, worldToBoard, createDart } from './dartsArea.js';
-import { createCigarette, createLighter, createPack, createAshtray, Smoke, SMOKE_SECONDS } from './smoking.js';
+import { DartsArea, DARTS, STANCE, WAIT_SPOT, nearOche, worldToBoard, boardToWorld, createDart } from './dartsArea.js';
+import { createCigarette, createLighter, createPack, createAshtray, createButt, Smoke, SMOKE_SECONDS } from './smoking.js';
 import * as sfx from './sfx.js';
+import { Quality, LEVELS, trimShadowCasters, mergeStatic } from './perf.js';
 
 const WALK = 3.2;
 const TABLE_Y = 0.82;
@@ -38,6 +40,7 @@ const SWAY = 0.032;
 const STEADY_MS = 1500;
 const STEADY_REST_MS = 3500;
 const POWER_CYCLE = 1.15; // seconds from empty to full
+const BUTT_STAYS_MS = 4 * 60 * 1000; // butts on the floor / in the dartboard, then they fade
 const BARTENDER = {
   skin: '#f2c09b', hair: '#3b2a20', top: '#f4f4f4', pants: '#1c1c1c', shoes: '#1c1c1c', hatColor: '#1c1c1c',
   hat: 'none', nose: 'potato', beard: 'none', mustache: 'handlebar', brows: 'bushy', eyes: 'normal', ears: 'normal',
@@ -71,10 +74,16 @@ export class World {
     this.me = { x: 0, y: 0, z: 6, vy: 0, yaw: Math.PI, pitch: -0.05, grounded: true, speed: 0 };
 
     // Renderer
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !low, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(low ? 1 : Math.min(window.devicePixelRatio, 1.75));
-    this.renderer.shadowMap.enabled = !low;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+    this.quality = new Quality(this);
+    if (low) { this.quality.mode = 'low'; this.quality.level = 'low'; }
+    const Q = LEVELS[this.quality.level];
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, Q.ratio));
+    this.renderer.shadowMap.enabled = Q.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Shadows are redrawn every few frames (see update), not every frame.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
@@ -110,17 +119,21 @@ export class World {
     this.showSmoking = true;
     this.machine = this.room.cigMachine;
     this.props = []; // things flying from hand to hand (packs, cigarettes)
-    this.ashtrays = [];
-    const tray = (pos, color) => { const a = createAshtray({ color }); a.position.copy(pos); this.scene.add(a); this.ashtrays.push(a); return a; };
-    tray(new THREE.Vector3(TABLES.monopoly.x + 1.05, MONO_TOP + 0.001, TABLES.monopoly.z + 1.05));
-    tray(new THREE.Vector3(TABLES.monopoly.x - 1.05, MONO_TOP + 0.001, TABLES.monopoly.z - 1.05));
-    tray(new THREE.Vector3(TABLES.poker.x - 1.25, 0.781, TABLES.poker.z - 0.55), '#a7b9a0');
-    tray(new THREE.Vector3(TABLES.poker.x + 1.25, 0.781, TABLES.poker.z + 0.55), '#a7b9a0');
-    tray(this.okey.ashtraySpot(), '#c4a88f');
-    tray(this.darts.ashtraySpot);
-    tray(new THREE.Vector3(-2.4, this.room.bar.counterY, this.room.bar.counterZ), '#9fb3c8');
-    tray(new THREE.Vector3(2.6, this.room.bar.counterY, this.room.bar.counterZ), '#9fb3c8');
-    tray(new THREE.Vector3(-0.45, 0.48, ROOM.halfZ - 2.65), '#c8b28f');
+    // Ashtrays on every table, the bar and the coffee table (same list as the server: roomSpots.js).
+    // They fill up with butts during the night.
+    this.trays = SPOTS.ASHTRAYS.map((a) => {
+      const g = createAshtray({ color: a.color });
+      g.position.set(a.x, a.y, a.z);
+      this.scene.add(g);
+      const butts = new THREE.Group();
+      g.add(butts);
+      return { mesh: g, group: butts, butts: [], pending: 0 };
+    });
+    this.trayCounts = SPOTS.ASHTRAYS.map(() => 0);
+    this.butts = [];    // butts lying around (floor, dartboard)
+    this.flights = [];  // flicked butts in the air
+    this.onFlickNote = null; // (text) => void: "BULLSEYE?!"
+    this.fpHand = this.buildFpHand();
 
     // Sound: table props report their own contacts; the fireplace crackles on its own.
     this.monopoly.onSound = (name, at, opts) => sfx.play(name, { ...opts, at, ref: 1.2 });
@@ -141,13 +154,22 @@ export class World {
     this.lines = null; // LinePlayer (voiceLines.js), set by main.js
     this.onAnnounce = null; // (text) => boolean
 
-    if (!low) {
-      this.composer = new EffectComposer(this.renderer);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.45, 0.4, 0.97);
-      this.composer.addPass(this.bloom);
-      this.composer.addPass(new OutputPass());
-    }
+    // Bloom (the glow on lamps, neon, embers). Its render target is multisampled, which also
+    // gives the scene antialiasing; without bloom the scene is drawn directly.
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: Q.msaa });
+    this.composer = new EffectComposer(this.renderer, rt);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.45, 0.4, 0.97);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+    this.useBloom = Q.bloom;
+
+    // Fewer draw calls: small props don't cast shadows; the tables' static parts are merged.
+    [this.okey.statics, this.poker.statics].forEach((g) => { if (g) mergeStatic(g); });
+    trimShadowCasters(this.scene);
+    this.shadowLights = [];
+    this.scene.traverse((o) => { if (o.isLight && o.castShadow) this.shadowLights.push(o); });
+    this.applyShadowSize(Q.shadowSize);
 
     this.bindInput();
     this.resize();
@@ -200,10 +222,33 @@ export class World {
   locked() { return document.pointerLockElement === this.canvas; }
   unlock() { if (this.locked()) document.exitPointerLock(); }
 
+  /** Graphics level from the Quality manager (perf.js): resolution, shadows, bloom. */
+  applyQuality(Q) {
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, Q.ratio));
+    if (this.renderer.shadowMap.enabled !== Q.shadows) {
+      this.renderer.shadowMap.enabled = Q.shadows;
+      // Materials pick the change up once (a short hitch, only when the level changes).
+      this.scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
+    }
+    this.applyShadowSize(Q.shadowSize);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.useBloom = Q.bloom;
+    [this.composer.renderTarget1, this.composer.renderTarget2].forEach((t) => { if (t.samples !== Q.msaa) { t.samples = Q.msaa; t.dispose(); } });
+    this.resize();
+  }
+
+  applyShadowSize(size) {
+    (this.shadowLights || []).forEach((l) => {
+      if (l.shadow.mapSize.x === size) return;
+      l.shadow.mapSize.set(size, size);
+      if (l.shadow.map) { l.shadow.map.dispose(); l.shadow.map = null; }
+    });
+  }
+
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
     this.renderer.setSize(w, h, false);
-    if (this.composer) { this.composer.setSize(w, h); this.composer.setPixelRatio(this.renderer.getPixelRatio()); }
+    if (this.composer) { this.composer.setPixelRatio(this.renderer.getPixelRatio()); this.composer.setSize(w, h); }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -344,6 +389,7 @@ export class World {
       this.scene.add(view.group);
       e.drink = { type: d.type, sips: d.sips, view, holdFill: 0 };
     } else if (d && e.drink) e.drink.sips = d.sips;
+    if (d && e.drink && d.cloudy) e.drink.view.setCloudy(true);
     e.avatar.holding = Boolean(e.drink);
   }
 
@@ -550,7 +596,8 @@ export class World {
   }
 
   /** Cigarette moments everyone sees: { id, op: 'light' | 'puff' | 'out' | 'done', by }. */
-  smokeFx({ id, op, by }) {
+  smokeFx(fx) {
+    const { id, op, by } = fx;
     const e = this.players.get(id);
     if (!e) return;
     const av = e.avatar;
@@ -578,8 +625,11 @@ export class World {
       sm.puffAt = now + dur * (seated ? 0.34 : 0.22) * 1000;
       sm.exhaleAt = now + dur * (seated ? 0.7 : 0.62) * 1000;
       sfx.play('puff', { at: av.mouthWorld(new THREE.Vector3()), ref: 0.8, delay: dur * (seated ? 0.3 : 0.18) });
+    } else if (op === 'finish') {
+      if (e.smoke) e.smoke.finishing = true;
     } else if (op === 'out' || op === 'done') {
-      this.endSmoke(e, false);
+      if (fx.tray !== undefined) this.putOutFx(e, fx);
+      else this.endSmoke(e, false);
     }
   }
 
@@ -617,6 +667,7 @@ export class World {
   setShowSmoking(on) {
     this.showSmoking = on;
     this.smoke.setVisible(on);
+    this.trays.forEach((t) => { t.group.visible = on; });
   }
 
   updateSmoking(dt, now) {
@@ -666,7 +717,11 @@ export class World {
       // Where it is: hand, lips, or the ashtray.
       let pos;
       let dir;
-      if (local) {
+      if (local && this.fpHandTip) {
+        pos = this.fpHandTip.clone();
+        dir = new THREE.Vector3(0.5, 0.3, -1).applyQuaternion(this.camera.quaternion).normalize();
+        sm.tray.visible = false;
+      } else if (local) {
         const cam = this.camera;
         const off = new THREE.Vector3(-0.15, -0.17, -0.36).lerp(new THREE.Vector3(-0.015, -0.075, -0.13), st.mouth);
         pos = off.applyQuaternion(cam.quaternion).add(cam.position);
@@ -721,6 +776,33 @@ export class World {
         P.m.position.z = P.base + Math.sin(k * Math.PI) * 0.07;
         return k < 1;
       }
+      if (P.kind === 'stubOut') {
+        // Down into the ashtray (or the floor), ground out.
+        const k = Math.min(1, (now - P.t0) / 650);
+        P.m.position.lerpVectors(P.from, P.to, k * k * (3 - 2 * k));
+        P.cig.setGlow(Math.max(0, 0.35 * (1 - k)));
+        P.cig.setBurn(1);
+        if (k >= 1) { P.done(); return false; }
+        return true;
+      }
+      if (P.kind === 'crumple') {
+        const u = (now - P.t0) / (ACTIONS.crumple * 1000);
+        const hand = P.av.handWorld('R', new THREE.Vector3());
+        P.m.visible = this.showSmoking;
+        if (u < 0.62) {
+          P.m.position.copy(hand);
+          const sq = Math.max(0.35, 1 - u * 1.4);
+          P.m.scale.set(sq, Math.max(0.45, 1 - u), sq);
+          P.m.rotation.set(u * 9, u * 7, u * 5);
+          return true;
+        }
+        if (!P.from) { P.from = P.m.position.clone(); P.dest = P.to || P.from.clone().add(new THREE.Vector3(0.6, -P.from.y + 0.02, 0.6)); }
+        const k = Math.min(1, (u - 0.62) / 0.5);
+        P.m.position.lerpVectors(P.from, P.dest, k);
+        P.m.position.y += Math.sin(k * Math.PI) * 0.5;
+        if (k >= 1) { sfx.play('tap', { at: P.dest, ref: 1 }); this.scene.remove(P.m); return false; }
+        return true;
+      }
       if (P.kind === 'stub') {
         const k = Math.min(1, (now - P.t0) / 700);
         P.m.position.lerpVectors(P.from, P.to, k);
@@ -765,6 +847,305 @@ export class World {
   }
 
   inZone(z, x, y) { return x >= z.minX && x <= z.maxX && y >= z.minZ && y <= z.maxZ; }
+
+  // ---------------- cigarette butts, flicks, the empty pack ----------------
+  /** How many butts are in each ashtray (room data). They fill up and stay until the lobby closes. */
+  setTrays(counts) {
+    if (!Array.isArray(counts)) return;
+    this.trayCounts = counts.slice();
+    this.trays.forEach((_, i) => this.renderTray(i));
+  }
+
+  renderTray(i) {
+    const t = this.trays[i];
+    if (!t) return;
+    const n = Math.max(0, (this.trayCounts[i] || 0) - (t.pending || 0));
+    const shown = Math.min(n, 16);
+    while (t.butts.length < shown) {
+      const k = t.butts.length;
+      const b = createButt({ bent: 0.4 + ((k * 37) % 10) / 10 });
+      const a = k * 2.4 + i;
+      const r = 0.012 + ((k * 13) % 7) * 0.0045;
+      b.position.set(Math.cos(a) * r, 0.016 + Math.floor(k / 8) * 0.008, Math.sin(a) * r);
+      b.rotation.set(-0.15, a * 1.7, 0.2 * Math.sin(k));
+      t.group.add(b);
+      t.butts.push(b);
+    }
+    while (t.butts.length > shown) t.group.remove(t.butts.pop());
+    t.group.visible = this.showSmoking;
+  }
+
+  /** A butt left lying somewhere (floor, dartboard) for a few minutes. */
+  addButt(pos, quat) {
+    const m = createButt({ bent: 0.6 });
+    m.position.copy(pos);
+    if (quat) m.quaternion.copy(quat); else m.rotation.set(0, Math.random() * Math.PI * 2, 0);
+    m.visible = this.showSmoking;
+    this.scene.add(m);
+    this.butts.push({ m, until: performance.now() + BUTT_STAYS_MS });
+  }
+
+  /**
+   * Put out ({ tray, pos } from the server): ground into an ashtray, or stubbed out underfoot.
+   */
+  putOutFx(e, { tray, pos }) {
+    const sm = e.smoke;
+    if (!sm) return;
+    e.smoke = null;
+    e.avatar.smoking = false;
+    sm.leaving = true;
+    const g = sm.cig.group;
+    const from = g.position.clone();
+    const into = tray >= 0 && this.trays[tray];
+    if (into) this.trays[tray].pending = (this.trays[tray].pending || 0) + 1;
+    const to = into ? new THREE.Vector3(SPOTS.ASHTRAYS[tray].x, SPOTS.ASHTRAYS[tray].y + 0.02, SPOTS.ASHTRAYS[tray].z) : new THREE.Vector3(pos ? pos.x : from.x, 0.006, pos ? pos.z : from.z);
+    e.avatar.play(into ? 'grind' : 'stub', into ? ACTIONS.grind : ACTIONS.stub);
+    this.props.push({
+      kind: 'stubOut', m: g, cig: sm.cig, t0: performance.now(), from, to, into,
+      done: () => {
+        this.scene.remove(g); this.scene.remove(sm.tray); sm.cig.dispose();
+        if (into) { this.trays[tray].pending -= 1; this.renderTray(tray); sfx.play('grind', { at: to, ref: 1 }); } else { this.addButt(to); sfx.play('tap', { at: to, ref: 1 }); }
+      },
+    });
+  }
+
+  /** The comedy flick: { id, outcome, target, tray, board, bull, via, end } decided by the server. */
+  flickFx(fx) {
+    const e = this.players.get(fx.id);
+    if (!e) return;
+    const av = e.avatar;
+    const show = this.showSmoking;
+    if (fx.tray >= 0 && this.trays[fx.tray]) this.trays[fx.tray].pending = (this.trays[fx.tray].pending || 0) + 1;
+    if (e.smoke) e.smoke.leaving = true;
+    if (show) av.play('cigFlick', ACTIONS.cigFlick);
+    const local = fx.id === this.localId && !e.table;
+    if (local && show) { this.fpFlick = { t0: performance.now() }; this.fpHand.userData.skin.color.set(av.cfg.skin || '#e8b08f'); }
+    setTimeout(() => {
+      const sm = e.smoke;
+      const from = sm ? sm.cig.tipWorld(new THREE.Vector3()) : av.handWorld('L', new THREE.Vector3());
+      if (sm) { this.scene.remove(sm.cig.group); this.scene.remove(sm.tray); sm.cig.dispose(); e.smoke = null; e.avatar.smoking = false; }
+      if (!show) { if (fx.tray >= 0 && this.trays[fx.tray]) { this.trays[fx.tray].pending -= 1; this.renderTray(fx.tray); } return; }
+      sfx.play('tsk', { at: from, ref: 1 });
+      this.launchButt(fx, from);
+    }, ACTIONS.cigFlick * FLICK_RELEASE * 1000);
+  }
+
+  /** Where a flicked butt is heading (resolved here, from what this screen shows). */
+  flickTarget(fx) {
+    const o = fx.target && this.players.get(fx.target);
+    switch (fx.outcome) {
+      case 'head': return o ? o.avatar.headWorld(new THREE.Vector3()).add(new THREE.Vector3(0, 0.16, 0)) : null;
+      case 'drink': return o && o.drink ? o.drink.view.group.position.clone().add(new THREE.Vector3(0, o.drink.view.height * 0.75, 0)) : null;
+      case 'ashtray': { const a = SPOTS.ASHTRAYS[fx.tray]; return new THREE.Vector3(a.x, a.y + 0.02, a.z); }
+      case 'dartboard': return boardToWorld(fx.board.x, fx.board.y, DARTS.PLACE.board.x - 0.01);
+      case 'wall': return new THREE.Vector3(fx.via.x, fx.via.y, fx.via.z);
+      case 'alarm': return this.room.alarm.pos.clone().add(new THREE.Vector3(0, -0.06, 0));
+      default: return new THREE.Vector3(SPOTS.FIREPLACE.x, SPOTS.FIREPLACE.y, SPOTS.FIREPLACE.z);
+    }
+  }
+
+  launchButt(fx, from) {
+    const to = this.flickTarget(fx) || from.clone().add(new THREE.Vector3(0, -from.y + 0.01, 1));
+    const m = createButt({ bent: 0.3 });
+    m.position.copy(from);
+    this.scene.add(m);
+    const dist = from.distanceTo(to);
+    this.flights.push({ fx, m, from, to, t0: performance.now(), dur: 1200 + Math.min(1400, dist * 160), h: 0.35 + dist * 0.12, sparkAt: 0 });
+  }
+
+  /** The butt arrived: play the outcome everyone sees. */
+  landButt(F) {
+    const { fx, m, to } = F;
+    const o = fx.target && this.players.get(fx.target);
+    const keep = (pos, quat) => { this.scene.remove(m); this.addButt(pos, quat); };
+    const drop = (pos, vel) => this.flights.push({ fx: { outcome: 'fall' }, m, from: pos.clone(), vel, falling: true, t0: performance.now() });
+    switch (fx.outcome) {
+      case 'head': {
+        sfx.play('bonk', { at: to, ref: 1.4 });
+        for (let i = 0; i < 7; i++) {
+          const a = (i / 7) * Math.PI * 2;
+          this.smoke.emit(to.clone(), { vel: new THREE.Vector3(Math.cos(a) * 0.35, 0.15 + Math.random() * 0.2, Math.sin(a) * 0.35), size: 0.05, grow: 0.02, life: 0.9, opacity: 1, color: '#ffe066', star: true });
+        }
+        if (o) o.avatar.play('bonk', ACTIONS.bonk);
+        drop(to, new THREE.Vector3((Math.random() - 0.5) * 1.2, 1.2, (Math.random() - 0.5) * 1.2));
+        break;
+      }
+      case 'drink': {
+        sfx.play('splash', { at: to, ref: 1.2 });
+        for (let i = 0; i < 8; i++) this.smoke.emit(to.clone(), { vel: new THREE.Vector3((Math.random() - 0.5) * 0.4, 0.4 + Math.random() * 0.3, (Math.random() - 0.5) * 0.4), size: 0.012, grow: 0.01, life: 0.6, opacity: 0.8, color: '#cfe8ff', spark: true });
+        this.smoke.emit(to.clone(), { vel: new THREE.Vector3(0, 0.1, 0), size: 0.02, life: 1.6, opacity: 0.25, grow: 0.08 });
+        if (o) { if (o.drink) o.drink.view.setCloudy(true); setTimeout(() => this.playEmote(fx.target, 'facepalm'), 350); }
+        this.scene.remove(m);
+        break;
+      }
+      case 'ashtray': {
+        sfx.play('tap', { at: to, ref: 1 });
+        sfx.play('cheer', { at: to, ref: 4 });
+        this.scene.remove(m);
+        const t = this.trays[fx.tray];
+        if (t) { t.pending -= 1; this.renderTray(fx.tray); }
+        break;
+      }
+      case 'dartboard': {
+        sfx.play('thunk', { at: to, ref: 1.4 });
+        // Burnt end in the board, filter sticking out into the room.
+        const dir = new THREE.Vector3(1, 0.45, (Math.random() < 0.5 ? -1 : 1) * 0.35).normalize(); // droops like a dart
+        keep(to.clone().addScaledVector(dir, -0.04), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir));
+        if (fx.bull && this.onFlickNote) this.onFlickNote('🎯 BULLSEYE?!');
+        break;
+      }
+      case 'wall': {
+        sfx.play('tap', { at: to, ref: 1.2 });
+        // Bounce, then roll along the floor under the table.
+        const end = new THREE.Vector3(fx.end.x, 0.008, fx.end.z);
+        this.flights.push({ fx: { outcome: 'roll' }, m, from: to.clone(), to: end, t0: performance.now(), dur: 1500, h: 0.3, rolling: true });
+        break;
+      }
+      case 'alarm': {
+        sfx.play('chirp', { at: this.room.alarm.pos, ref: 4 });
+        for (let i = 0; i < 10; i++) this.smoke.emit(this.room.alarm.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.2, -0.05, (Math.random() - 0.5) * 0.2)), { vel: new THREE.Vector3((Math.random() - 0.5) * 0.1, -0.05, (Math.random() - 0.5) * 0.1), size: 0.08, life: 3, opacity: 0.35, grow: 0.3 });
+        this.alarmUntil = performance.now() + 1400;
+        this.flickerUntil = performance.now() + 1100;
+        // Everyone coughs.
+        let k = 0;
+        this.players.forEach((p, id) => {
+          if (k++ > 9) return;
+          const delay = 400 + Math.random() * 900;
+          setTimeout(() => {
+            if (!this.players.has(id)) return;
+            p.avatar.play('cough', ACTIONS.cough);
+            sfx.play('cough', { at: p.avatar.headWorld(new THREE.Vector3()), ref: 1, pitch: 0.8 + Math.random() * 0.5, model: 'equalpower' });
+          }, delay);
+        });
+        drop(to, new THREE.Vector3((Math.random() - 0.5) * 0.4, 0, (Math.random() - 0.5) * 0.4));
+        break;
+      }
+      case 'fireplace': {
+        sfx.play('flare', { at: to, ref: 2 });
+        for (let i = 0; i < 26; i++) this.smoke.emit(to.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.4, 0, 0)), { vel: new THREE.Vector3((Math.random() - 0.5) * 0.6, 0.8 + Math.random() * 1.2, (Math.random() - 0.5) * 0.3), size: 0.015, grow: 0, life: 1.2, opacity: 1, color: '#ffae42', spark: true });
+        this.scene.remove(m);
+        break;
+      }
+      case 'fall':
+      case 'roll':
+        keep(m.position.clone().setY(0.008));
+        sfx.play('tap', { at: m.position, ref: 1 });
+        break;
+      default: this.scene.remove(m);
+    }
+  }
+
+  /** The empty pack: crumpled in the hand with a crunch and tossed into the nearest ashtray. */
+  packFx({ id, tray }) {
+    const e = this.players.get(id);
+    if (!e || !this.showSmoking) return;
+    const av = e.avatar;
+    av.play('crumple', ACTIONS.crumple);
+    const m = createPack();
+    this.scene.add(m);
+    sfx.play('crunch', { at: av.handWorld('R', new THREE.Vector3()), ref: 1, delay: 0.25 });
+    const to = tray >= 0 ? new THREE.Vector3(SPOTS.ASHTRAYS[tray].x, SPOTS.ASHTRAYS[tray].y + 0.03, SPOTS.ASHTRAYS[tray].z) : null;
+    this.props.push({ kind: 'crumple', m, av, t0: performance.now(), to });
+  }
+
+  updateButts(dt, now) {
+    const show = this.showSmoking;
+    // Flicked butts in the air: a slow-motion arc with sparks from the ember.
+    this.flights = this.flights.filter((F) => {
+      F.m.visible = show;
+      if (F.falling) {
+        F.vel.y -= 9.8 * dt;
+        F.from.addScaledVector(F.vel, dt);
+        F.m.position.copy(F.from);
+        F.m.rotation.x += dt * 9;
+        if (F.from.y <= 0.008) { this.landButt(F); return false; }
+        return true;
+      }
+      const k = Math.min(1, (now - F.t0) / F.dur);
+      const p = F.from.clone().lerp(F.to, F.rolling ? 1 - (1 - k) ** 2 : k);
+      p.y += F.rolling ? Math.max(0, Math.sin(Math.min(1, k * 2.5) * Math.PI)) * F.h * (1 - k) : Math.sin(k * Math.PI) * F.h;
+      F.m.position.copy(p);
+      F.m.rotation.set(k * 14, k * 5, 0);
+      if (!F.rolling && show && now > F.sparkAt) {
+        F.sparkAt = now + 40;
+        this.smoke.emit(p.clone(), { vel: new THREE.Vector3((Math.random() - 0.5) * 0.15, 0.05, (Math.random() - 0.5) * 0.15), size: 0.01, grow: 0, life: 0.5, opacity: 1, color: '#ff9a3c', spark: true });
+      }
+      if (k < 1) return true;
+      this.landButt(F);
+      return false;
+    });
+    // Butts lying around fade out after a few minutes.
+    this.butts = this.butts.filter((b) => {
+      b.m.visible = show;
+      const left = b.until - now;
+      if (left < 1000) b.m.scale.setScalar(Math.max(0.001, left / 1000));
+      if (left > 0) return true;
+      this.scene.remove(b.m);
+      return false;
+    });
+    // The smoke alarm: the LED blinks; the lights flicker for a second.
+    const led = this.room.alarm.led.material.color;
+    if (this.alarmUntil && now < this.alarmUntil) led.setRGB(Math.sin(now * 0.03) > 0 ? 3 : 0.4, 0.1, 0.1); else led.setRGB(0.4, 0.05, 0.05);
+    const L = [...this.room.lights.warm, ...this.room.lights.spots];
+    if (this.flickerUntil && now < this.flickerUntil) {
+      if (!this.flickerSaved) this.flickerSaved = L.map(([l]) => l.intensity);
+      const f = Math.random() < 0.35 ? 0.15 : 0.6 + Math.random() * 0.4;
+      L.forEach(([l], i) => { l.intensity = this.flickerSaved[i] * f; });
+    } else if (this.flickerSaved) {
+      L.forEach(([l], i) => { l.intensity = this.flickerSaved[i]; });
+      this.flickerSaved = null;
+    }
+    // Your own hand doing the flick (first person).
+    const hand = this.fpHand;
+    const fp = this.fpFlick;
+    if (fp && !this.mySeat() && !this.isOverview(now)) {
+      if (!hand.parent) this.scene.add(hand);
+      const u = (now - fp.t0) / (ACTIONS.cigFlick * 1000);
+      const cam = this.camera;
+      const rest = new THREE.Vector3(-0.2, -0.3, -0.42);
+      const pinch = new THREE.Vector3(-0.07, -0.13, -0.3);
+      const out = new THREE.Vector3(0.05, -0.02, -0.5);
+      const pos = u < FLICK_RELEASE ? rest.clone().lerp(pinch, Math.min(1, u / 0.3)) : pinch.clone().lerp(out, Math.min(1, (u - FLICK_RELEASE) / 0.12)).lerp(rest, Math.max(0, (u - 0.75) / 0.25));
+      hand.position.copy(pos.applyQuaternion(cam.quaternion)).add(cam.position);
+      hand.quaternion.copy(cam.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.4, 0.3, u > FLICK_RELEASE && u < 0.7 ? -0.9 : 0.2)));
+      // The middle finger snaps out at the release.
+      hand.userData.middle.rotation.x = u > FLICK_RELEASE && u < 0.68 ? -0.5 : 1.1;
+      hand.visible = true;
+      this.fpHandTip = hand.localToWorld(new THREE.Vector3(0, 0.06, -0.02));
+      if (u >= 1) { this.fpFlick = null; hand.visible = false; this.fpHandTip = null; }
+    } else if (hand.visible) { hand.visible = false; this.fpHandTip = null; }
+  }
+
+  /** A simple first-person hand for the flick (your body is hidden when walking around). */
+  buildFpHand() {
+    const skin = new THREE.MeshStandardMaterial({ color: '#e8b08f', roughness: 0.65 });
+    const g = new THREE.Group();
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.035, 14, 10), skin);
+    palm.scale.set(1, 1.2, 0.55);
+    g.add(palm);
+    const finger = (x, len) => {
+      const f = new THREE.Group();
+      f.position.set(x, 0.035, 0);
+      const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, len, 4, 8), skin);
+      m.position.y = len / 2 + 0.008;
+      f.add(m);
+      f.rotation.x = 1.1;
+      g.add(f);
+      return f;
+    };
+    finger(-0.022, 0.035);
+    const middle = finger(-0.007, 0.042);
+    finger(0.008, 0.04);
+    finger(0.022, 0.032);
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.01, 0.03, 4, 8), skin);
+    thumb.position.set(-0.03, 0.02, -0.015);
+    thumb.rotation.set(0.9, 0, 0.9);
+    g.add(thumb);
+    g.userData.middle = middle;
+    g.userData.skin = skin;
+    g.visible = false;
+    return g;
+  }
 
   // ---------------- darts ----------------
   syncDarts(state, fresh = []) {
@@ -1075,12 +1456,38 @@ export class World {
   }
 
   // ---------------- loop ----------------
+  /**
+   * Compile every shader and upload every texture up front, so looking around (or the first
+   * Okey round, dart, or cigarette) doesn't stutter while the GPU catches up.
+   */
+  warmUp() {
+    const r = this.renderer;
+    const done = () => {
+      const seen = new Set();
+      this.scene.traverse((o) => {
+        [].concat(o.material || []).forEach((m) => {
+          Object.values(m).forEach((v) => { if (v && v.isTexture && !seen.has(v)) { seen.add(v); try { r.initTexture(v); } catch { /* skip */ } } });
+        });
+      });
+    };
+    try {
+      if (r.compileAsync && r.extensions.has('KHR_parallel_shader_compile')) r.compileAsync(this.scene, this.camera).then(done, done);
+      else { r.compile(this.scene, this.camera); done(); }
+    } catch { /* not critical */ }
+  }
+
   start() {
+    this.warmUp();
+    let last = performance.now();
     const loop = () => {
       requestAnimationFrame(loop);
+      const t0 = performance.now();
       const dt = Math.min(0.05, this.clock.getDelta());
       this.update(dt);
-      if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
+      if (this.renderer.shadowMap.enabled && this.quality.shadowFrame()) this.renderer.shadowMap.needsUpdate = true;
+      if (this.useBloom) this.composer.render(); else this.renderer.render(this.scene, this.camera);
+      this.quality.sample(t0 - last);
+      last = t0;
     };
     loop();
   }
@@ -1090,7 +1497,7 @@ export class World {
     const t = this.clock.elapsedTime;
     this.updateLocal(dt);
     this.updateRemotes(dt);
-    this.players.forEach((e) => e.avatar.update(dt));
+    this.updateAvatars(dt);
     this.room.update(dt, t);
     this.monopoly.update(now);
     this.poker.update(now, dt);
@@ -1100,10 +1507,38 @@ export class World {
     this.okey.update(now, dt);
     this.updateDarts(dt, now);
     this.updateSmoking(dt, now);
+    this.updateButts(dt, now);
     this.chalk.update(now);
     this.updatePrompt();
     this.updateHover();
     if (this.onFrame) this.onFrame(dt);
+  }
+
+  /**
+   * Characters you can see animate every frame; ones behind you or far away every 4th frame
+   * (with the time they missed), which keeps big lobbies smooth.
+   */
+  updateAvatars(dt) {
+    const cam = this.camera;
+    if (!this.frustum) { this.frustum = new THREE.Frustum(); this.projScreen = new THREE.Matrix4(); this.avSphere = new THREE.Sphere(new THREE.Vector3(), 1.3); }
+    this.projScreen.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.projScreen);
+    this.avFrame = (this.avFrame || 0) + 1;
+    const step = (av, k) => {
+      av.skipDt = (av.skipDt || 0) + dt;
+      if (k && this.avFrame % 4 !== k % 4) return;
+      av.update(Math.min(0.12, av.skipDt));
+      av.skipDt = 0;
+    };
+    let k = 0;
+    this.players.forEach((e, id) => {
+      const av = e.avatar;
+      k++;
+      if (id === this.localId || av.action) { step(av, 0); return; }
+      this.avSphere.center.copy(av.group.position).setY(av.group.position.y + 1);
+      const near = this.avSphere.center.distanceToSquared(cam.position) < 196;
+      step(av, near && this.frustum.intersectsSphere(this.avSphere) ? 0 : k);
+    });
   }
 
   updateLocal(dt) {
@@ -1181,8 +1616,16 @@ export class World {
 
     const now = performance.now();
     if (now - this.lastSend > 66) {
-      this.lastSend = now;
-      this.onLocalMove({ x: me.x, y: me.y, z: me.z, ry: me.yaw, rx: me.pitch, m: Math.min(2, me.speed / 3) });
+      const t = { x: +me.x.toFixed(3), y: +me.y.toFixed(3), z: +me.z.toFixed(3), ry: +me.yaw.toFixed(3), rx: +me.pitch.toFixed(3), m: +Math.min(2, me.speed / 3).toFixed(2) };
+      const L = this.lastMove;
+      const moved = !L || Math.abs(t.x - L.x) > 0.004 || Math.abs(t.z - L.z) > 0.004 || Math.abs(t.y - L.y) > 0.004
+        || Math.abs(t.ry - L.ry) > 0.01 || Math.abs(t.rx - L.rx) > 0.01 || t.m !== L.m;
+      // Nothing changed: stay quiet (a heartbeat every 2 s keeps late joiners in sync).
+      if (moved || now - this.lastSend > 2000) {
+        this.lastSend = now;
+        this.lastMove = t;
+        this.onLocalMove(t);
+      }
     }
   }
 

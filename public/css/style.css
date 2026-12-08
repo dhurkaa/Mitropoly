@@ -530,3 +530,9 @@ kbd { background: rgba(255,255,255,.1); border: 1px solid var(--line); border-bo
   .ok-tile { width: 28px; height: 42px; }
   .ok-tile b { font-size: 17px; }
 }
+
+/* ===== cigarettes: put it out or flick it ===== */
+#smoke-choice { position: absolute; left: 50%; bottom: 130px; transform: translateX(-50%); z-index: 8; }
+.smoke-choice { width: 300px; }
+.smoke-choice .gift-time { animation-name: giftTime; }
+.feed-line.sys { color: #ffe9a8; font-style: italic; }

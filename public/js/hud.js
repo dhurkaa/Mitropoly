@@ -90,6 +90,7 @@ export class Hud {
     this.el.feed.scrollTop = this.el.feed.scrollHeight;
   }
   addChat(msg) {
+    if (msg.sys) { this.addFeed(esc(msg.text), 'chat sys'); return; }
     this.addFeed(`${this.dot(msg.id)}<b>${esc(msg.name)}:</b> ${esc(msg.text)}`, 'chat');
   }
 
@@ -764,7 +765,7 @@ export class Hud {
         <p>The chalkboard next to the poker table keeps score for this lobby (also under 📋 Scoreboard). Record your own “Check / Call / Raise / All-in / Fold / Win” lines under 🎙️ My voice lines or ⚙️.</p>
         <h4>The bar &amp; cigarettes</h4>
         <p>Walk up to the bar and press <kbd>E</kbd> for a drink (free). <kbd>G</kbd> takes a sip, <kbd>X</kbd> puts it down (on the bar) or throws it away. Sit at a table and it waits in front of you.</p>
-        <p>👛 Your Maka is your saved poker bankroll (shown bottom left when you're not at a table). Buy a pack of 20 at the cigarette machine left of the bar, or from the bartender (<kbd>E</kbd>). <kbd>C</kbd> lights up, <kbd>C</kbd> again takes a drag, <kbd>C</kbd><kbd>C</kbd> quickly puts it out; one lasts about 3 minutes and rests in the ashtray when you sit. <kbd>F</kbd> offers a cigarette, a pack or a light to the player you're looking at (or use 🤝 next to their name in the Lobby panel). At the poker table <kbd>C</kbd> and <kbd>F</kbd> are still check/call and fold while it's your turn. Don't want to see it? ⚙️ → Show smoking.</p>
+        <p>👛 Your Maka is your saved poker bankroll (shown bottom left when you're not at a table). Buy a pack of 20 at the cigarette machine left of the bar, or from the bartender (<kbd>E</kbd>). <kbd>C</kbd> lights up, <kbd>C</kbd> again takes a drag; one lasts about 3 minutes and rests in the ashtray when you sit. Every one you light or give away comes out of your pack (🚬 count next to your wallet). When it's finished (or <kbd>C</kbd><kbd>C</kbd> quickly), you have 6 seconds to <b>Put it out</b> or <b>Flick it 😎</b>: the flick lands somewhere funny and the chat tells everyone where. <kbd>F</kbd> offers a cigarette, a pack or a light to the player you're looking at (or use 🤝 next to their name in the Lobby panel). At the poker table <kbd>C</kbd> and <kbd>F</kbd> are still check/call and fold while it's your turn. Don't want to see it? ⚙️ → Show smoking.</p>
         <h4>Darts</h4>
         <p>Walk up to the line in front of the board (east wall) and press <kbd>E</kbd>: create a game (501 with or without double out, or Around the Clock) or join one; whoever created it starts it. On your turn you step up to the line: aim with the mouse (your hand sways a little; hold <kbd>right mouse</kbd> to steady it for a moment), hold <kbd>left mouse</kbd> to wind up and release to throw. More power lands higher. 3 darts a turn. 501: going below 0, onto 1 (double out) or finishing without a double is a bust. The host can set an entry fee; the winner takes the pot.</p>
         <h4>Okey</h4>

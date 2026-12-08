@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeChildren } from './perf.js';
 
 /**
  * Caricature character (big droopy nose, bushy beard, floppy hood, skinny limbs, big hands,
@@ -61,7 +62,10 @@ export const DRINK_ACTIONS = { receive: 1.1, sip: 1.6, sipSeated: 2.3, toss: 0.8
 export const ACTIONS = {
   light: 2.2, puff: 1.9, puffSeated: 2.4, give: 1.2, take: 1.2, lightOther: 2.0, buy: 1.0,
   reach: 0.9, flick: 0.6, slam: 1.1, dartThrow: 0.55, pull: 1.3,
+  cigFlick: 1.4, bonk: 1.4, cough: 1.5, crumple: 1.3, grind: 1.2, stub: 1.2,
 };
+/** When the butt leaves the fingers in 'cigFlick' (fraction of the action). */
+export const FLICK_RELEASE = 0.52;
 
 /** Capsule limb hanging down (-Y) from its pivot. */
 function limb(r, len, material, castShadow = true) {
@@ -314,6 +318,9 @@ export class Avatar {
 
     if (this.tag) this.tag.position.y = 2.32 * c.height;
     this.pose = {};
+    // Fewer draw calls: the static meshes on each joint (fingers, stripes, beard puffs…) become one.
+    this.print.userData.dynamic = true;
+    mergeChildren(this.rig);
   }
 
   buildFace(head) {
@@ -339,6 +346,8 @@ export class Avatar {
       pupil.position.z = -0.022;
       const lid = new THREE.Mesh(cached('lid', () => new THREE.SphereGeometry(0.037, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2)), M.skin);
       lid.scale.z = 0.78;
+      pupil.userData.dynamic = true;
+      lid.userData.dynamic = true;
       g.add(white, pupil, lid);
       head.add(g);
       return { g, pupil, lid, base: { normal: 0.25, sleepy: 0.6, wide: 0, crazy: 0.12 }[c.eyes] };
@@ -381,6 +390,7 @@ export class Avatar {
     this.mouth = new THREE.Mesh(cached('mouth', () => new THREE.SphereGeometry(0.03, 14, 10)), M.mouth);
     this.mouth.scale.set(1.3, 0.35, 0.5);
     this.mouth.position.set(0, -0.085, -0.135);
+    this.mouth.userData.dynamic = true;
     head.add(this.mouth);
 
     // Beard
@@ -524,9 +534,8 @@ export class Avatar {
   }
 
   disposeRig() {
-    this.rig.traverse((o) => {
-      if (o.material && o !== this.print) { /* materials are per-avatar */ }
-    });
+    // Merged geometries belong to this character (the shared cached ones are left alone).
+    this.rig.traverse((o) => { if (o.userData.merged && o.geometry) o.geometry.dispose(); });
     Object.values(this.mats).forEach((m) => m.dispose());
     if (this.print) this.print.material.dispose();
   }
@@ -773,6 +782,59 @@ export class Avatar {
           mixW('shL', 0.9, 0, -0.25, w); mixW('elL', 1.0, 0.4, 0, w); // cupping the flame
           break;
         }
+        case 'cigFlick': { // cool guy: lean back, butt pinched in front, flick it away
+          const u = k / a.dur;
+          const pose = bump(u, 0, 0.2, 0.8, 1);
+          mixW('spine', 0.12, 0.2, 0, pose); mixW('neck', -0.45, -0.2, 0.08, pose);
+          mixW('shR', 0.1, 0, 0.35, pose); mixW('elR', 1.6, 0, 0, pose); // hand on the hip
+          const aim = bump(u, 0.05, 0.25, 0.45, 0.55);
+          mixW('shL', 1.0, 0.3, -0.1, aim); mixW('elL', 1.4, 0.2, 0, aim); mixW('handL', 0.6, 0, 0, aim);
+          const snap = bump(u, 0.45, 0.52, 0.7, 0.95);
+          mixW('shL', 1.35, 0.1, -0.35, snap); mixW('elL', 0.35, 0, 0, snap); mixW('handL', -0.7, 0, 0, snap);
+          break;
+        }
+        case 'bonk': { // ouch! flinch, then an angry little shake
+          const u = k / a.dur;
+          mixW('neck', -0.5, 0, 0.25, bump(u, 0, 0.06, 0.2, 0.3));
+          mixW('spine', 0.05, 0, 0, bump(u, 0, 0.06, 0.2, 0.3));
+          const shake = bump(u, 0.25, 0.35, 0.85, 1);
+          mixW('neck', 0.1, Math.sin(k * 28) * 0.4, 0, shake);
+          mixW('shL', 0.6, 0, -0.5, shake); mixW('elL', 1.6, 0, 0, shake);
+          mixW('shR', 0.6 + Math.sin(k * 28) * 0.2, 0, 0.5, shake); mixW('elR', 1.6, 0, 0, shake);
+          break;
+        }
+        case 'cough': { // hand to the mouth, doubled over
+          const u = k / a.dur;
+          const w = bump(u, 0, 0.12, 0.85, 1);
+          mixW('shR', 1.45, 0.2, -0.3, w); mixW('elR', 2.05, -0.3, 0, w);
+          mixW('spine', 0.55 + Math.max(0, Math.sin(k * 14)) * 0.15, 0, 0, w);
+          mixW('neck', 0.2, 0, 0, w);
+          break;
+        }
+        case 'crumple': { // both hands crush the empty pack, then a toss
+          const u = k / a.dur;
+          const both = bump(u, 0, 0.15, 0.55, 0.65);
+          mixW('shL', 0.9, 0.3, 0.1, both); mixW('elL', 1.3, 0.6 + Math.sin(k * 30) * 0.1, 0, both);
+          mixW('shR', 0.9, -0.3, -0.1, both); mixW('elR', 1.3, -0.6 - Math.sin(k * 30) * 0.1, 0, both);
+          const toss = bump(u, 0.55, 0.7, 0.85, 1);
+          mixW('shR', 1.5, 0, 0.2, toss); mixW('elR', 0.2, 0, 0, toss);
+          break;
+        }
+        case 'grind': { // down to the ashtray, twist it out
+          const u = k / a.dur;
+          const w = bump(u, 0, 0.25, 0.75, 1);
+          mixW('shL', 1.0, 0, -0.2, w); mixW('elL', 0.4, 0.2, 0, w); mixW('handL', 0.4, Math.sin(k * 18) * 0.5, 0, w);
+          if (!this.seated) mixW('spine', 0.6, 0, 0, w);
+          break;
+        }
+        case 'stub': { // drop it and twist a foot on it
+          const u = k / a.dur;
+          const w = bump(u, 0.15, 0.3, 0.8, 1);
+          mixW('hipR', 0.25, Math.sin(k * 16) * 0.35, 0, w); mixW('kneeR', -0.25, 0, 0, w);
+          mixW('neck', 0.35, 0, 0, w); mixW('spine', 0.45, 0, 0, w);
+          mixW('shL', 0.6, 0, -0.3, bump(u, 0, 0.1, 0.2, 0.35)); mixW('elL', 0.2, 0, 0, bump(u, 0, 0.1, 0.2, 0.35));
+          break;
+        }
         // ---- okey ----
         case 'reach': { // reach to the middle of the table and pull the tile in
           const u = k / a.dur;
@@ -857,6 +919,7 @@ export class Avatar {
       out.flame = bump(u, 0.42, 0.45, 0.74, 0.77);
     } else if (name === 'puff') out.mouth = bump(u, 0.12, 0.22, 0.48, 0.62);
     else if (name === 'puffSeated') { out.hand = bump(u, 0.08, 0.16, 0.84, 0.92); out.mouth = bump(u, 0.24, 0.34, 0.55, 0.66); }
+    else if (name === 'cigFlick' || name === 'grind') out.hand = 1;
     else if (name === 'lightOther') { out.lighter = bump(u, 0.1, 0.25, 0.8, 0.92); out.flame = bump(u, 0.3, 0.33, 0.75, 0.78); }
     return out;
   }
@@ -939,10 +1002,14 @@ export class Avatar {
         const targetZ = clamp(side * 0.09 + turn * 0.05, -0.6, 0.6) * f;
         const stiff = 120 - i * 12;
         const damp = 9;
-        seg.vel += ((targetX - seg.angle) * stiff - seg.vel * damp) * dt;
-        seg.angle += seg.vel * dt;
-        seg.sideVel += ((targetZ - seg.side) * stiff - seg.sideVel * damp) * dt;
-        seg.side += seg.sideVel * dt;
+        const steps = Math.max(1, Math.ceil(dt / 0.02));
+        const h = dt / steps;
+        for (let k = 0; k < steps; k++) {
+          seg.vel += ((targetX - seg.angle) * stiff - seg.vel * damp) * h;
+          seg.angle += seg.vel * h;
+          seg.sideVel += ((targetZ - seg.side) * stiff - seg.sideVel * damp) * h;
+          seg.side += seg.sideVel * h;
+        }
         seg.joint.rotation.x = seg.angle;
         seg.joint.rotation.z = seg.side;
       });

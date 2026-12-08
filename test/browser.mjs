@@ -211,6 +211,7 @@ try {
   console.log('    peek weights:', await A(`JSON.stringify({ avatar: __app.world.mine().avatar.peekW.toFixed(2), cards: __app.world.poker.peekW[${aSeat}].toFixed(2), peeking: __app.peeking })`), '| on Bo:', await B(`JSON.stringify({ avatar: __app.world.avatarOf('${aId}').peekW.toFixed(2), cards: __app.world.poker.peekW[${aSeat}].toFixed(2) })`));
   ok(await A(`document.querySelector('#poker-bar .p-cards').classList.contains('peek')`), 'holding Space flips the cards up in the panel');
   ok((await A(`document.querySelector('#poker-bar .peek-hint').innerText`)).length > 0, `and shows the hand name ("${await A(`document.querySelector('#poker-bar .peek-hint').innerText`)}")`);
+  await until(A, `__app.world.mine().avatar.peekW > 0.8 && __app.world.poker.peekW[${aSeat}] > 0.8`, 12000, 'peek on Ana').catch(() => {});
   ok(await A(`__app.world.mine().avatar.peekW > 0.8 && __app.world.poker.peekW[${aSeat}] > 0.8`), 'her character leans in and the 3D cards lift');
   ok(await A(`__app.world.me.y === 0 && __app.world.mySeat() !== null`), 'Space did not make her jump or stand');
   ok(await B(`__app.world.avatarOf('${aId}').peeking && __app.world.avatarOf('${aId}').peekW > 0.5`), 'Bo sees her peeking (hands cupped over the cards)');

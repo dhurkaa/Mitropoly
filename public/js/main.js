@@ -215,6 +215,7 @@ function enterRoom(res) {
   app.world.lines = app.lines;
   app.world.onAnnounce = (text) => announce(text);
   app.world.setShowSmoking(showSmoking());
+  app.world.onFlickNote = (text) => { if (showSmoking()) toast(text, 'good'); };
   app.world.onDartThrow = (data) => {
     app.socket.emit('darts', { type: 'throw', data }, (r) => { if (!r.ok) toast(`⚠️ ${esc(r.error)}`, 'err'); });
   };
@@ -254,6 +255,7 @@ function onRoom(room) {
   if (!app.world) { app.pending.room = room; return; }
   if (room.settings) app.world.setTheme(room.settings.theme);
   app.lines.sync(room.code, room.players);
+  if (room.trays) app.world.setTrays(room.trays);
   if (room.scoreboard) {
     app.world.setScoreboard(`POKER NIGHT \u2013 ${room.settings.lobbyName}`, room.scoreboard.rows);
     if (app.float && app.float.kind === 'board') renderScoreboard();
@@ -363,7 +365,7 @@ function renderWallet() {
   el.classList.toggle('hidden', !show);
   if (!show) return;
   const cigs = (w.cigarettes || 0) + (w.packs || 0) * 20;
-  el.innerHTML = `👛 <b>${Number(w.maka).toLocaleString('en-US')}</b> ${esc(app.board.currency)}${cigs ? ` <span class="muted">·</span> 🚬 ${w.packs ? `${w.packs} pack${w.packs === 1 ? '' : 's'}${w.cigarettes ? ` + ${w.cigarettes}` : ''}` : w.cigarettes}` : ''}`;
+  el.innerHTML = `👛 <b>${Number(w.maka).toLocaleString('en-US')}</b> ${esc(app.board.currency)} <span class="muted">·</span> <span class="${cigs ? '' : 'muted'}">🚬 ${cigs} left</span>`;
 }
 
 // ======================= CIGARETTES =======================
@@ -373,19 +375,55 @@ function amSmoking() {
   const me = app.room && app.room.players.find((p) => p.id === app.session.clientId);
   return Boolean(me && me.smoke);
 }
-/** C: light up; C while smoking: a drag; C twice quickly: put it out. */
+/** C: light up; C while smoking: a drag; C twice quickly: finish it (put it out or flick it). */
 function smokeKey() {
   const now = performance.now();
   const double = now - (app.lastC || 0) < 380;
   app.lastC = now;
   if (amSmoking()) {
-    if (double) { app.lastC = 0; emit('smoke', { op: 'out' }); return; }
+    if (app.choice) return; // already deciding
+    if (double) { app.lastC = 0; emit('smoke', { op: 'finish' }); return; }
     emit('smoke', { op: 'puff' });
     return;
   }
   const w = app.wallet;
-  if (w && !(w.cigarettes || w.packs)) { toast('🚬 No cigarettes. Buy a pack at the machine by the bar (or from the bartender).', 'err'); return; }
+  if (w && !(w.cigarettes || w.packs)) { toast(`🚬 Out of cigarettes – buy a pack at the machine (${app.room.settings.cigPrice ?? 50} ${esc(app.board.currency)})`, 'err'); return; }
   app.socket.emit('smoke', { op: 'light' }, (res) => { if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); });
+}
+
+/** Burnt down to the filter (or C C): put it out, or flick it 😎. 6 seconds, then it's put out. */
+function showFinishChoice({ seconds = 6, flickIn = 0 }) {
+  closeFinishChoice();
+  const box = document.createElement('div');
+  box.className = 'gift-card smoke-choice';
+  box.innerHTML = `<div>🚬 Your cigarette is finished.</div>
+    <div class="btns"><button class="btn small" data-c="out">🫳 Put it out</button><button class="btn small primary" data-c="flick">Flick it 😎</button></div>
+    <div class="gift-time" style="animation-duration:${seconds}s"></div>`;
+  $('#smoke-choice').appendChild(box);
+  const flickBtn = box.querySelector('[data-c=flick]');
+  const readyAt = performance.now() + flickIn;
+  const tick = () => {
+    const left = Math.ceil((readyAt - performance.now()) / 1000);
+    flickBtn.disabled = left > 0;
+    flickBtn.textContent = left > 0 ? `Flick it 😎 (${left} s)` : 'Flick it 😎';
+  };
+  tick();
+  const timer = setInterval(tick, 250);
+  box.querySelectorAll('[data-c]').forEach((b) => {
+    b.onclick = () => {
+      app.socket.emit('smoke', { op: b.dataset.c }, (res) => { if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); });
+      closeFinishChoice();
+    };
+  });
+  app.choice = { box, timer, until: setTimeout(closeFinishChoice, seconds * 1000 + 300) };
+}
+function closeFinishChoice() {
+  const c = app.choice;
+  if (!c) return;
+  app.choice = null;
+  clearInterval(c.timer);
+  clearTimeout(c.until);
+  c.box.remove();
 }
 
 function openShop(where) {
@@ -485,6 +523,10 @@ function renderDartsHud() {
   const show = Boolean(g && g.state !== 'over' && (inDarts() || near) && !myTable()) || Boolean(g && g.state === 'over' && inDarts() && near);
   el.classList.toggle('hidden', !show);
   if (!show) return;
+  // Only rebuild when something changed (this runs twice a second).
+  const key = JSON.stringify([g.state, g.turn, g.darts, g.players.map((p) => [p.score, p.target]), g.hint, g.pot, g.winner, app.session.clientId === g.turn]);
+  if (key === app.dartsHudKey) return;
+  app.dartsHudKey = key;
   const cur = g.players.find((p) => p.id === g.turn);
   const left = g.state === 'playing' ? 3 - g.darts.length : 3;
   const mine = g.turn === app.session.clientId;
@@ -714,7 +756,18 @@ S.on('drinkFx', (fx) => app.world && app.world.drinkFx(fx));
 S.on('darts', onDarts);
 S.on('okey', onOkey);
 S.on('wallet', (w) => { app.wallet = w; if (app.hud) renderWallet(); });
-S.on('smokeFx', (fx) => app.world && app.world.smokeFx(fx));
+S.on('smokeFx', (fx) => {
+  if (!app.world) return;
+  app.world.smokeFx(fx);
+  if (fx.id === app.session.clientId && fx.op === 'finish') showFinishChoice(fx);
+  if (fx.id === app.session.clientId && fx.op === 'out') closeFinishChoice();
+});
+S.on('flickFx', (fx) => { if (!app.world) return; app.world.flickFx(fx); if (fx.id === app.session.clientId) closeFinishChoice(); });
+S.on('packFx', (fx) => {
+  if (!app.world) return;
+  app.world.packFx(fx);
+  if (fx.id === app.session.clientId && showSmoking()) toast('🚬 That was the last one: the empty pack goes in the ashtray.');
+});
 S.on('giftFx', (fx) => {
   if (!app.world) return;
   app.world.giftFx(fx);

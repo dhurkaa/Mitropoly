@@ -159,6 +159,8 @@ try {
   await until(B, `(() => { const e = __app.world.players.get('${aId}'); return e.smoke && e.smoke.glow > 0.2; })()`, 6000, 'tip glowing on Bo');
   ok(true, 'the tip glows on Bo\'s screen');
   ok(await A(`__app.wallet.packs === 0 && __app.wallet.cigarettes === 19`), 'the pack was opened: 19 left');
+  await until(A, `/🚬 19 left/.test(document.querySelector('#wallet').innerText)`, 3000, 'count on screen').catch(() => {});
+  ok(/🚬 19 left/.test(await A(`document.querySelector('#wallet').innerText`)), `the count is on screen next to the wallet ("${await A(`document.querySelector('#wallet').innerText`)}")`);
   // C again: a drag (at most one every 1.2 s, so try again if it was too soon).
   let puffed = false;
   for (let i = 0; i < 3 && !puffed; i++) {
@@ -189,12 +191,38 @@ try {
   ok(await A(`__app.wallet.cigarettes === 18`), 'accepting moves one cigarette from Ana (18 left) to Bo (1)');
   await until(A, `__app.world.avatarOf('${bId}').action && __app.world.avatarOf('${bId}').action.name === 'take'`, 3000, 'take').catch(() => {});
   ok(await B(`__app.world.avatarOf('${aId}').action && __app.world.avatarOf('${aId}').action.name === 'give'`) || await A(`Boolean(__app.world.avatarOf('${bId}').action && __app.world.avatarOf('${bId}').action.name === 'take')`), 'the hand-over animation plays (Ana gives, Bo takes)');
-  // Put it out (C C).
+  // C C: finish it early. Ana gets the choice; she flicks it.
   await key(A, 'KeyC');
   await sleep(120);
   await key(A, 'KeyC');
-  await until(B, `!__app.room.players.find((p) => p.id === '${aId}').smoke`, 4000, 'put out');
-  ok(true, 'C twice quickly puts it out early');
+  await until(A, `Boolean(document.querySelector('#smoke-choice .smoke-choice'))`, 4000, 'finish choice');
+  ok(/Put it out/.test(await A(`document.querySelector('#smoke-choice').innerText`)) && /Flick it/.test(await A(`document.querySelector('#smoke-choice').innerText`)), 'C twice quickly: [Put it out] or [Flick it 😎], with a 6-second timer');
+  const chatBefore = await B(`document.querySelectorAll('#feed .feed-line.sys').length`);
+  await A(`document.querySelector('#smoke-choice [data-c=flick]').click()`);
+  await until(B, `document.querySelectorAll('#feed .feed-line.sys').length > ${chatBefore}`, 5000, 'flick chat line');
+  const line = await B(`[...document.querySelectorAll('#feed .feed-line.sys')].pop().innerText`);
+  ok(/^😎 Ana flicked a cigarette… /.test(line), `everyone gets the chat line ("${line}")`);
+  await until(B, `__app.world.avatarOf('${aId}').action && __app.world.avatarOf('${aId}').action.name === 'cigFlick'`, 3000, 'flick pose').catch(() => {});
+  ok(await B(`Boolean(__app.world.avatarOf('${aId}').action && __app.world.avatarOf('${aId}').action.name === 'cigFlick') || __app.world.flights.length > 0`), 'Bo sees her cool-guy flick and the butt flying');
+  await until(B, `__app.world.flights.length === 0 && !__app.room.players.find((p) => p.id === '${aId}').smoke`, 15000, 'butt landed').catch(() => {});
+  ok(await B(`__app.world.flights.length === 0`), 'the butt lands and plays its outcome');
+  // Light another one and put it out next to the bar's ashtray: it lands in the ashtray, which fills up.
+  await A(walkTo(-2.4, -8.2, Math.PI));
+  await sleep(1500);
+  await key(A, 'KeyC');
+  await until(A, `Boolean(__app.room.players.find((p) => p.id === __app.session.clientId).smoke)`, 4000, 'lit again');
+  await sleep(1800);
+  await key(A, 'KeyC');
+  await sleep(120);
+  await key(A, 'KeyC');
+  await until(A, `Boolean(document.querySelector('#smoke-choice [data-c=out]'))`, 4000, 'choice again');
+  const trayBefore = await B(`__app.room.trays[6]`);
+  await A(`document.querySelector('#smoke-choice [data-c=out]').click()`);
+  await until(B, `__app.room.trays[6] === ${trayBefore} + 1`, 4000, 'into the ashtray');
+  ok(true, 'Put it out next to the bar: it is ground into the bar ashtray');
+  await until(B, `__app.world.trays[6].butts.length >= ${trayBefore} + 1`, 8000, 'butt shows in the ashtray').catch(() => {});
+  ok(await B(`__app.world.trays[6].butts.length >= ${trayBefore} + 1`), 'and the ashtray visibly fills up');
+  ok(/🚬 17 left/.test(await A(`document.querySelector('#wallet').innerText`)), 'each one lit (and the one she gave away) came out of her pack: 17 left');
 
   // ================= darts =================
   await A(walkTo(12.2, -0.6, -Math.PI / 2));

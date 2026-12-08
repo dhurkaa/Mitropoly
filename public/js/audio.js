@@ -67,18 +67,30 @@ export function setPosition(node, p, smooth = 0) {
   if (!ctx || !p) return;
   const t = ctx.currentTime;
   if (node.positionX) {
-    setParam(node.positionX, p.x, t, smooth);
-    setParam(node.positionY, p.y, t, smooth);
-    setParam(node.positionZ, p.z, t, smooth);
+    if (smooth) {
+      // Skip tiny moves; replace (don't stack) the previous glide.
+      const last = node._lastPos;
+      if (last && Math.abs(last.x - p.x) + Math.abs(last.y - p.y) + Math.abs(last.z - p.z) < 0.003) return;
+      node._lastPos = { x: p.x, y: p.y, z: p.z };
+      glide(node.positionX, p.x, t, smooth);
+      glide(node.positionY, p.y, t, smooth);
+      glide(node.positionZ, p.z, t, smooth);
+    } else {
+      setParam(node.positionX, p.x, t, 0);
+      setParam(node.positionY, p.y, t, 0);
+      setParam(node.positionZ, p.z, t, 0);
+    }
   } else node.setPosition(p.x, p.y, p.z);
 }
 
 /**
- * A 3D panner placed at `pos`, routed to a channel.
+ * A 3D panner placed at `pos`, routed to a channel. Equal-power panning by default: HRTF sounds
+ * a bit more 3D but costs far more audio-thread time, and dozens of sound effects at once would
+ * starve voice chat.
  * Inverse distance (default): full volume within `ref` metres, then fades with distance.
  * Linear distance: fades from full at `ref` to silent at `max` metres.
  */
-export function panner(pos, { ref = 1.5, rolloff = 1.2, max = 40, channel = 'sfx', model = 'HRTF', distance = 'inverse' } = {}) {
+export function panner(pos, { ref = 1.5, rolloff = 1.2, max = 40, channel = 'sfx', model = 'equalpower', distance = 'inverse' } = {}) {
   const c = context();
   const p = c.createPanner();
   p.panningModel = model;
@@ -98,29 +110,47 @@ export function track(node, getPos, seconds) {
   tracked.add(entry);
 }
 
+/**
+ * Move an AudioParam smoothly without piling up automation: each call replaces the previous
+ * ramp (a fresh setTargetAtTime every frame would stack hundreds of events in the audio thread,
+ * which is what makes voices crackle on a busy machine).
+ */
+function glide(param, v, t, smooth) {
+  if (Math.abs(param.value - v) < 1e-4 && !param._gliding) return;
+  if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(t); else param.cancelScheduledValues(t);
+  param.setTargetAtTime(v, t, smooth);
+  param._gliding = true;
+}
+
+const UPDATE_EVERY = 1000 / 30; // the ears and moving sounds are updated 30 times a second
+let lastUpdate = 0;
+let lastPose = null;
+
 /** Every frame: move the listener to the player's head, and tracked sources to their objects. */
 export function update(pose) {
-  if (!ctx || !pose) return;
+  if (!ctx || !pose || ctx.state !== 'running') return;
+  const now = performance.now();
+  if (now - lastUpdate < UPDATE_EVERY) return;
+  lastUpdate = now;
   const L = ctx.listener;
   const t = ctx.currentTime;
   const { pos, fwd, up } = pose;
-  if (L.positionX) {
-    L.positionX.setTargetAtTime(pos.x, t, 0.02);
-    L.positionY.setTargetAtTime(pos.y, t, 0.02);
-    L.positionZ.setTargetAtTime(pos.z, t, 0.02);
-    L.forwardX.setTargetAtTime(fwd.x, t, 0.02);
-    L.forwardY.setTargetAtTime(fwd.y, t, 0.02);
-    L.forwardZ.setTargetAtTime(fwd.z, t, 0.02);
-    L.upX.setTargetAtTime(up.x, t, 0.02);
-    L.upY.setTargetAtTime(up.y, t, 0.02);
-    L.upZ.setTargetAtTime(up.z, t, 0.02);
-  } else {
-    L.setPosition(pos.x, pos.y, pos.z);
-    L.setOrientation(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
+  // Only when the head actually moved or turned.
+  const moved = !lastPose || pos.distanceToSquared(lastPose.pos) > 1e-6 || fwd.distanceToSquared(lastPose.fwd) > 1e-6 || up.distanceToSquared(lastPose.up) > 1e-6;
+  if (moved) {
+    lastPose = { pos: pos.clone(), fwd: fwd.clone(), up: up.clone() };
+    if (L.positionX) {
+      glide(L.positionX, pos.x, t, 0.03); glide(L.positionY, pos.y, t, 0.03); glide(L.positionZ, pos.z, t, 0.03);
+      glide(L.forwardX, fwd.x, t, 0.03); glide(L.forwardY, fwd.y, t, 0.03); glide(L.forwardZ, fwd.z, t, 0.03);
+      glide(L.upX, up.x, t, 0.03); glide(L.upY, up.y, t, 0.03); glide(L.upZ, up.z, t, 0.03);
+    } else {
+      L.setPosition(pos.x, pos.y, pos.z);
+      L.setOrientation(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
+    }
   }
   tracked.forEach((e) => {
     if (t > e.until) { tracked.delete(e); return; }
     const p = e.getPos();
-    if (p) setPosition(e.node, p, 0.03);
+    if (p) setPosition(e.node, p, 0.04);
   });
 }

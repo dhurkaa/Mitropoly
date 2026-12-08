@@ -219,6 +219,19 @@ export function createDrink(type) {
     type,
     group,
     height: spec.y1,
+    /** A cigarette butt landed in it: murky, greyish and opaque. */
+    setCloudy(on) {
+      if (on === Boolean(this.cloudy)) return;
+      this.cloudy = on;
+      if (on) {
+        liquidMat.color.lerp(new THREE.Color('#9a958a'), 0.6);
+        liquidMat.emissive.copy(liquidMat.color).multiplyScalar(0.5);
+        liquidMat.transparent = true;
+        liquidMat.opacity = 0.97;
+        liquidMat.roughness = 0.9;
+        liquidMat.needsUpdate = true;
+      }
+    },
     /** 0 = empty, 1 = full. Eases there over a moment. */
     setFill(f, instant) { target = Math.max(0, Math.min(1, f)); if (instant) { fill = target; setLevel(fill); } },
     update(dt, t) {

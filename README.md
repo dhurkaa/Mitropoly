@@ -81,7 +81,7 @@ Alternatively, `ICE_SERVERS` accepts a full JSON array of RTCIceServer objects.
 | Poker | **F** fold, **C** check or call (while it's your turn). Type an amount in the bet box and press **Enter** to bet or raise. Min, ½ Pot, Pot and Max fill in the box |
 | Peeking | Hold **Space** to look at your cards. On a touch screen, press and hold the cards |
 | The bar | Walk up to the counter and press **E** to order. **G** sip, **X** put it down (on the bar) or throw it away |
-| Cigarettes | **E** at the machine (or the bar) to buy a pack. **C** light up, **C** again for a drag, **C C** quickly to put it out. **F** offers the player you're looking at a cigarette, a pack or a light |
+| Cigarettes | **E** at the machine (or the bar) to buy a pack. **C** light up, **C** again for a drag, **C C** quickly to finish it (put it out or flick it). **F** offers the player you're looking at a cigarette, a pack or a light |
 | Darts | **E** at the throw line opens the darts panel. At the line: aim with the mouse, hold **left mouse** to wind up, release to throw, hold **right mouse** to steady your hand. **WASD** steps back |
 | Okey | Drag tiles to sort your rack. Click the pile (or drag your left neighbour's tile onto the rack) to draw. Drag a tile to **Discard**, or your last tile onto 🏁 to finish. **Arrange runs** / **Arrange pairs** sort for you |
 | Anywhere | **1–6** emotes, **M** mute, **Enter** chat, **⚙️** volume and voice lines. The 🎥 button turns the dice camera on or off |
@@ -156,9 +156,13 @@ The square table in the south-west corner, by the bookshelves. Walk up and press
 
 Your **Maka** is your saved poker bankroll; when you're not at a table it's shown top left ("👛 1,240 Maka").
 - **Buying:** the cigarette machine stands by the bar (glowing panel, pull knobs). Walk up and press **E**, or buy from the bartender in the bar menu. A pack of 20 costs 50 Maka (the host can change it) and comes with a free lighter. You can't buy while you have chips in a poker hand or a bet in an Okey round.
-- **Smoking:** **C** anywhere, walking or seated at any table. Your character takes one out, flicks the lighter and lights up; the tip glows brighter with every drag (every few seconds, or **C** for one right now), smoke comes out with each breath and a thin trail rises from the tip. It burns down with the odd bit of ash and lasts about 3 minutes; **C C** quickly puts it out early. Seated, it rests in an ashtray in front of you between drags. There are ashtrays on every table, the bar and the coffee table.
+- **Your pack:** a pack holds 20, and every cigarette you light, or give away, comes out of your own pack: the count is shown next to your wallet ("🚬 14 left"). When the last one is taken, your character crumples the empty pack (with a paper crunch) and tosses it into the nearest ashtray. With none left, **C** says "Out of cigarettes – buy a pack at the machine (50 Maka)". The count lives on the server and is saved with you.
+- **Smoking:** **C** anywhere, walking or seated at any table. Your character takes one out, flicks the lighter and lights up; the tip glows brighter with every drag (every few seconds, or **C** for one right now), smoke comes out with each breath and a thin trail rises from the tip. It burns down with the odd bit of ash and lasts about 3 minutes. Seated, it rests in an ashtray in front of you between drags. There are ashtrays on every table, the bar and the coffee table.
+- **Finishing:** when it burns down to the filter, or you press **C C** quickly, you get 6 seconds to choose: **Put it out** (ground into the nearest ashtray if you're seated or standing next to one, otherwise stubbed out underfoot) or **Flick it 😎**. Choose nothing and it's put out.
+- **The flick** (pure comedy, everyone sees it): a cool-guy pose and a "tsk" (in first person you see your own hand snap), then the butt sails across the room in slow motion trailing sparks. The server picks what happens, the same for everyone, and the chat announces it ("😎 Pallm flicked a cigarette… and it bounced off Hama's head!"): it bonks someone on the head (stars, an angry shake), lands in an ashtray across the room ("Nothing but net!"), drops into someone's drink (splash, fizz, the drink goes cloudy, facepalm), sticks in the dartboard (in the bull: "BULLSEYE?!", never counts in a darts game), bounces off the wall and rolls under a table, sets off the smoke alarm (chirp, the lights flicker, everyone coughs), or lands in the fireplace (whoosh, sparks). One flick every 20 seconds.
+- **Butts** stay where they land (floor, dartboard) for a few minutes, then fade. Ashtrays fill up during the night and stay full until the lobby closes.
 - **Giving:** look at someone within about 2 m and press **F** (or use 🤝 next to their name in the Lobby panel) to offer a cigarette or a whole pack, or to light their cigarette. They get "Ana offers you a cigarette – Accept / No thanks"; accepting plays a hand-over and moves it on the server.
-- Purely cosmetic: no health effects. **⚙️ → Show smoking** hides cigarettes, smoke and offers on your own screen.
+- Purely cosmetic: no health effects. **⚙️ → Show smoking** hides cigarettes, smoke, offers, flicks and butts on your own screen (you still get the chat line).
 - The server checks everything: you can't give more than you have, buy without the Maka, or send more than one offer every few seconds. Inventories are saved with the bankroll.
 
 At the poker table **C** and **F** are still check/call and fold while it's your turn.
@@ -183,7 +187,7 @@ Every sound is generated in code and comes from where it happens in the room. Th
 - **Chalkboard:** the eraser and the chalk scratching out new numbers.
 - **Darts:** a whoosh as the dart leaves the hand, a thunk in the board (harder in the wall), a clatter on the floor, the darts being pulled out, a cheer for 180s and bulls, a groan for a bust.
 - **Okey:** the shuffle rattle at the start of a round, tile clacks, and a knock when a tile is put down.
-- **Cigarettes:** the lighter's click and gas, the drag and the exhale, the machine dropping a pack.
+- **Cigarettes:** the lighter's click and gas, the drag and the exhale, the machine dropping a pack, the empty pack crumpling, grinding one out, and the flick: the "tsk", a bonk, a splash and fizz, the smoke alarm's chirp and everyone coughing, the fire flaring up.
 - **Voice-over:** characters say short gibberish lines in their own voice ("Mine!" when buying, "Oh no!" at Jail) and their mouths move while they talk. At poker, recorded voice lines or the announcer take over.
 
 **⚙️ Settings** has volume sliders for master, sound effects (including the fireplace), character voices and the announcer, and voice chat. Each has its own channel in `public/js/audio.js`. The sounds themselves are in `public/js/sfx.js`.
@@ -210,6 +214,7 @@ server/
   game/dartsBoard.js Dartboard geometry, scoring, throw physics, checkouts (shared with the browser)
   game/okey.js      Okey table engine (dealing, turns, timers, both scoring modes, private racks)
   game/okeyRules.js Okey tiles, run/set/pair checks, auto-arrange (shared with the browser)
+  game/roomSpots.js Ashtrays, fireplace, smoke alarm, tables: where butts can go (shared with the browser)
 prisma/
   schema.prisma     The PokerPlayer table
 public/
@@ -218,7 +223,7 @@ public/
   js/monopolyTable.js / js/pokerTable.js / js/okeyTable.js   The tables and their animations
   js/okeyHud.js     The Okey rack panel (drag and drop, arrange, finish)
   js/dartsArea.js   The darts corner: board, cabinet with chalk doors, oche, dart flights
-  js/smoking.js     Cigarettes, lighter, pack, ashtrays and the smoke particles
+  js/smoking.js     Cigarettes, butts, lighter, pack, ashtrays, smoke, sparks and cartoon stars
   js/avatar.js      Caricature characters, pose blending, emotes, hood physics + tokens
   js/textures.js    Procedural textures and the posters (no image files needed)
   js/pokerHud.js    Poker controls: bet box, peeking, bankroll
@@ -242,10 +247,12 @@ test/
   persist.js        Bankrolls save and reload (mid-hand disconnects, other lobbies, rebuys, restarts)
   scoreboard.js     Profit / Rebuys / Total Loss across rebuys, side pots, split pots, players leaving
   okey.js           Okey: the okey from the indicator, hand checks, both scoring modes, private racks, 3000 bot rounds
-  extras.js         Rebuy cooldown, darts scoring and server-side throws, cigarettes, Okey Plus wallets, refunds on shutdown
+  extras.js         Rebuy cooldown, darts scoring and server-side throws, cigarettes (pack count, putting out,
+                    every flick outcome, the empty pack), Okey Plus wallets, refunds on shutdown
   bets.mjs          The bet box rejects non-numbers, decimals, too little and too much
   browser.mjs       Two players in headless Chrome: drinks, peeking, a typed raise with a voice line, the chalkboard
-  browser-games.mjs Two players: buying and smoking, giving a cigarette, a darts turn, waiving rent, a full Okey round
+  browser-games.mjs Two players: buying and smoking, giving a cigarette, flicking one, filling an ashtray,
+                    a darts turn, waiving rent, a full Okey round
 ```
 
 Run the tests with `npm test`. The two browser tests need Google Chrome: `npm run test:browser` (set `CHROME_PATH` if Chrome isn't found).

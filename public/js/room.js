@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TX from './textures.js';
 import { wantedPoster, moviePoster, fightPoster } from './posters.js';
+import { mergeStatic } from './perf.js';
 
 /**
  * The game room: a cosy club with a bar, fireplace lounge, bookshelves, posters, two game tables.
@@ -284,6 +285,7 @@ export function buildRoom(scene, { low = false } = {}) {
     const f = new THREE.Mesh(new THREE.ConeGeometry(0.09 + TX.rand() * 0.06, 0.4 + TX.rand() * 0.3, 10, 1, true), flameMat(i % 3 ? new THREE.Color(3, 1.2, 0.2) : new THREE.Color(3, 2.2, 0.6)));
     f.position.set(-0.45 + i * 0.11, 0.42, fpZ - 0.38 + (TX.rand() - 0.5) * 0.15);
     root.add(f);
+    f.userData.dynamic = true;
     flames.push({ f, phase: TX.rand() * 10, base: f.position.y });
   }
   let fireScale = 1;
@@ -489,9 +491,11 @@ export function buildRoom(scene, { low = false } = {}) {
   jb.position.y = 0.8; jb.castShadow = true; juke.add(jb);
   const arch = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 12, 32, Math.PI), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1, 0.2), toneMapped: false }));
   arch.position.set(0, 1.18, -0.31); arch.rotation.y = Math.PI;
+  arch.userData.dynamic = true; // its colour cycles
   juke.add(arch);
   const jscreen = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.35), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.5, 2), toneMapped: false }));
   jscreen.position.set(0, 1.0, -0.305); jscreen.rotation.y = Math.PI;
+  jscreen.userData.dynamic = true;
   juke.add(jscreen);
   collide(HX - 1.3, HX, -10.5, -8.8);
   animated.push((dt, t) => {
@@ -604,16 +608,25 @@ export function buildRoom(scene, { low = false } = {}) {
     handle.position.z = 0.065;
     knob.add(stem, handle);
     knob.position.set(-0.27 + i * 0.108, 0.74, 0.26);
+    knob.userData.dynamic = true;
     cm.add(knob);
     cmKnobs.push(knob);
   }
   const tray = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 0.08), chrome);
   tray.position.set(0, 0.42, 0.27);
   cm.add(tray);
-  const cmLight = new THREE.PointLight('#ffd98a', 1.6, 2.4, 2);
-  cmLight.position.set(0, 1.25, 0.6);
-  cm.add(cmLight);
   collide(-6.6, -5.7, -HZ, -HZ + 0.66);
+
+  // ---------- smoke alarm (ceiling, between the lounge and the tables) ----------
+  const alarm = new THREE.Group();
+  alarm.position.set(2, H - 0.025, 3);
+  root.add(alarm);
+  const alarmBody = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.04, 24), M('#efefe8', 0.6));
+  alarm.add(alarmBody);
+  const alarmLed = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 0.05, 0.05), toneMapped: false }));
+  alarmLed.position.set(0.04, -0.022, 0);
+  alarmLed.userData.dynamic = true;
+  alarm.add(alarmLed);
 
   // ---------- clock (north wall, real time) ----------
   const clock = new THREE.Group();
@@ -631,7 +644,7 @@ export function buildRoom(scene, { low = false } = {}) {
   const crim = new THREE.Mesh(new THREE.TorusGeometry(0.41, 0.035, 10, 40), brass);
   crim.position.z = 0.03;
   clock.add(cface, crim);
-  const hand = (len, w) => { const h = new THREE.Mesh(new THREE.BoxGeometry(w, len, 0.01), M('#111', 0.5)); h.geometry.translate(0, len / 2, 0); h.position.z = 0.05; clock.add(h); return h; };
+  const hand = (len, w) => { const h = new THREE.Mesh(new THREE.BoxGeometry(w, len, 0.01), M('#111', 0.5)); h.geometry.translate(0, len / 2, 0); h.position.z = 0.05; h.userData.dynamic = true; clock.add(h); return h; };
   const hh = hand(0.2, 0.03), mh = hand(0.3, 0.02), sh = hand(0.33, 0.008);
   sh.material = M('#c62828', 0.5);
   animated.push(() => {
@@ -652,6 +665,7 @@ export function buildRoom(scene, { low = false } = {}) {
   const rod2 = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.5, 8), brass); rod2.position.y = 0.3;
   fan.add(motor, rod2);
   const blades = new THREE.Group();
+  blades.userData.dynamic = true;
   for (let i = 0; i < 5; i++) {
     const b = new THREE.Mesh(new RoundedBoxGeometry(0.9, 0.02, 0.2, 2, 0.01), woodDark);
     b.position.x = 0.6;
@@ -676,7 +690,11 @@ export function buildRoom(scene, { low = false } = {}) {
   const hoodie = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.4, 6, 12), velvet); hoodie.position.set(0.12, 1.45, 0); hoodie.rotation.z = 0.15; hoodie.castShadow = true; rack.add(hoodie);
   collide(HX - 0.9, HX - 0.3, 4.9, 5.5);
 
+  // Everything that doesn't move becomes one mesh per material: hundreds of draw calls fewer.
+  mergeStatic(root);
+
   return {
+    root,
     colliders,
     /** Soft floor areas (footsteps sound muffled there). */
     rugs: [
@@ -685,6 +703,10 @@ export function buildRoom(scene, { low = false } = {}) {
     ],
     /** Where ambient sounds come from. */
     sounds: { fire: new THREE.Vector3(0, 0.5, fpZ - 0.4) },
+    /** Room lights ([light, base intensity]) — the smoke alarm makes them flicker. */
+    lights,
+    /** The smoke alarm on the ceiling and its LED. */
+    alarm: { pos: alarm.position.clone(), led: alarmLed },
     /** The cigarette machine: walk-up zone, where packs drop out, and its knobs (pulled when you buy). */
     cigMachine: { zone: { minX: -7.3, maxX: -5.0, minZ: -HZ + 0.1, maxZ: -HZ + 2.1 }, tray: new THREE.Vector3(-6.15, 0.44, -HZ + 0.66), knobs: cmKnobs },
     /** The bar: where you can order (walk-up zone), where the bartender stands, the counter top. */

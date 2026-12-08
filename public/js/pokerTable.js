@@ -62,6 +62,10 @@ export class PokerTable {
 
   build() {
     const r = this.root;
+    // Parts that never move are merged into a few meshes (world.js → perf.mergeStatic).
+    this.statics = new THREE.Group();
+    r.add(this.statics);
+    const st = this.statics;
     // Oval shape helper
     const oval = (a, b) => { const s = new THREE.Shape(); s.absellipse(0, 0, a, b, 0, Math.PI * 2, false, 0); return s; };
     const woodMat = new THREE.MeshStandardMaterial({ map: TX.darkWood([3, 3]), roughness: 0.35 });
@@ -69,7 +73,7 @@ export class PokerTable {
     base.rotation.x = -Math.PI / 2;
     base.position.y = TOP - 0.15;
     base.castShadow = base.receiveShadow = true;
-    r.add(base);
+    st.add(base);
     // Felt with printed logo
     const feltTex = TX.felt('#1d7a3a', 'MITROPOLY', "TEXAS HOLD'EM");
     const felt = new THREE.Mesh(new THREE.ShapeGeometry(oval(A - 0.05, B - 0.05), 64), new THREE.MeshStandardMaterial({ map: feltTex, roughness: 1 }));
@@ -99,10 +103,10 @@ export class PokerTable {
     const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.6, TOP - 0.15, 24), woodMat);
     ped.position.y = (TOP - 0.15) / 2;
     ped.castShadow = true;
-    r.add(ped);
+    st.add(ped);
     const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 0.08, 32), woodMat);
     foot.position.y = 0.04;
-    r.add(foot);
+    st.add(foot);
 
     // Chairs: tufted leather club chairs
     const leather = new THREE.MeshStandardMaterial({ map: TX.leather('#3a1f14'), roughness: 0.45 });
@@ -119,7 +123,7 @@ export class PokerTable {
       for (let i = 0; i < 6; i++) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 4), brass); b.position.set(-0.2 + (i % 3) * 0.2, 0.75 + Math.floor(i / 3) * 0.25, 0.225); g.add(b); }
       g.position.set(s.x - this.center.x, 0, s.z - this.center.z);
       g.rotation.y = s.yaw;
-      this.root.add(g);
+      st.add(g);
     });
 
     // Dealer button

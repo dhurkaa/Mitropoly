@@ -46,7 +46,7 @@ const BOARD = {
  * Rule files shared with the browser (dart scoring, Okey hand checks): the same CommonJS file
  * the server runs, wrapped as an ES module. The server and the players can never disagree.
  */
-const SHARED = { 'dartsBoard.js': 'game/dartsBoard.js', 'okeyRules.js': 'game/okeyRules.js' };
+const SHARED = { 'dartsBoard.js': 'game/dartsBoard.js', 'okeyRules.js': 'game/okeyRules.js', 'roomSpots.js': 'game/roomSpots.js' };
 const sharedCache = new Map();
 app.get('/shared/:file', (req, res) => {
   const rel = SHARED[req.params.file];
@@ -266,7 +266,7 @@ io.on('connection', (socket) => {
 
   socket.on('smoke', safe((payload = {}) => {
     const { room, player } = ctx(socket);
-    room.smoke(player.id, ['light', 'puff', 'out'].includes(payload.op) ? payload.op : 'light');
+    return room.smoke(player.id, ['light', 'puff', 'finish', 'out', 'flick'].includes(payload.op) ? payload.op : 'light');
   }));
 
   socket.on('gift', safe((payload = {}) => {

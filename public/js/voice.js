@@ -8,6 +8,26 @@ import * as audio from './audio.js';
  * Glare avoidance: the player with the lexicographically smaller id sends the offer.
  */
 const SPEAK_THRESHOLD = 0.035;
+const HRTF_NEAR = 6;   // metres: closer voices get full 3D (HRTF), the rest cheap stereo panning
+const HRTF_FAR = 8;
+const RESTART_AFTER_MS = 3000; // a "disconnected" call gets an ICE restart after this long
+
+/** Speech-friendly Opus: mono, 32 kbps, in-band error correction (covers lost packets). */
+function tuneOpus(sdp) {
+  const m = /a=rtpmap:(\d+) opus\/48000[^\r\n]*/i.exec(sdp);
+  if (!m) return sdp;
+  const pt = m[1];
+  const want = { useinbandfec: '1', stereo: '0', maxaveragebitrate: '32000' };
+  const re = new RegExp(`a=fmtp:${pt} ([^\r\n]*)`);
+  if (re.test(sdp)) {
+    return sdp.replace(re, (_, params) => {
+      const kv = Object.fromEntries(params.split(';').filter(Boolean).map((x) => x.trim().split('=')));
+      Object.assign(kv, want);
+      return `a=fmtp:${pt} ${Object.entries(kv).map(([k, v]) => `${k}=${v}`).join(';')}`;
+    });
+  }
+  return sdp.replace(m[0], `${m[0]}\r\na=fmtp:${pt} ${Object.entries(want).map(([k, v]) => `${k}=${v}`).join(';')}`);
+}
 
 export class Voice {
   constructor({ socket, world, myId, onState }) {
@@ -40,7 +60,7 @@ export class Voice {
     let micError = null;
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
       const src = this.ctx.createMediaStreamSource(this.stream);
       this.localAnalyser = this.ctx.createAnalyser();
@@ -97,17 +117,36 @@ export class Voice {
     const peer = { pc, pendingIce: [], panner: null, analyser: null, audioEl: null, speaking: false };
     this.peers.set(id, peer);
 
-    if (this.stream) this.stream.getAudioTracks().forEach((t) => pc.addTrack(t, this.stream));
+    if (this.stream) {
+      this.stream.getAudioTracks().forEach((t) => {
+        const sender = pc.addTrack(t, this.stream);
+        // Voice packets first when the connection is busy.
+        try {
+          const params = sender.getParameters();
+          if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+          params.encodings.forEach((e) => { e.maxBitrate = 40000; e.networkPriority = 'high'; e.priority = 'high'; });
+          sender.setParameters(params).catch(() => {});
+        } catch { /* older browsers */ }
+      });
+    }
 
     pc.onicecandidate = (e) => {
       if (e.candidate) this.socket.emit('rtc', { to: id, data: { type: 'ice', candidate: e.candidate } });
     };
     pc.ontrack = (e) => this.attachAudio(id, e.streams[0] || new MediaStream([e.track]));
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') {
-        this.closePeer(id);
-        setTimeout(() => this.reconcile(this.roomPlayers), 2000);
-      }
+      const st = pc.connectionState;
+      clearTimeout(peer.restartTimer);
+      if (st === 'disconnected') {
+        // Often a network blip that heals by itself; if not, renegotiate the route (no new call).
+        peer.restartTimer = setTimeout(() => { if (pc.connectionState === 'disconnected') this.restart(id); }, RESTART_AFTER_MS);
+      } else if (st === 'failed') {
+        if (!peer.restarted) this.restart(id);
+        else {
+          this.closePeer(id);
+          setTimeout(() => this.reconcile(this.roomPlayers), 2000);
+        }
+      } else if (st === 'connected') peer.restarted = false;
     };
     return peer;
   }
@@ -116,20 +155,36 @@ export class Voice {
     const peer = this.createPeer(id);
     if (!this.stream) peer.pc.addTransceiver('audio', { direction: 'recvonly' });
     const offer = await peer.pc.createOffer();
-    await peer.pc.setLocalDescription(offer);
+    await peer.pc.setLocalDescription({ type: offer.type, sdp: tuneOpus(offer.sdp) });
     this.socket.emit('rtc', { to: id, data: { type: 'offer', sdp: peer.pc.localDescription } });
+  }
+
+  /** ICE restart: find a new network path for an existing call. The caller side drives it. */
+  async restart(id) {
+    const peer = this.peers.get(id);
+    if (!peer) return;
+    peer.restarted = true;
+    if (this.myId < id) {
+      try {
+        const offer = await peer.pc.createOffer({ iceRestart: true });
+        await peer.pc.setLocalDescription({ type: offer.type, sdp: tuneOpus(offer.sdp) });
+        this.socket.emit('rtc', { to: id, data: { type: 'offer', sdp: peer.pc.localDescription, restart: true } });
+      } catch { this.closePeer(id); setTimeout(() => this.reconcile(this.roomPlayers), 1000); }
+    } else this.socket.emit('rtc', { to: id, data: { type: 'restart' } });
   }
 
   async onSignal(from, data) {
     if (!this.enabled || !data) return;
     let peer = this.peers.get(from);
+    if (data.type === 'restart') { if (peer && this.myId < from) this.restart(from); return; }
     if (data.type === 'offer') {
-      if (peer) this.closePeer(from);
-      peer = this.createPeer(from);
+      // An ICE restart keeps the call (and its audio nodes); a new offer replaces it.
+      if (peer && !data.restart) this.closePeer(from);
+      if (!peer || !data.restart) peer = this.createPeer(from);
       await peer.pc.setRemoteDescription(data.sdp);
       await this.flushIce(peer);
       const answer = await peer.pc.createAnswer();
-      await peer.pc.setLocalDescription(answer);
+      await peer.pc.setLocalDescription({ type: answer.type, sdp: tuneOpus(answer.sdp) });
       this.socket.emit('rtc', { to: from, data: { type: 'answer', sdp: peer.pc.localDescription } });
     } else if (data.type === 'answer' && peer) {
       await peer.pc.setRemoteDescription(data.sdp);
@@ -157,7 +212,7 @@ export class Voice {
 
     const src = this.ctx.createMediaStreamSource(stream);
     const panner = this.ctx.createPanner();
-    panner.panningModel = 'HRTF';
+    panner.panningModel = 'equalpower'; // switched to HRTF while they're close (update())
     panner.distanceModel = 'linear';
     panner.refDistance = 1.2;
     panner.maxDistance = 16;
@@ -176,6 +231,7 @@ export class Voice {
     if (!peer) return;
     try { peer.pc.close(); } catch { /* ignore */ }
     if (peer.source) peer.source.disconnect();
+    clearTimeout(peer.restartTimer);
     if (peer.panner) peer.panner.disconnect();
     if (peer.audioEl) peer.audioEl.srcObject = null;
     this.world.setSpeaking(id, false);
@@ -185,17 +241,29 @@ export class Voice {
   /** Every frame: move each voice to its avatar's head. */
   update() {
     if (!this.ctx || !this.enabled) return;
+    const now = performance.now();
+    if (now - (this.lastUpdate || 0) < 33) return; // 30 times a second is plenty
+    this.lastUpdate = now;
+    const me = this.world.getHeadPosition(this.myId);
     this.peers.forEach((peer, id) => {
       if (!peer.panner) return;
       const head = this.world.getHeadPosition(id);
-      if (head) audio.setPosition(peer.panner, head, 0.05);
+      if (!head) return;
+      audio.setPosition(peer.panner, head, 0.05);
+      // Full 3D only for voices near you (HRTF is the expensive part of the audio graph).
+      if (me) {
+        const d = me.distanceTo(head);
+        const model = d < HRTF_NEAR ? 'HRTF' : d > HRTF_FAR ? 'equalpower' : peer.panner.panningModel;
+        if (peer.panner.panningModel !== model) peer.panner.panningModel = model;
+      }
     });
   }
 
   measure() {
     const level = (an) => {
       if (!an) return 0;
-      const buf = new Float32Array(an.fftSize);
+      if (!this.meterBuf || this.meterBuf.length !== an.fftSize) this.meterBuf = new Float32Array(an.fftSize);
+      const buf = this.meterBuf; // reused: no garbage 8 times a second per player
       an.getFloatTimeDomainData(buf);
       let sum = 0;
       for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];

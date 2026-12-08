@@ -63,7 +63,6 @@ export class OkeyTable {
     this.root.position.copy(this.center);
     scene.add(this.root);
     this.tiles = new Map();   // tile id -> mesh (tiles we can see the face of)
-    this.backs = [];          // anonymous tiles: other racks + the pile
     this.temps = [];          // tiles flying for an animation
     this.tweens = [];
     this.state = null;
@@ -83,11 +82,14 @@ export class OkeyTable {
 
   build() {
     const r = this.root;
+    this.statics = new THREE.Group(); // merged by world.js (perf.mergeStatic)
+    r.add(this.statics);
+    const st = this.statics;
     const wood = new THREE.MeshStandardMaterial({ map: TX.darkWood([2, 2]), roughness: 0.4 });
     const frame = new THREE.Mesh(new RoundedBoxGeometry(HALF * 2 + 0.12, 0.07, HALF * 2 + 0.12, 3, 0.02), wood);
     frame.position.y = OKEY_TOP - 0.035;
     frame.castShadow = frame.receiveShadow = true;
-    r.add(frame);
+    st.add(frame);
     this.feltMat = new THREE.MeshStandardMaterial({ map: TX.fabric('#1f6b35', [2, 2]), roughness: 1 });
     const felt = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2 - 0.02, HALF * 2 - 0.02), this.feltMat);
     felt.rotation.x = -Math.PI / 2;
@@ -98,7 +100,7 @@ export class OkeyTable {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, OKEY_TOP - 0.07, 0.07), wood);
       leg.position.set(x * (HALF - 0.02), (OKEY_TOP - 0.07) / 2, z * (HALF - 0.02));
       leg.castShadow = true;
-      r.add(leg);
+      st.add(leg);
     });
     // Club chairs
     const leather = new THREE.MeshStandardMaterial({ map: TX.leather('#4a2617'), roughness: 0.45 });
@@ -112,7 +114,7 @@ export class OkeyTable {
       [[-0.25, -0.22], [0.25, -0.22], [-0.25, 0.25], [0.25, 0.25]].forEach(([x, z]) => { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.02, 0.4, 8), wood); l.position.set(x, 0.2, z); g.add(l); });
       g.position.set(s.x - this.center.x, 0, s.z - this.center.z);
       g.rotation.y = s.yaw;
-      r.add(g);
+      st.add(g);
     });
     // Racks
     this.racks = this.dirs.map((d, k) => {
@@ -138,7 +140,7 @@ export class OkeyTable {
     bulb.position.y = 2.68;
     const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 1.8, 6), new THREE.MeshStandardMaterial({ color: '#222' }));
     cord.position.y = 2.87 + 0.9;
-    r.add(shade, bulb, cord);
+    st.add(shade, bulb, cord);
     const spot = new THREE.SpotLight('#ffe2b0', 7, 6, 0.95, 0.85, 1.6);
     spot.position.set(this.center.x, 2.66, this.center.z);
     spot.target.position.set(this.center.x, 0, this.center.z);
@@ -277,7 +279,7 @@ export class OkeyTable {
       if (ev.t === 'discard') source.set(ev.tile, { seat: ev.seat });
       if (ev.t === 'draw' && ev.seat === this.mySeat) source.set('mine', ev.from === 'left' ? 'left' : 'pile');
     });
-    let backsNeeded = [];
+    const backsNeeded = [];
     const tiltTarget = [0, 0, 0, 0];
     if (r) {
       const result = r.result;
@@ -357,16 +359,28 @@ export class OkeyTable {
       this.tiles.delete(id);
       this.tweens = this.tweens.filter((t) => t.obj !== m);
     });
-    // Anonymous backs: reuse meshes.
-    while (this.backs.length < backsNeeded.length) this.backs.push(this.makeTile(null));
-    this.backs.forEach((m, i) => {
+    // Anonymous backs (the pile, other players' racks): one instanced draw call for all of them.
+    if (!this.backInst) {
+      this.backInst = new THREE.InstancedMesh(this.geo, this.backMat, R.TILE_COUNT + 8);
+      this.backInst.frustumCulled = false;
+      this.backInst.castShadow = false;
+      this.backInst.receiveShadow = true;
+      this.root.add(this.backInst);
+    }
+    this.root.updateMatrixWorld(true);
+    const rootInv = new THREE.Matrix4().copy(this.root.matrixWorld).invert();
+    const m = new THREE.Matrix4();
+    const pm = new THREE.Matrix4();
+    const one = new THREE.Vector3(1, 1, 1);
+    const n = Math.min(backsNeeded.length, R.TILE_COUNT + 8);
+    for (let i = 0; i < n; i++) {
       const spot = backsNeeded[i];
-      if (!spot) { if (m.parent) m.parent.remove(m); return; }
-      if (m.parent !== spot.parent) { if (m.parent) m.parent.remove(m); spot.parent.add(m); }
-      m.position.copy(spot.pos);
-      m.quaternion.copy(spot.quat);
-    });
-    backsNeeded = null;
+      m.compose(spot.pos, spot.quat, one);
+      if (spot.parent !== this.root) m.premultiply(pm.multiplyMatrices(rootInv, spot.parent.matrixWorld));
+      this.backInst.setMatrixAt(i, m);
+    }
+    this.backInst.count = n;
+    this.backInst.instanceMatrix.needsUpdate = true;
   }
 
   update(now, dt = 1 / 60) {

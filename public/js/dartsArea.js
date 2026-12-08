@@ -161,10 +161,11 @@ export class DartsArea {
     this.face.receiveShadow = true;
     r.add(this.face);
     // Board light
-    const lamp = new THREE.SpotLight('#fff4df', 3.2, 4, 0.6, 0.7, 1.5);
-    lamp.position.set(WALL_X - 0.55, by + 0.75, bz);
-    lamp.target.position.set(FACE_X, by, bz);
-    r.add(lamp, lamp.target);
+    // The board lamp is faked with a little self-light on the face (a real light costs every pixel).
+    this.face.material.emissive = new THREE.Color('#ffffff');
+    this.face.material.emissiveMap = this.face.material.map;
+    this.face.material.emissiveIntensity = 0.32;
+    const lamp = { position: new THREE.Vector3(WALL_X - 0.55, by + 0.75, bz) };
     const hood = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.09, 0.08, 16, 1, true), new THREE.MeshStandardMaterial({ color: '#222', roughness: 0.4, metalness: 0.6, side: THREE.DoubleSide }));
     hood.position.copy(lamp.position);
     hood.rotation.z = -0.9;
