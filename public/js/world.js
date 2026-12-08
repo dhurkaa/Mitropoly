@@ -49,6 +49,7 @@ const BARTENDER = {
 };
 const RUN = 6;
 const RADIUS = 0.3;
+const SPAWN = { z: 4.6, rx: 1.6, rz: 0.6 }; // ring players appear on, in front of the couch (z 6.05-7.15)
 const SIT_RANGE = 1.4;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -293,8 +294,7 @@ export class World {
         const avatar = new Avatar(p.avatar, { name: p.name });
         this.scene.add(avatar.group);
         this.attachSounds(avatar);
-        const a = Math.random() * Math.PI * 2;
-        const sp = { x: Math.cos(a) * 2, z: 6.5 + Math.sin(a) * 1.2 };
+        const sp = this.spawnPoint();
         avatar.group.position.set(sp.x, 0, sp.z);
         e = { avatar, target: { x: sp.x, y: 0, z: sp.z, ry: 0, rx: 0 }, table: null, seat: null, fresh: true };
         this.players.set(p.id, e);
@@ -1760,12 +1760,41 @@ export class World {
     }
   }
 
+  /** Can a player stand here without touching a wall or furniture? */
+  canStand(x, z) { return this.overlap(x, z) === 0; }
+
+  /** How deep a player at (x, z) is stuck in walls and furniture (0 = free). */
+  overlap(x, z) {
+    let d = Math.max(0, Math.abs(x) - (ROOM.halfX - RADIUS)) + Math.max(0, Math.abs(z) - (ROOM.halfZ - RADIUS));
+    this.colliders.forEach((c) => {
+      const pen = Math.min(x - (c.minX - RADIUS), c.maxX + RADIUS - x, z - (c.minZ - RADIUS), c.maxZ + RADIUS - z);
+      if (pen > 0) d += pen;
+    });
+    return d;
+  }
+
+  /** Where you appear when you walk in: open floor in front of the lounge, never inside the couch or a table. */
+  spawnPoint() {
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const p = { x: Math.cos(a) * SPAWN.rx, z: SPAWN.z + Math.sin(a) * SPAWN.rz };
+      if (this.canStand(p.x, p.z)) return p;
+    }
+    // Crowded or the furniture moved: search outward from the middle of the room for any free spot.
+    for (let r = 0; r < 10; r += 0.25) {
+      for (let k = 0; k < 16; k++) {
+        const p = { x: Math.cos((k / 16) * Math.PI * 2) * r, z: SPAWN.z + Math.sin((k / 16) * Math.PI * 2) * r };
+        if (this.canStand(p.x, p.z)) return p;
+      }
+    }
+    return { x: 0, z: SPAWN.z };
+  }
+
   moveWithCollision(dx, dz) {
     const me = this.me;
-    const ok = (nx, nz) => {
-      if (Math.abs(nx) > ROOM.halfX - RADIUS || Math.abs(nz) > ROOM.halfZ - RADIUS) return false;
-      return !this.colliders.some((c) => nx > c.minX - RADIUS && nx < c.maxX + RADIUS && nz > c.minZ - RADIUS && nz < c.maxZ + RADIUS);
-    };
+    // A step is fine if it lands on free floor, or (if you are already caught in something) gets you less stuck,
+    // so a bad spawn or standing up into a chair never freezes you in place.
+    const ok = (nx, nz) => this.canStand(nx, nz) || this.overlap(nx, nz) < this.overlap(me.x, me.z);
     if (ok(me.x + dx, me.z)) me.x += dx;
     if (ok(me.x, me.z + dz)) me.z += dz;
   }
