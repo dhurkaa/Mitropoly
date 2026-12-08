@@ -1,5 +1,5 @@
 'use strict';
-/* Darts: marks for every ring, 301/501 in/out options, Cricket and Cricket-Style 21 (incl. personal bests saved with the profile). */
+/* Darts: marks for every ring, 301/501 in/out options, Standard Cricket and 21 (incl. tiebreakers and personal bests saved with the profile). */
 const assert = require('assert');
 const D = require('../server/game/dartsBoard');
 const { DartsGame } = require('../server/game/darts');
@@ -42,7 +42,7 @@ function game(opts, ids, extra = {}) {
   assert.strictEqual(D.marksOf({ ...D.scoreAt(0, 0.1), where: 'floor' }), 0, 'on the floor = no marks');
   assert.strictEqual(D.markNote(D.resolveThrow(at(20, 'T'), still)), 'T20 – 3 marks');
   assert.strictEqual(D.markNote(D.resolveThrow(at(17, 'D'), still)), 'D17 – 2 marks');
-  assert.strictEqual(D.markNote(D.resolveThrow(BULL, still)), 'Bull – 2 marks');
+  assert.strictEqual(D.markNote(D.resolveThrow(BULL, still)), 'Inner bull – 2 marks');
   assert.strictEqual(D.markNote(D.resolveThrow(OUTER, still)), 'Outer bull – 1 mark');
   assert.strictEqual(D.markNote(D.resolveThrow(WALL, still)), 'Miss');
   assert.strictEqual(D.markNote(D.resolveThrow(at(5), still), false), '5 – no marks');
@@ -87,7 +87,8 @@ function game(opts, ids, extra = {}) {
     const { g, throwAs, pull, snap } = game({ mode: 'cricket', format: '1v1' }, ['a', 'b']);
     const A = g.game.sides[0];
     const B = g.game.sides[1];
-    assert.strictEqual(snap().roundLimit, 20, 'default round limit: 20');
+    assert.strictEqual(snap().roundLimit, 0, 'round limit: off by default');
+    assert.strictEqual(snap().title, 'Standard Cricket · 1v1');
     // Closing with mixed darts: S20 + D20 = 3 marks, no points.
     let d = throwAs('a', at(20, 'S'));
     assert.strictEqual(d.note, '20 – 1 mark');
@@ -154,15 +155,15 @@ function game(opts, ids, extra = {}) {
     assert.strictEqual(g.game.winner, 'a', 'level on points is enough');
   }
   {
-    // Round limit: after the last round, most points wins; level → most closed targets.
+    // Round limit: after the last round, most points wins; level → most marks.
     const { g, throwAs, pull } = game({ mode: 'cricket', format: '1v1', rounds: 2 }, ['a', 'b']);
     const [A, B] = g.game.sides;
     for (let r = 0; r < 2; r++) {
-      ['a', 'b'].forEach((id) => { for (let k = 0; k < 3; k++) throwAs(id, WALL); if (g.game.state === 'playing') pull(); });
-      if (r === 0) { A.points = 30; B.points = 30; A.marks[20] = 3; }
+      ['a', 'b'].forEach((id) => { for (let k = 0; k < 3; k++) throwAs(id, r === 0 && id === 'b' && k < 2 ? at(17) : WALL); if (g.game.state === 'playing') pull(); });
+      if (r === 0) { A.points = 30; B.points = 30; }
     }
     assert.strictEqual(g.game.state, 'over', 'game over after the last round');
-    assert.strictEqual(g.game.winner, 'a', 'level on points: more closed targets wins');
+    assert.strictEqual(g.game.winner, 'b', 'level on points: more marks wins');
   }
   {
     const { g, throwAs, pull } = game({ mode: 'cricket', format: 'ffa', rounds: 1 }, ['a', 'b', 'c']);
@@ -227,88 +228,143 @@ function game(opts, ids, extra = {}) {
     assert(!h.act('a', 'a', 'start').ok, '1v1 needs 2 players');
   }
 
-  // ======================= Cricket-Style 21 =======================
+  // ======================= 21 (Twenty One) =======================
+  /** Throw a whole round for everyone: plans[id] = three inputs. */
+  const round21 = (g, throwAs, pull, plans) => {
+    for (let k = 0; k < g.game.players.length && g.game.state === 'playing' && !g.game.tiebreak; k++) {
+      const id = g.snapshot().game.turn;
+      (plans[id] || [WALL, WALL, WALL]).forEach((input) => throwAs(id, input));
+      if (g.game.pullUntil) pull();
+    }
+  };
   {
-    const { g, throwAs, pull, snap } = game({ mode: 'c21', style: 'solo' }, ['s']);
+    const { g, throwAs, pull, snap } = game({ mode: '21', style: 'solo' }, ['s']);
     const p = g.game.players[0];
     assert(!g.act('t', 't', 'join').ok, 'solo practice is one player');
-    assert.strictEqual(snap().tip, 'Target: 20 (3 marks left)');
-    // Only the current target counts; hits on later targets are ignored.
+    assert.strictEqual(snap().title, '21 · solo practice · points');
+    assert.strictEqual(snap().target, 20);
+    assert.strictEqual(snap().tip, 'Round 1 – Target: 20 (dart 1 of 3)');
+    // Only the round's target counts.
     let d = throwAs('s', at(19, 'T'));
     assert.strictEqual(d.marks, 0);
     assert.strictEqual(d.note, 'T19 – no marks');
-    assert.strictEqual(p.left, 21);
+    assert.strictEqual(snap().tip, 'Round 1 – Target: 20 (dart 2 of 3)');
     d = throwAs('s', at(20, 'D'));
-    assert.strictEqual(p.left, 19);
-    assert.strictEqual(snap().tip, 'Target: 20 (1 mark left)');
-    // Extra marks don't carry over: T20 with 1 needed only completes 20.
+    assert.strictEqual(d.marks, 2);
+    // Marks above 3 still count.
     d = throwAs('s', at(20, 'T'));
-    assert.strictEqual(d.marks, 1);
+    assert.strictEqual(d.marks, 3);
+    assert.strictEqual(d.note, 'T20 – 3 marks (+2)');
     assert.strictEqual(d.completed, 20);
-    assert.deepStrictEqual(p.c21, [3, 0, 0, 0, 0, 0, 0]);
-    assert.strictEqual(p.left, 18);
+    assert.deepStrictEqual(p.r21, [5, 0, 0, 0, 0, 0, 0]);
+    assert.strictEqual(g.game.darts.length, 3);
+    assert(!g.act('s', 's', 'throw', at(20)).ok, 'exactly 3 darts a round');
     pull();
-    // The next target starts with the very next dart (here a new turn; same turn below).
-    p.c21 = [3, 2, 0, 0, 0, 0, 0]; p.left = 16;
-    throwAs('s', at(19, 'S'));
-    throwAs('s', at(18, 'T'));
-    assert.deepStrictEqual(p.c21, [3, 3, 3, 0, 0, 0, 0], '19 done, then 18 in the same turn');
-    assert.strictEqual(p.left, 12);
-    assert.strictEqual(snap().tip, 'Target: 17 (3 marks left)');
-    throwAs('s', WALL);
-    pull();
-    // The countdown only reaches 0 after the bull.
-    p.c21 = [3, 3, 3, 3, 3, 2, 0]; p.left = 4;
-    throwAs('s', at(15, 'T'));
-    assert.strictEqual(p.left, 3);
-    assert.strictEqual(g.game.state, 'playing');
-    throwAs('s', at(20, 'T'));
-    assert.strictEqual(p.left, 3, '20 again is not the bull');
-    throwAs('s', BULL);
-    assert.strictEqual(p.left, 1, 'inner bull = 2 marks');
-    assert.strictEqual(g.game.state, 'playing');
-    pull();
-    throwAs('s', OUTER);
-    assert.strictEqual(p.left, 0);
+    assert.strictEqual(snap().target, 19, 'next round, next target');
+    // Exactly 3 darts per round, 7 rounds: then it's over.
+    round21(g, throwAs, pull, { s: [at(19), at(19), at(19)] });
+    round21(g, throwAs, pull, { s: [at(18, 'T'), at(18, 'T'), at(18, 'T')] }); // 9 marks in one round
+    round21(g, throwAs, pull, { s: [at(17), WALL, at(20, 'T')] });
+    round21(g, throwAs, pull, { s: [at(16, 'D'), at(16), WALL] });
+    round21(g, throwAs, pull, { s: [at(15, 'T'), WALL, WALL] });
+    assert.strictEqual(snap().target, 25);
+    assert.strictEqual(snap().tip, 'Round 7 – Target: Bull (dart 1 of 3)');
+    round21(g, throwAs, pull, { s: [BULL, OUTER, WALL] });
     assert.strictEqual(g.game.state, 'over');
-    assert.strictEqual(g.game.winner, 's');
-    assert.strictEqual(g.snapshot().game.players[0].best, 10, 'personal best: fewest darts');
-    assert.strictEqual(g.snapshot().game.players[0].hits[20].darts, 3);
-    assert.strictEqual(g.snapshot().game.players[0].hits[20].hits, 2);
+    assert.deepStrictEqual(p.r21, [5, 3, 9, 1, 3, 3, 3]);
+    // Points: 5×20 + 3×19 + 9×18 + 1×17 + 3×16 + 3×15 + 3×25 = 504.
+    assert.strictEqual(p.total, 504);
+    assert.strictEqual(snap().players[0].full, false, '17 had only 1 mark: no 21 ✓');
+    assert.strictEqual(g.game.result, '504 points');
+    assert.strictEqual(snap().players[0].best, 504, 'personal best: highest total');
+    assert.strictEqual(snap().players[0].hits[18].darts, 3);
+    assert.strictEqual(snap().players[0].hits[18].hits, 3);
+    assert.strictEqual(snap().players[0].hits[17].hits, 1, 'the T20 in the 17 round was no hit');
+    assert.strictEqual(snap().players[0].darts, 21);
   }
   {
-    // Race: players who finish in the same round all finish it; fewest darts wins.
-    const { g, throwAs, pull } = game({ mode: 'c21', style: 'race' }, ['x', 'y', 'z']);
-    const [x, y] = g.game.players;
-    [x, y].forEach((p) => { p.c21 = [3, 3, 3, 3, 3, 3, 1]; p.left = 2; });
-    x.thrown = 30; y.thrown = 27;
-    throwAs('x', BULL);
-    assert.strictEqual(x.finished, 31);
-    assert.strictEqual(g.game.state, 'playing', 'the round is played out');
-    assert(g.game.pullUntil, 'a finish ends the turn');
-    pull();
-    throwAs('y', WALL);
-    throwAs('y', BULL);
-    assert.strictEqual(y.finished, 29);
-    pull();
-    for (let k = 0; k < 3; k++) throwAs('z', at(20));
-    assert.strictEqual(g.game.state, 'over');
-    assert.strictEqual(g.game.winner, 'y', 'fewest darts wins');
+    // Marks only, and the "21 ✓" achievement.
+    const { g, throwAs, pull, snap } = game({ mode: '21', style: 'solo', scoring: 'marks' }, ['s']);
+    for (const t of D.CRICKET) round21(g, throwAs, pull, { s: [at(t, t === 25 ? 'S' : 'T'), t === 25 ? OUTER : WALL, t === 25 ? OUTER : WALL] });
+    const p = g.game.players[0];
+    assert.deepStrictEqual(p.r21, [3, 3, 3, 3, 3, 3, 3]);
+    assert.strictEqual(p.total, 21, 'marks only: the number of marks');
+    assert.strictEqual(snap().players[0].full, true);
+    assert.strictEqual(g.game.result, '21 marks · 21 ✓');
+    assert(g.events.some((e) => e.t === 'full21'));
   }
   {
-    const { g, throwAs, pull } = game({ mode: 'c21', style: 'race' }, ['x', 'y']);
-    const [x, y] = g.game.players;
-    [x, y].forEach((p) => { p.c21 = [3, 3, 3, 3, 3, 3, 1]; p.left = 2; p.thrown = 9; });
-    throwAs('x', BULL);
+    // Head-to-head: a coin flip picks the first thrower; highest total wins.
+    const { g, throwAs, pull, snap } = game({ mode: '21', style: 'h2h' }, ['x', 'y']);
+    assert(snap().coin && ['x', 'y'].includes(snap().coin.first));
+    assert.strictEqual(snap().turn, snap().coin.first, 'the coin flip winner throws first');
+    assert(g.events.some((e) => e.t === 'coin'));
+    const order = [];
+    for (let r = 0; r < 7; r++) {
+      for (let k = 0; k < 2; k++) {
+        const id = snap().turn;
+        order.push(id);
+        [0, 1, 2].forEach(() => throwAs(id, id === 'x' ? at(D.CRICKET[r]) : WALL));
+        if (g.game.pullUntil) pull();
+      }
+    }
+    assert.strictEqual(order.length, 14, 'every player throws once a round, seven rounds');
+    assert.strictEqual(g.game.winner, 'x');
+    assert.strictEqual(g.game.players.find((p) => p.id === 'x').total, 3 * (20 + 19 + 18 + 17 + 16 + 15 + 25));
+  }
+  {
+    // Tiebreak, closest to the bull: one dart each, the server measures the distance.
+    const { g, throwAs, pull, snap } = game({ mode: '21', style: 'h2h' }, ['x', 'y']);
+    for (let r = 0; r < 7; r++) round21(g, throwAs, pull, {});
+    assert.strictEqual(g.game.state, 'playing', 'level: no winner yet');
+    assert(snap().tiebreak, 'a tiebreak starts');
+    assert.strictEqual(snap().tip, 'Tiebreak – closest to the bull (1 dart)');
+    const first = snap().turn;
+    const second = first === 'x' ? 'y' : 'x';
+    let d = throwAs(first, at(20, 'S'));
+    assert(d.dist > 0 && /mm from the bull/.test(d.note));
+    assert(g.game.pullUntil, 'one dart per tiebreak turn');
     pull();
-    throwAs('y', BULL);
-    assert.deepStrictEqual(g.game.winners, ['x', 'y'], 'same darts: a shared win');
-    assert(/shared/.test(g.game.result));
+    assert.strictEqual(snap().turn, second);
+    d = throwAs(second, OUTER);
+    assert.strictEqual(g.game.winner, second, 'closest to the bull wins');
+    assert.strictEqual(snap().tiebreak.throws.length, 2, 'the distances stay on the board');
+    assert(/closest to the bull/.test(g.game.result));
+  }
+  {
+    // Exactly level in the tiebreak: those players throw again.
+    const { g, throwAs, pull, snap } = game({ mode: '21', style: 'h2h' }, ['x', 'y']);
+    for (let r = 0; r < 7; r++) round21(g, throwAs, pull, {});
+    pull();
+    throwAs(snap().turn, BULL); pull();
+    throwAs(snap().turn, BULL);
+    assert.strictEqual(g.game.state, 'playing', 'same distance: another round');
+    assert.strictEqual(snap().tiebreak.round, 2);
+    pull();
+    const a = snap().turn;
+    throwAs(a, BULL); pull();
+    throwAs(snap().turn, WALL);
+    assert.strictEqual(g.game.winner, a);
+  }
+  {
+    // Tiebreak, first to hit the bull: turn after turn until someone does.
+    const { g, throwAs, pull, snap } = game({ mode: '21', style: 'h2h', tiebreak: 'firstBull' }, ['x', 'y', 'z']);
+    for (let r = 0; r < 7; r++) round21(g, throwAs, pull, { [g.game.players[2].id]: [WALL, WALL, WALL] });
+    // all three level on 0
+    pull();
+    assert.strictEqual(snap().tip, 'Tiebreak – hit the bull (1 dart)');
+    const order = [];
+    for (let k = 0; k < 4; k++) { const id = snap().turn; order.push(id); throwAs(id, at(20)); pull(); }
+    assert.deepStrictEqual(order.slice(3), order.slice(0, 1), 'round after round, same order');
+    const id = snap().turn;
+    throwAs(id, OUTER);
+    assert.strictEqual(g.game.winner, id, 'any bull wins it');
+    assert(/first bull/.test(g.game.result));
   }
   {
     const h = new DartsGame({ rng: still });
-    ok(h.act('x', 'x', 'create', { mode: 'c21', style: 'race' }));
-    assert(!h.act('x', 'x', 'start').ok, 'a race needs 2 players');
+    ok(h.act('x', 'x', 'create', { mode: '21', style: 'h2h' }));
+    assert(!h.act('x', 'x', 'start').ok, 'head-to-head needs 2 players');
   }
 
   // ======================= personal bests saved with the profile =======================
@@ -319,21 +375,27 @@ function game(opts, ids, extra = {}) {
     const clock = { t: 1e12 };
     let room = makeRoom(manager, {}, clock);
     join(room, 'solo_00001', 'Solo');
-    const playSolo = async (r, best) => {
+    const playSolo = async (r, trebles, scoring = 'points') => {
       r.darts.rng = still;
-      await r.dartsAct('solo_00001', 'create', { mode: 'c21', style: 'solo' });
+      await r.dartsAct('solo_00001', 'create', { mode: '21', style: 'solo', scoring });
       await r.dartsAct('solo_00001', 'start');
-      const p = r.darts.game.players[0];
-      p.c21 = [3, 3, 3, 3, 3, 3, 1]; p.left = 2; p.thrown = best - 1;
-      await r.dartsAct('solo_00001', 'throw', BULL);
+      // Ana stands at the line in these tests; throw straight through the engine.
+      for (const t of D.CRICKET) {
+        for (let k = 0; k < 3; k++) ok(r.darts.act('solo_00001', 'Solo', 'throw', k < trebles ? at(t, t === 25 ? 'D' : 'T') : WALL));
+        if (r.darts.game.pullUntil) { clock.t += 3000; r.darts.tick(); }
+      }
       assert.strictEqual(r.darts.game.state, 'over');
+      return r.darts.game.players[0].total;
     };
-    await playSolo(room, 40);
-    assert.strictEqual(store.peek('solo_00001').darts21Best, 40);
-    await playSolo(room, 45);
-    assert.strictEqual(store.peek('solo_00001').darts21Best, 40, 'a worse run keeps the best');
-    await playSolo(room, 33);
-    assert.strictEqual(store.peek('solo_00001').darts21Best, 33);
+    const one = await playSolo(room, 1);
+    assert.strictEqual(store.peek('solo_00001').darts21Points, one);
+    await playSolo(room, 0);
+    assert.strictEqual(store.peek('solo_00001').darts21Points, one, 'a worse run keeps the best');
+    const two = await playSolo(room, 2);
+    assert.strictEqual(store.peek('solo_00001').darts21Points, two);
+    const marks = await playSolo(room, 1, 'marks');
+    assert.strictEqual(store.peek('solo_00001').darts21Marks, marks, 'marks and points have their own bests');
+    assert.strictEqual(store.peek('solo_00001').darts21Points, two);
     await store.flush();
     // Restart: the best is still there.
     store = await makeStore(file);
@@ -341,11 +403,11 @@ function game(opts, ids, extra = {}) {
     room = makeRoom(manager, {}, clock);
     join(room, 'solo_00001', 'Solo');
     await room.loadWallet('solo_00001');
-    await room.dartsAct('solo_00001', 'create', { mode: 'c21', style: 'solo' });
-    assert.strictEqual(room.darts.snapshot().game.players[0].best, 33, 'reloaded with the profile');
+    await room.dartsAct('solo_00001', 'create', { mode: '21', style: 'solo' });
+    assert.strictEqual(room.darts.snapshot().game.players[0].best, two, 'reloaded with the profile');
   }
 
-  console.log('OK: darts marks (every ring), 301/501 in/out, Cricket (closing, points, overflow, dead targets, winning, round limit, 2v2 order, FFA), Cricket-Style 21 (order, no carry-over, countdown, race tiebreaks, personal bests saved + reloaded).');
+  console.log('OK: darts marks (every ring), 301/501 in/out, Standard Cricket (closing, points, overflow, dead targets, winning, round limit, 2v2 order, FFA), 21 (3 darts a round, round target only, marks over 3, points and marks totals, 21 ✓, coin flip, both tiebreakers, personal bests saved + reloaded).');
 })().catch((e) => { console.error(e); process.exit(1); });
 
 function TARGETS() { return D.CRICKET; }

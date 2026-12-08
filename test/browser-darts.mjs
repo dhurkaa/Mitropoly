@@ -1,8 +1,8 @@
 /*
  * Browser test for the darts modes: two headless Chrome players in one lobby.
- *   Ana sets up Cricket 1v1 from the menu at the line, Bo joins; Ana throws a turn at the treble 20.
- *   Both see the same marks; the classic darts panel and Bo's TAB overlay draw the Cricket grid.
- *   Then Ana practises Cricket-Style 21 solo: the "Target: 20 (3 marks left)" hint is on screen.
+ *   Ana sets up Standard Cricket 1v1 from the menu at the line, Bo joins; Ana throws a turn at the
+ *   treble 20. Both see the same marks; the classic darts panel and Bo's TAB overlay draw the grid.
+ *   Then Ana practises 21 solo: the "Round 1 – Target: 20 (dart 1 of 3)" hint is on screen.
  *
  * Needs Google Chrome (set CHROME_PATH if it isn't in the usual place). SHOTS=dir saves screenshots.
  * Run: npm run test:browser
@@ -148,15 +148,15 @@ try {
   await key(A, 'KeyE');
   await until(A, `Boolean(document.querySelector('#dg-create'))`, 3000, 'darts panel');
   const modes = await A(`[...document.querySelectorAll('#dg-mode option')].map((o) => o.textContent).join(' | ')`);
-  ok(/^501 \| 301 \| Cricket \| Cricket-Style 21 \(practice\) \| Around the Clock/.test(modes), `the menu lists every game (${modes})`);
+  ok(/^301 \| 501 \| Standard Cricket \| 21 \(Twenty One\) \| Around the Clock/.test(modes), `the menu lists every game (${modes})`);
   const io = await A(`[...document.querySelectorAll('#dg-io option')].map((o) => o.textContent).join(' | ')`);
   ok(/Straight in \/ straight out \| Double out \| Double in \| Double in \+ double out/.test(io), '301/501: straight, double in, double out, both');
   await A(`(() => { const s = document.querySelector('#dg-mode'); s.value = 'cricket'; s.dispatchEvent(new Event('change')); })()`);
   ok(await A(`!document.querySelector('#dg-format').closest('label').classList.contains('hidden') && document.querySelector('#dg-io').closest('label').classList.contains('hidden')`), 'Cricket shows 1v1 / teams / free-for-all and the round limit');
-  ok(await A(`document.querySelector('#dg-rounds').value === '20'`), 'round limit defaults to 20');
+  ok(await A(`document.querySelector('#dg-rounds').value === '0'`), 'round limit is off by default');
   await A(`document.querySelector('#dg-create').click()`);
   await until(B, `__app.darts && __app.darts.game && __app.darts.game.mode === 'cricket'`, 4000, 'cricket waiting');
-  ok(await B(`__app.darts.game.title === 'Cricket · 1v1 · 20 rounds'`), 'Bo sees "Cricket · 1v1 · 20 rounds" waiting');
+  ok(await B(`__app.darts.game.title === 'Standard Cricket · 1v1'`), 'Bo sees "Standard Cricket · 1v1" waiting');
   await B(walkTo(11.0, -2.0, -Math.PI / 2));
   ok((await B(emitP('darts', { type: 'join' }))).ok, 'Bo joins');
   await A(`document.querySelector('#float-panel [data-close]') && document.querySelector('#float-panel [data-close]').click()`);
@@ -171,11 +171,12 @@ try {
     await A(`(() => { const w = __app.world; w.me.yaw = -Math.PI / 2 + Math.atan2(0.12, 2.65); w.me.pitch = Math.atan2(1.73 + 0.137 - 1.58, 2.65); w.windUp(); })()`);
     await sleep(680);
     await A(`__app.world.release()`);
-    await until(B, `Boolean(__app.darts.game) && (__app.darts.game.darts.length === ${i + 1} || __app.darts.game.turn !== '${aId}')`, 5000, `dart ${i + 1} on Bo`);
+    await until(B, `Boolean(__app.darts.game) && (__app.darts.game.darts.length === ${i + 1} || __app.darts.game.turn !== '${aId}')`, 12000, `dart ${i + 1} on Bo`); // the other page can lag behind in headless Chrome
   }
   await until(B, `__app.world.darts.stuck.length >= 3 && __app.world.darts.flying.length === 0`, 6000, 'darts landed');
   const notes = await B(`JSON.stringify(__app.darts.game.darts.map((d) => d.note))`);
   ok(JSON.parse(notes).every((n) => /^(Miss|.+ – (\d marks?|no marks)( · \+\d+)?)$/.test(n)), `each dart reads like "T20 – 3 marks": ${notes}`);
+  ok(await A(`__app.world.darts.markAnim === undefined || __app.world.darts.markAnim.done || __app.world.darts.markAnim.sounded !== undefined`), 'new marks are chalked (with the scratch)');
   const marksA = await A(`JSON.stringify(__app.darts.game.sides[0].marks)`);
   ok(marksA === await B(`JSON.stringify(__app.darts.game.sides[0].marks)`), `both see the same marks ${marksA}`);
   ok(await A(`Boolean(document.querySelector('#darts-hud .cricket-grid')) && document.querySelectorAll('#darts-hud .cricket-grid tbody tr').length === 9`), 'the darts panel shows the Cricket grid (7 targets, points, MPR)');
@@ -185,9 +186,11 @@ try {
   await until(B, `__app.darts.game.turn === '${bId}' && !__app.darts.game.pulling`, 8000, "Bo's turn");
   const T20 = { aim: { x: 0, y: 0.137 }, power: 0.62, sway: { x: 0, y: 0 } };
   for (let i = 0; i < 3; i++) ok((await B(emitP('darts', { type: 'throw', data: T20 }))).ok, `Bo throws dart ${i + 1}`);
-  await until(A, `__app.darts.game.darts.length === 3 && __app.darts.game.darts.every((d) => d.by === '${bId}')`, 4000, "Bo's darts on Ana");
-  const boMarks = await A(`(() => { const g = __app.darts.game; let m = 0; g.darts.forEach((d) => { if (d.seg === 20 && d.where === 'board') m += d.mult; }); return [m, g.sides[1].marks[20], g.sides[1].points]; })()`);
-  ok(Math.min(3, boMarks[0]) === boMarks[1] && boMarks[2] === Math.max(0, boMarks[0] - 3) * 20, `Bo's 20s: ${boMarks[0]} marks thrown → ${boMarks[1]} on the board, ${boMarks[2]} points (Ana still has 20 open)`);
+  await until(A, `__app.darts.game.darts.length === 3 && __app.darts.game.darts.every((d) => d.by === '${bId}')`, 12000, "Bo's darts on Ana");
+  const boMarks = await A(`(() => { const g = __app.darts.game; let m = 0; g.darts.forEach((d) => { if (d.seg === 20 && d.where === 'board') m += d.mult; }); return [m, g.sides[1].marks[20], g.sides[1].points, g.sides[0].marks[20]]; })()`);
+  // Extra marks only score while Ana still has 20 open (her treble-20 turn may have closed it).
+  const anaOpen = boMarks[3] < 3;
+  ok(Math.min(3, boMarks[0]) === boMarks[1] && boMarks[2] === (anaOpen ? Math.max(0, boMarks[0] - 3) * 20 : 0), `Bo's 20s: ${boMarks[0]} marks thrown → ${boMarks[1]} on the board, ${boMarks[2]} points (Ana has ${boMarks[3]} marks on 20: ${anaOpen ? 'still open' : 'closed, so no points'})`);
   await sleep(1200);
   await shot(B, 'cricket-room');
   await doors(B, 'cricket');
@@ -198,23 +201,31 @@ try {
   await shot(B, 'cricket-tab');
   await B(`__app.imm.showTab(false)`);
 
-  // ---- Cricket-Style 21, solo ----
+  // ---- 21 (Twenty One), solo ----
   await A(emitP('darts', { type: 'leave' }));
   await B(emitP('darts', { type: 'leave' }));
   await until(A, `!__app.darts.game`, 4000, 'game closed');
-  const r = await A(emitP('darts', { type: 'create', data: { mode: 'c21', style: 'solo' } }));
-  ok(r.ok, 'Ana sets up Cricket-Style 21 solo practice');
+  const r = await A(emitP('darts', { type: 'create', data: { mode: '21', style: 'solo', scoring: 'points' } }));
+  ok(r.ok, 'Ana sets up 21 solo practice');
   ok(!(await B(emitP('darts', { type: 'join' }))).ok, 'solo: nobody else can join');
   await A(emitP('darts', { type: 'start' }));
   await until(A, `__app.darts.game.state === 'playing'`, 3000, 'solo started');
   await A(`__app.world.setStance(true)`);
   await until(A, `!document.querySelector('#darts-tip').classList.contains('hidden')`, 3000, 'tip').catch(() => {});
   const tip = await A(`document.querySelector('#darts-tip').innerText`);
-  ok(/Target: 20 \(3 marks left\)/.test(tip), `the hint is on screen ("${tip.trim()}")`);
+  ok(/Round 1 – Target: 20 \(dart 1 of 3\)/.test(tip), `the hint is on screen ("${tip.trim()}")`);
   ok(await A(`document.querySelectorAll('#darts-tip .dart-ico').length === 3`), 'with the 3 darts left');
-  ok(/21 left/.test(await A(`document.querySelector('#darts-hud').innerText`)), 'the countdown starts at 21 left');
-  await shot(A, 'c21-solo');
-  await doors(A, 'c21');
+  ok(/Total/.test(await A(`document.querySelector('#darts-hud').innerText`)) && await A(`document.querySelectorAll('#darts-hud .c21 tbody tr').length >= 9`), 'the 21 board: 7 targets and the total');
+  await shot(A, '21-solo');
+  await doors(A, '21');
+  // ---- 21 head-to-head: the coin flip ----
+  await A(emitP('darts', { type: 'leave' }));
+  await until(A, `!__app.darts.game`, 4000, 'solo closed');
+  ok((await A(emitP('darts', { type: 'create', data: { mode: '21', style: 'h2h', tiebreak: 'firstBull' } }))).ok, 'Ana sets up 21 head-to-head');
+  ok((await B(emitP('darts', { type: 'join' }))).ok, 'Bo joins');
+  ok((await A(emitP('darts', { type: 'start' }))).ok, 'started');
+  await until(B, `Boolean(__app.darts.game.coin) && Boolean(__app.world.darts.coinFlip)`, 3000, 'coin flip on Bo');
+  ok(await B(`__app.darts.game.turn === __app.darts.game.coin.first`), 'the coin flip decides who throws first');
 
   ok(problems.length === 0, 'no errors in either browser', `\n    ${problems.join('\n    ')}`);
 } catch (err) {

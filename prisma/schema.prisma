@@ -26,6 +26,8 @@ model PokerPlayer {
   rebuyReadyAt BigInt   @default(0) // epoch ms: no rebuy before this
   cigarettes   Int      @default(0) // loose, from an opened pack
   packs        Int      @default(0) // unopened packs of 20
-  darts21Best  Int      @default(0) // Cricket-Style 21 personal best: fewest darts (0 = none yet)
+  darts21Best  Int      @default(0) // retired: the old Cricket-Style 21 best (fewest darts), kept so old rows still load
+  darts21Points Int     @default(0) // 21 personal best in points (0 = none yet)
+  darts21Marks  Int     @default(0) // 21 personal best in marks (0 = none yet)
   updatedAt    DateTime @updatedAt
 }

@@ -1,5 +1,5 @@
 {
-  "name": "mitropoly",
+  "name": "mak-pub",
   "version": "1.0.0",
   "description": "3D multiplayer Monopoly and Texas Hold'em room with proximity voice chat",
   "main": "server/index.js",

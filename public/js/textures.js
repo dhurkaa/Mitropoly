@@ -225,18 +225,18 @@ export const POSTERS = [
       [[-190, 560], [190, 560]].forEach(([x, y]) => { g.fillStyle = '#c62828'; g.beginPath(); g.ellipse(W / 2 + x, y, 70, 85, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = '#fff'; g.fillRect(W / 2 + x - 55, y + 70, 110, 30); });
       g.fillStyle = '#111'; g.font = `900 84px ${FONT}`; g.fillText('DHURIM PACOVI', W / 2, 760, W - 60);
       g.font = `italic 600 30px ${FONT}`; g.fillText('"I never lose. I just go bankrupt."', W / 2, 812);
-      g.fillStyle = '#fff'; g.font = `800 36px ${FONT}`; g.fillText('LIVE AT THE MITROPOLY ARENA', W / 2, H - 70);
+      g.fillStyle = '#fff'; g.font = `800 36px ${FONT}`; g.fillText('LIVE AT THE MAK PUB ARENA', W / 2, H - 70);
     },
   },
   {
-    title: 'MITROPOLY',
+    title: 'MAK PUB',
     draw: (g, W, H) => {
       g.fillStyle = '#c62828'; g.fillRect(0, 0, W, H);
       g.fillStyle = '#fff'; g.fillRect(30, 30, W - 60, H - 60);
       g.fillStyle = '#c62828'; g.fillRect(50, 50, W - 100, H - 100);
       g.fillStyle = '#fff'; g.textAlign = 'center';
-      g.font = `900 110px ${FONT}`; g.fillText('MITROPOLY', W / 2, 330, W - 120);
-      g.font = `700 40px ${FONT}`; g.fillText('MITROVICA EDITION', W / 2, 400);
+      g.font = `900 140px ${FONT}`; g.fillText('MAK PUB', W / 2, 330, W - 120);
+      g.font = `700 40px ${FONT}`; g.fillText('MITROVICA · SINCE FOREVER', W / 2, 400);
       caricature(g, W / 2, 640, 1.4, { hood: '#2e7d32', beard: '#eee' });
     },
   },

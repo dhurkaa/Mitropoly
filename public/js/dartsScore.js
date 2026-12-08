@@ -1,9 +1,10 @@
 /**
  * Darts scoreboards as HTML (the TAB overlay and the classic darts panel). The chalkboard on the
  * cabinet doors draws the same thing on a canvas (dartsArea.js).
- *   Cricket: the classic grid, targets down the middle, one column per player/team.
- *   Cricket-Style 21: the seven targets in order, the current one arrowed, and the countdown.
- * Marks: "/" for 1, "X" for 2, a circled X (⊗) for closed.
+ *   Standard Cricket: the classic grid, targets down the middle, one column per player/team.
+ *   21: the seven targets in order with the current round arrowed, marks per round per player
+ *       ("+n" past 3), the running total, and "21 ✓" in gold for 3+ marks on every target.
+ * Marks: "/" for 1, "X" for 2, a circled X (⊗) for 3.
  */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const TARGETS = [20, 19, 18, 17, 16, 15, 25];
@@ -42,28 +43,34 @@ export function cricketHtml(g, me) {
     <div class="cr-mpr muted small">Marks per round: ${players}</div>`;
 }
 
-export function c21Html(g, me) {
+/** One round's marks in 21: "/", "X", "⊗", and "⊗+2" for marks past 3. */
+export const marks21 = (n) => (n > 3 ? `⊗<span class="cr-plus">+${n - 3}</span>` : markGlyph(n));
+
+export function html21(g, me) {
   const ps = g.players;
+  const unit = g.scoring === 'marks' ? 'marks' : 'pts';
+  const nowIdx = g.state === 'playing' && g.target !== null ? TARGETS.indexOf(g.target) : -1;
   const head = ps.map((p) => `<th class="${p.id === g.turn ? 'turn' : ''} ${p.id === me ? 'me' : ''} ${(g.winners || []).includes(p.id) ? 'won' : ''}">${esc(p.name)}</th>`).join('');
-  const rows = TARGETS.map((t, i) => `<tr><th class="cr-num">${tName(t)}</th>${ps.map((p) => `<td class="cr-mark ${p.current === t ? 'now' : ''}">${p.current === t ? '<span class="cr-arrow">➜</span>' : ''}${markGlyph(p.c21[i])}</td>`).join('')}</tr>`).join('');
+  const rows = TARGETS.map((t, i) => `<tr class="${i === nowIdx ? 'now' : ''}"><th class="cr-num">${i === nowIdx ? '<span class="cr-arrow">➜</span>' : ''}${tName(t)}</th>${ps.map((p) => `<td class="cr-mark">${i <= nowIdx || g.state !== 'playing' || g.tiebreak ? marks21(p.r21[i]) : ''}</td>`).join('')}</tr>`).join('');
   const foot = (label, f) => `<tr class="cr-foot"><th class="cr-num muted small">${label}</th>${ps.map((p) => `<td>${f(p)}</td>`).join('')}</tr>`;
   const solo = g.style === 'solo' && ps[0];
+  const tb = g.tiebreak;
   return `<table class="cricket-grid c21">
       <thead><tr><th class="cr-num"></th>${head}</tr></thead>
       <tbody>${rows}
-        ${foot('Left', (p) => `<b>${p.left} left</b>`)}
-        ${foot('Darts', (p) => p.darts)}
+        ${foot('Total', (p) => `<b>${p.total}</b> <span class="muted small">${unit}</span>${p.full ? ' <span class="gold21">21 ✓</span>' : ''}`)}
         ${foot('MPR', (p) => fmtMpr(p.mpr))}
-        ${foot('Best', (p) => (p.best ? `${p.best} darts` : '—'))}
+        ${solo ? foot('Best', (p) => (p.best ? `${p.best} ${unit}` : '—')) : ''}
       </tbody></table>
-    ${solo ? `<div class="cr-mpr muted small">Hit rate: ${TARGETS.map((t) => { const h = solo.hits[t]; return `${tName(t)} ${h.darts ? Math.round((h.hits / h.darts) * 100) : 0}%`; }).join(' · ')} · rounds ${solo.turns}</div>` : ''}`;
+    ${solo ? `<div class="cr-mpr muted small">Hit rate: ${TARGETS.map((t) => { const h = solo.hits[t]; return `${tName(t)} ${h.darts ? Math.round((h.hits / h.darts) * 100) : 0}%`; }).join(' · ')}</div>` : ''}
+    ${tb ? `<div class="cr-mpr small"><b>Tiebreak</b> (${g.tiebreakRule === 'firstBull' ? 'first to hit the bull' : 'closest to the bull'}): ${tb.throws.map((x) => `${esc((ps.find((p) => p.id === x.id) || {}).name)} ${g.tiebreakRule === 'firstBull' ? (x.bull ? 'bull!' : 'no') : x.dist === null ? 'miss' : `${x.dist} mm`}`).join(' · ') || 'one dart each'}</div>` : ''}`;
 }
 
 /** Score column for the simple modes (301/501 left, Around the Clock target). */
 export function simpleValue(g, p) {
   if (g.mode === '301' || g.mode === '501') return `${p.score}${p.opened === false ? ' <span class="muted small">(not in)</span>' : ''}`;
   if (g.mode === 'clock') return p.target > 20 ? 'Bull' : String(p.target);
-  if (g.mode === 'c21') return `${p.left} left`;
+  if (g.mode === '21') return `${p.total} ${g.scoring === 'marks' ? 'marks' : 'pts'}`;
   if (g.mode === 'cricket') { const s = sideOf(g, p.id); return s ? `${s.points} pts` : ''; }
   return '';
 }
@@ -71,7 +78,7 @@ export function simpleValue(g, p) {
 /** The full scoreboard for any mode. */
 export function scoreHtml(g, me) {
   if (g.mode === 'cricket') return cricketHtml(g, me);
-  if (g.mode === 'c21') return c21Html(g, me);
+  if (g.mode === '21') return html21(g, me);
   const rows = g.players.map((p) => `<tr class="${p.id === g.turn ? 'turn' : ''} ${p.id === me ? 'me' : ''}"><td>${esc(p.name)}</td><td class="num">${simpleValue(g, p)}</td></tr>`).join('');
   return `<table class="score-table"><thead><tr><th>Player</th><th class="num">${g.mode === 'clock' ? 'Target' : 'Left'}</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -90,7 +97,7 @@ export function turnHtml(g, me) {
 /** "🏆 Ana wins!" / "🏆 Team A wins!" / solo result. */
 export function winnerText(g) {
   const names = (g.winners && g.winners.length ? g.winners : [g.winner]).map((id) => (g.players.find((p) => p.id === id) || {}).name).filter(Boolean);
-  if (g.mode === 'c21' && g.style === 'solo') return `🏁 ${esc(names[0] || '')}: ${esc(g.result || 'done')}`;
+  if (g.mode === '21' && g.style === 'solo') return `🏁 ${esc(names[0] || '')}: ${esc(g.result || 'done')}`;
   if (g.mode === 'cricket' && g.format === 'teams' && g.sides) {
     const s = sideOf(g, g.winner);
     if (s && names.length === s.members.length) return `🏆 <b>${esc(s.name)}</b> (${names.map(esc).join(' & ')}) win!`;

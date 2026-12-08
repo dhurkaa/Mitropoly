@@ -5,12 +5,14 @@
  *   301 / 501        – count down to exactly 0. Straight in or double in (nothing counts until a
  *                      double), straight out or double out. A bust (below 0, on 1 with double out,
  *                      or 0 without a double) puts the score back to where the turn started.
- *   Cricket          – standard American Cricket on 20–15 and the bull: 3 marks close a number,
- *                      extra marks score while an opponent still has it open, first to close
+ *   Standard Cricket – 20–15 and the bull: 3 marks close a number (21 to close them all), extra
+ *                      marks score while an opponent still has it open, first to close
  *                      everything with at least as many points wins. 1v1, 2v2 teams or 3–4
- *                      free-for-all, with an optional round limit.
- *   Cricket-Style 21 – 3 marks on 20, 19, 18, 17, 16, 15 and the bull, in that order: 21 marks
- *                      counted down to 0. Solo practice (personal best saved) or a race.
+ *                      free-for-all, with an optional round limit (off by default).
+ *   21 (Twenty One)  – seven rounds, one per target (20, 19, 18, 17, 16, 15, bull), 3 darts each
+ *                      per round; only the round's target counts and marks above 3 count too.
+ *                      Total in points (marks × the number, 25 a bull mark) or in marks. Solo
+ *                      practice (personal best saved) or head-to-head with a tiebreaker.
  *   Around the Clock – hit 1, 2, … 20 in order, then the bull.
  * The client only sends the aim point, power and sway at release; the server decides where the
  * dart lands (dartsBoard.resolveThrow, with its own random spread) and scores it.
@@ -24,8 +26,10 @@ const TURN_IDLE_MS = 60000;
 const MAX_EVENTS = 40;
 const MAX_LOG = 40;
 const TARGETS = D.CRICKET;            // 20 19 18 17 16 15 bull
-const DEFAULT_ROUNDS = 20;            // Cricket round limit unless the host picks another
-const MODES = ['301', '501', 'cricket', 'c21', 'clock'];
+const DEFAULT_ROUNDS = 0;             // Cricket round limit: off unless the host picks one
+const MODES = ['301', '501', 'cricket', '21', 'clock'];
+const ROUNDS_21 = TARGETS.length;     // 21: one round per target
+const BULL_MARK = 25;                 // 21 in points: a bull mark is worth 25 (inner bull = 2 marks = 50)
 const FORMATS = { '1v1': [2, 2], teams: [4, 4], ffa: [2, 4] }; // Cricket: [min, max] players
 
 class DartsError extends Error {}
@@ -39,8 +43,8 @@ function titleOf(g) {
     const io = g.doubleIn && g.doubleOut ? 'double in + double out' : g.doubleIn ? 'double in' : g.doubleOut ? 'double out' : 'straight in/out';
     return `${g.mode} · ${io}`;
   }
-  if (g.mode === 'cricket') return `Cricket · ${{ '1v1': '1v1', teams: '2v2 teams', ffa: 'free-for-all' }[g.format]}${g.roundLimit ? ` · ${g.roundLimit} rounds` : ''}`;
-  if (g.mode === 'c21') return `Cricket-Style 21 · ${g.style === 'solo' ? 'solo practice' : 'race'}`;
+  if (g.mode === 'cricket') return `Standard Cricket · ${{ '1v1': '1v1', teams: '2v2 teams', ffa: 'free-for-all' }[g.format]}${g.roundLimit ? ` · ${g.roundLimit} rounds` : ''}`;
+  if (g.mode === '21') return `21 · ${g.style === 'solo' ? 'solo practice' : 'head-to-head'} · ${g.scoring === 'marks' ? 'marks' : 'points'}`;
   return 'Around the Clock';
 }
 
@@ -48,15 +52,15 @@ class DartsGame {
   /**
    * @param {object} o
    * @param {object} [o.bank]  entry fees: { charge(id, amount) (throws if they can't), give(id, amount) }
-   * @param {object} [o.bests] Cricket-Style 21 personal bests (fewest darts), saved with the
-   *                           player's profile: { get(id) → number | null, set(id, darts) }
+   * @param {object} [o.bests] 21 personal bests (highest total, one per way of counting), saved
+   *                           with the player's profile: { get(id, 'points'|'marks') → number | null, set(id, kind, total) }
    */
   constructor({ rng = Math.random, now = Date.now, bank = null, bests = null } = {}) {
     this.rng = rng;
     this.now = now;
     this.bank = bank;
     const mem = new Map();
-    this.bests = bests || { get: (id) => mem.get(id) ?? null, set: (id, n) => mem.set(id, n) };
+    this.bests = bests || { get: (id, kind) => mem.get(`${id}:${kind}`) ?? null, set: (id, kind, n) => mem.set(`${id}:${kind}`, n) };
     this.game = null;
     this.seq = 0;
     this.events = [];
@@ -67,10 +71,12 @@ class DartsGame {
   emit(ev) { this.events.push({ seq: ++this.seq, ...ev }); if (this.events.length > MAX_EVENTS) this.events.shift(); }
   player(id) { return this.game ? this.game.players.find((p) => p.id === id) : null; }
   current() { const g = this.game; return g && g.state === 'playing' ? g.players[g.turn] : null; }
+  /** 21: the target of the round being played (null in a tiebreak). */
+  target21(g = this.game) { return g.tiebreak ? null : TARGETS[Math.min(ROUNDS_21, Math.max(1, g.round)) - 1]; }
   isPlaying(id) { const g = this.game; return Boolean(g && g.state !== 'over' && this.player(id)); }
   maxPlayers(g = this.game) {
     if (g.mode === 'cricket') return FORMATS[g.format][1];
-    if (g.mode === 'c21') return g.style === 'solo' ? 1 : MAX_PLAYERS;
+    if (g.mode === '21') return g.style === 'solo' ? 1 : MAX_PLAYERS;
     return MAX_PLAYERS;
   }
 
@@ -92,16 +98,16 @@ class DartsGame {
   }
 
   /**
-   * { mode: '301' | '501' | 'cricket' | 'c21' | 'clock', fee,
+   * { mode: '301' | '501' | 'cricket' | '21' | 'clock', fee,
    *   doubleIn, doubleOut            (301/501),
    *   format: '1v1' | 'teams' | 'ffa', rounds: 0 (no limit) – 99   (Cricket),
-   *   style: 'solo' | 'race'         (Cricket-Style 21) }
+   *   style: 'solo' | 'h2h', scoring: 'points' | 'marks', tiebreak: 'closest' | 'firstBull'   (21) }
    */
-  create(id, name, { mode, doubleIn, doubleOut, format, rounds, style, fee } = {}) {
+  create(id, name, { mode, doubleIn, doubleOut, format, rounds, style, scoring, tiebreak, fee } = {}) {
     if (this.game && this.game.state !== 'over') fail('A darts game is already set up: join it');
     mode = MODES.includes(String(mode)) ? String(mode) : '501';
-    style = style === 'race' ? 'race' : 'solo';
-    fee = mode === 'c21' && style === 'solo' ? 0 : Math.max(0, Math.floor(Number(fee) || 0)); // nobody to win a solo pot from
+    style = style === 'h2h' ? 'h2h' : 'solo';
+    fee = mode === '21' && style === 'solo' ? 0 : Math.max(0, Math.floor(Number(fee) || 0)); // nobody to win a solo pot from
     const r = Math.floor(Number(rounds));
     this.game = {
       mode,
@@ -109,7 +115,11 @@ class DartsGame {
       doubleOut: isX01(mode) && doubleOut !== false,
       format: mode === 'cricket' ? (FORMATS[format] ? format : '1v1') : null,
       roundLimit: mode === 'cricket' ? (rounds === undefined || rounds === null || rounds === '' || !Number.isFinite(r) ? DEFAULT_ROUNDS : Math.min(99, Math.max(0, r))) : 0,
-      style: mode === 'c21' ? style : null,
+      style: mode === '21' ? style : null,
+      scoring: mode === '21' ? (scoring === 'marks' ? 'marks' : 'points') : null,
+      tiebreakRule: mode === '21' ? (tiebreak === 'firstBull' ? 'firstBull' : 'closest') : null,
+      tiebreak: null, // 21: { ids: [tied players], throws: [{ id, dist, bull, round }], round }
+      coin: null,     // 21 head-to-head: who the coin flip sent first
       fee,
       pot: 0,
       creator: id,
@@ -147,7 +157,7 @@ class DartsGame {
       score: isX01(g.mode) ? Number(g.mode) : 0, opened: !g.doubleIn,  // 301/501
       target: 1,                                                       // Around the Clock
       side: -1, marks: 0,                                              // Cricket (marks: for MPR)
-      c21: [0, 0, 0, 0, 0, 0, 0], left: 21, finished: null,            // Cricket-Style 21
+      r21: [0, 0, 0, 0, 0, 0, 0],                                      // 21: marks per round
       hits: Object.fromEntries(TARGETS.map((t) => [t, { darts: 0, hits: 0 }])),
     });
     this.emit({ t: 'join', id });
@@ -180,9 +190,23 @@ class DartsGame {
       const live = g.sides.filter((s) => !s.out);
       if (live.length === 1 && g.fee) return this.win(live[0].members.map((m) => this.player(m)), 'walkover');
     } else if (g.players.length === 1 && g.fee) return this.win([g.players[0]], 'walkover');
+    if (g.tiebreak) {
+      // 21 tiebreak: they're out of it; the last one left wins it.
+      const tb = g.tiebreak;
+      tb.ids = tb.ids.filter((x) => x !== id);
+      if (i < g.turn) g.turn -= 1;
+      if (tb.ids.length === 1) return this.win([this.player(tb.ids[0])], 'tiebreak');
+      if (wasTurn) { g.turn = Math.min(g.turn, g.players.length - 1); this.startTiebreak(tb.ids, tb.round); }
+      return;
+    }
     if (i < g.turn) g.turn -= 1;
     if (wasTurn) {
-      if (g.turn >= g.players.length) { g.turn = 0; g.round += 1; }
+      if (g.turn >= g.players.length) {
+        g.turn = g.players.length - 1;
+        if (this.endOfRound()) return; // they were the last to throw this round
+        g.turn = 0;
+        g.round += 1;
+      }
       this.beginTurn();
     }
   }
@@ -209,7 +233,16 @@ class DartsGame {
         };
       });
     }
-    if (g.mode === 'c21' && g.style === 'race' && n < 2) fail('A race needs 2–8 players (or pick solo practice)');
+    if (g.mode === '21' && g.style === 'h2h' && n < 2) fail('Head-to-head needs 2–8 players (or pick solo practice)');
+    if (g.mode === '21' && n > 1) {
+      // A coin flip decides who throws first (with more than two, the coin picks one of them);
+      // everyone else keeps the order they joined in, after them.
+      const k = Math.floor(this.rng() * n) % n;
+      g.players = [...g.players.slice(k), ...g.players.slice(0, k)];
+      g.coin = { first: g.players[0].id, heads: this.rng() < 0.5 };
+      this.addLog(`🪙 Coin flip: ${g.players[0].name} throws first.`);
+      this.emit({ t: 'coin', id: g.players[0].id, heads: g.coin.heads });
+    }
     g.state = 'playing';
     g.turn = 0;
     g.round = 1;
@@ -246,8 +279,8 @@ class DartsGame {
     g.darts.push(dart);
     p.thrown += 1;
     g.lastAction = this.now();
-    const out = { x01: () => this.scoreX01(p, dart), cricket: () => this.scoreCricket(p, dart), c21: () => this.score21(p, dart), clock: () => this.scoreClock(p, dart) }[isX01(g.mode) ? 'x01' : g.mode]();
-    const end = out.end || g.darts.length >= 3;
+    const out = { x01: () => this.scoreX01(p, dart), cricket: () => this.scoreCricket(p, dart), 21: () => (g.tiebreak ? this.scoreTiebreak(p, dart) : this.score21(p, dart)), clock: () => this.scoreClock(p, dart) }[isX01(g.mode) ? 'x01' : g.mode]();
+    const end = out.end || g.darts.length >= (g.tiebreak ? 1 : 3);
     this.emit({ t: 'dart', id, dart });
     const total = g.darts.reduce((n, d) => n + d.score, 0);
     if (g.darts.length === 3 && total === 180) this.emit({ t: 'oneEighty', id });
@@ -323,6 +356,9 @@ class DartsGame {
     return won ? { won: side.members.map((id) => this.player(id)).filter(Boolean) } : {};
   }
 
+  /** Every mark a side has counted (closing marks and scoring marks), for the round-limit tiebreak. */
+  sideMarks(side) { return side.members.reduce((n, id) => n + ((this.player(id) || {}).marks || 0), 0) + (side.leftMarks || 0); }
+
   isDead(t) { return this.game.sides.filter((s) => !s.out).every((s) => s.marks[t] >= 3); }
   closedCount(side) { return TARGETS.filter((t) => side.marks[t] >= 3).length; }
 
@@ -332,37 +368,107 @@ class DartsGame {
     return this.closedCount(side) === TARGETS.length && others.every((s) => side.points >= s.points);
   }
 
-  // ---------------- Cricket-Style 21 ----------------
+  // ---------------- 21 (Twenty One) ----------------
+  /** One round per target; only the round's target counts, and marks above 3 count too. */
   score21(p, dart) {
-    const idx = p.c21.findIndex((n) => n < 3);
+    const g = this.game;
+    const idx = g.round - 1;
     const t = TARGETS[idx];
     const m = dart.seg === t ? D.marksOf(dart) : 0;
     p.hits[t].darts += 1;
     dart.target = t;
-    dart.marks = 0;
+    dart.marks = m;
     if (!m) { dart.note = D.marksOf(dart) ? D.markNote(dart, false) : 'Miss'; return {}; }
-    // Only what the current target still needs counts: no carry-over to the next one.
-    const add = Math.min(m, 3 - p.c21[idx]);
     p.hits[t].hits += 1;
-    p.c21[idx] += add;
-    p.left -= add;
-    dart.marks = add;
-    dart.note = D.markNote(dart);
-    if (p.c21[idx] === 3) dart.completed = t;
-    if (p.left > 0) return {};
-    p.finished = p.thrown;
-    this.addLog(`${p.name} finished 21 in ${plural(p.thrown, 'dart')}.`);
-    this.saveBest(p);
-    if (this.game.style === 'solo') return { won: [p] };
-    return { end: true }; // race: the round is played out, then fewest darts wins
+    p.r21[idx] += m;
+    p.marks += m;
+    const over = p.r21[idx] - 3;
+    dart.note = `${D.markNote(dart)}${over > 0 ? ` (+${over})` : ''}`;
+    if (p.r21[idx] >= 3 && p.r21[idx] - m < 3) dart.completed = t;
+    return {};
+  }
+
+  /** 21: what a player's marks are worth (marks × the number, 25 a bull mark), or just the marks. */
+  total21(p, g = this.game) {
+    if (g.scoring === 'marks') return p.r21.reduce((n, m) => n + m, 0);
+    return p.r21.reduce((n, m, i) => n + m * (TARGETS[i] === 25 ? BULL_MARK : TARGETS[i]), 0);
+  }
+
+  /** At least 3 marks on every target: "21 ✓". */
+  static full21(p) { return p.r21.every((m) => m >= 3); }
+
+  /** After the bull round: the highest total wins; a tie goes to the tiebreaker. */
+  finish21() {
+    const g = this.game;
+    g.players.forEach((p) => {
+      p.total = this.total21(p);
+      if (DartsGame.full21(p)) { p.full = true; this.emit({ t: 'full21', id: p.id }); this.addLog(`✓ ${p.name} got all 21 (3+ marks on every target).`); }
+    });
+    if (g.style === 'solo') {
+      const p = g.players[0];
+      this.saveBest(p);
+      this.win([p], 'solo');
+      return;
+    }
+    const best = Math.max(...g.players.map((p) => p.total));
+    const top = g.players.filter((p) => p.total === best);
+    if (top.length === 1) { this.win(top, 'total'); return; }
+    this.startTiebreak(top.map((p) => p.id), 1);
+  }
+
+  startTiebreak(ids, round) {
+    const g = this.game;
+    const names = ids.map((id) => this.player(id).name).join(', ');
+    g.tiebreak = { ids, throws: [], round, k: 0 };
+    this.addLog(round === 1
+      ? `Tie on ${this.player(ids[0]).total} between ${names}: ${g.tiebreakRule === 'firstBull' ? 'first to hit the bull wins' : 'one dart each, closest to the bull wins'}.`
+      : `Still level (${names}): one more dart each.`);
+    this.emit({ t: 'tiebreak', ids, round });
+    // The darts come out of the board first, then the first tied player steps up.
+    g.nextId = ids[0];
+    g.pullUntil = this.now() + PULL_MS;
+    this.emit({ t: 'pull', id: g.players[g.turn] ? g.players[g.turn].id : ids[0] });
+  }
+
+  /** Tiebreak: one dart per turn. */
+  scoreTiebreak(p, dart) {
+    const g = this.game;
+    const tb = g.tiebreak;
+    const bull = dart.where === 'board' && dart.seg === 25;
+    // Distance from the bull centre, in millimetres; a dart that never reached the wall is worst.
+    const dist = dart.where === 'floor' ? null : Math.round(Math.hypot(dart.x, dart.y) * 1000);
+    tb.throws.push({ id: p.id, dist, bull, round: tb.round });
+    dart.tiebreak = true;
+    dart.dist = dist;
+    dart.note = g.tiebreakRule === 'firstBull' ? (bull ? `${D.hitName(dart)}!` : `${D.hitName(dart)} – no bull`) : dist === null ? 'Miss' : `${dist} mm from the bull`;
+    if (g.tiebreakRule === 'firstBull' && bull) return { won: [p] };
+    return { end: true };
+  }
+
+  /** Whose dart is next in a tiebreak, or null when everyone tied has thrown this round. */
+  nextTiebreak() {
+    const g = this.game;
+    const tb = g.tiebreak;
+    tb.k += 1;
+    if (tb.k < tb.ids.length) return tb.ids[tb.k];
+    if (g.tiebreakRule === 'firstBull') { tb.k = 0; tb.round += 1; return tb.ids[0]; } // round after round until someone hits it
+    // Closest to the bull: the best distance wins; exactly level, those players throw again.
+    const mine = tb.throws.filter((x) => x.round === tb.round);
+    const best = Math.min(...mine.map((x) => (x.dist === null ? Infinity : x.dist)));
+    const top = mine.filter((x) => (x.dist === null ? Infinity : x.dist) === best).map((x) => x.id);
+    if (top.length === 1) { this.win([this.player(top[0])], 'tiebreak'); return null; }
+    this.startTiebreak(top, tb.round + 1);
+    return null;
   }
 
   saveBest(p) {
-    const best = this.bests.get(p.id);
-    if (!best || p.thrown < best) {
-      this.bests.set(p.id, p.thrown);
-      this.emit({ t: 'pb', id: p.id, darts: p.thrown, before: best || null });
-      if (best) this.addLog(`🎉 ${p.name}: new personal best, ${p.thrown} darts (was ${best}).`);
+    const g = this.game;
+    const kind = g.scoring === 'marks' ? 'marks' : 'points';
+    const best = this.bests.get(p.id, kind);
+    if (!best || p.total > best) {
+      this.bests.set(p.id, kind, p.total);
+      this.emit({ t: 'pb', id: p.id, total: p.total, kind, before: best || null });
+      if (best) this.addLog(`🎉 ${p.name}: new personal best, ${p.total} ${kind} (was ${best}).`);
     }
   }
 
@@ -377,8 +483,17 @@ class DartsGame {
       const total = g.darts.reduce((n, d) => n + d.score, 0);
       const tail = isX01(g.mode) ? ` (${total}), ${p.score} left`
         : g.mode === 'cricket' ? `, ${g.sides[p.side].points} pts`
-          : g.mode === 'c21' ? `, ${p.left} left` : '';
-      this.addLog(`${p.name}: ${g.darts.map((d) => (g.mode === 'cricket' || g.mode === 'c21' ? D.hitName(d) : d.label)).join(' ')}${tail}.`);
+          : g.mode === '21' && !g.tiebreak ? `, ${this.total21(p)} ${g.scoring === 'marks' ? 'marks' : 'pts'}` : '';
+      if (!g.tiebreak) this.addLog(`${p.name}: ${g.darts.map((d) => (g.mode === 'cricket' || g.mode === '21' ? D.hitName(d) : d.label)).join(' ')}${tail}.`);
+      else if (g.darts[0]) this.addLog(`${p.name}: ${g.darts[0].note}.`);
+    }
+    if (g.tiebreak) {
+      const next = this.nextTiebreak();
+      if (!next) return; // decided, or a new tiebreak round has begun
+      g.nextId = next;
+      g.pullUntil = this.now() + PULL_MS;
+      this.emit({ t: 'pull', id: p.id });
+      return;
     }
     if (g.turn === g.players.length - 1 && this.endOfRound()) return;
     if (idle) { this.next(); return; }
@@ -388,6 +503,11 @@ class DartsGame {
 
   next() {
     const g = this.game;
+    if (g.tiebreak) {
+      g.turn = Math.max(0, g.players.findIndex((p) => p.id === g.nextId));
+      this.beginTurn();
+      return;
+    }
     g.turn = (g.turn + 1) % g.players.length;
     if (g.turn === 0) g.round += 1;
     this.beginTurn();
@@ -396,20 +516,14 @@ class DartsGame {
   /** The last player of a round has thrown: does the game end here? */
   endOfRound() {
     const g = this.game;
-    if (g.mode === 'c21' && g.style === 'race') {
-      const done = g.players.filter((p) => p.finished !== null);
-      if (!done.length) return false;
-      const fewest = Math.min(...done.map((p) => p.finished));
-      this.win(done.filter((p) => p.finished === fewest), 'race');
-      return true;
-    }
+    if (g.mode === '21' && g.round >= ROUNDS_21) { this.finish21(); return true; }
     if (g.mode === 'cricket' && g.roundLimit && g.round >= g.roundLimit) {
-      // Round limit: most points, then most closed targets; still level: shared.
+      // Round limit: most points, then most marks; still level: shared.
       const live = g.sides.filter((s) => !s.out);
       const best = Math.max(...live.map((s) => s.points));
       let top = live.filter((s) => s.points === best);
-      const most = Math.max(...top.map((s) => this.closedCount(s)));
-      top = top.filter((s) => this.closedCount(s) === most);
+      const most = Math.max(...top.map((s) => this.sideMarks(s)));
+      top = top.filter((s) => this.sideMarks(s) === most);
       this.addLog(`Round limit (${g.roundLimit}) reached.`);
       this.win(top.flatMap((s) => s.members.map((id) => this.player(id)).filter(Boolean)), 'limit');
       return true;
@@ -430,16 +544,19 @@ class DartsGame {
       names = sides.map((s) => `${s.name} (${s.members.map((m) => this.player(m).name).join(' & ')})`).join(' & ');
     }
     const shared = ps.length > 1 && !(g.mode === 'cricket' && g.format === 'teams' && new Set(ps.map((p) => p.side)).size === 1);
-    if (g.mode === 'c21' && g.style === 'solo') g.result = `21 in ${plural(ps[0].thrown, 'dart')} · ${plural(ps[0].turns + 1, 'round')}`;
-    else if (how === 'race') g.result = `${plural(ps[0].finished, 'dart')}${shared ? ' · shared win' : ''}`;
-    else g.result = shared ? 'shared win' : '';
+    g.tiebreak = how === 'tiebreak' || how === 'finish' ? g.tiebreak : null;
+    const unit = g.scoring === 'marks' ? 'marks' : 'points';
+    if (g.mode === '21' && how === 'solo') g.result = `${ps[0].total} ${unit}${ps[0].full ? ' · 21 ✓' : ''}`;
+    else if (g.mode === '21' && (how === 'total' || how === 'tiebreak' || how === 'finish')) {
+      g.result = `${ps[0].total ?? this.total21(ps[0])} ${unit}${how !== 'total' ? ` · won the tiebreak (${g.tiebreakRule === 'firstBull' ? 'first bull' : 'closest to the bull'})` : ''}`;
+    } else g.result = shared ? 'shared win' : '';
     const verb = shared ? 'share the win' : ps.length > 1 || (g.mode === 'cricket' && g.format === 'teams') ? 'win' : 'wins';
     if (g.pot) {
       const share = Math.floor(g.pot / ps.length);
       ps.forEach((p, i) => this.bank.give(p.id, share + (i === 0 ? g.pot - share * ps.length : 0)));
       this.addLog(`🏆 ${names} ${verb} the darts game and the pot of ${g.pot} Maka!`);
-    } else if (g.mode === 'c21' && g.style === 'solo') this.addLog(`🏁 ${names}: ${g.result}.`);
-    else this.addLog(`🏆 ${names} ${verb} the darts game${g.result && how === 'race' ? ` (${g.result})` : ''}!`);
+    } else if (g.mode === '21' && g.style === 'solo') this.addLog(`🏁 ${names}: ${g.result}.`);
+    else this.addLog(`🏆 ${names} ${verb} the darts game${g.mode === '21' && g.result ? ` (${g.result})` : ''}!`);
     this.emit({ t: 'win', id: ps[0].id, ids: g.winners, how, pot: g.pot });
     g.pot = 0;
   }
@@ -468,14 +585,14 @@ class DartsGame {
   /** Marks per round: counted marks ÷ (darts ÷ 3). */
   static mpr(marks, darts) { return darts ? Math.round((marks / (darts / 3)) * 100) / 100 : 0; }
 
-  /** "Target: 18 (1 mark left)" for whoever is throwing in Cricket-Style 21. */
+  /** The line under the crosshair: "Round 3 – Target: 18 (dart 2 of 3)", or the tiebreak. */
   tip() {
     const g = this.game;
     const p = this.current();
-    if (!p || g.pullUntil || g.mode !== 'c21' || p.left <= 0) return null;
-    const idx = p.c21.findIndex((n) => n < 3);
-    const t = TARGETS[idx];
-    return `Target: ${t === 25 ? 'Bull' : t} (${plural(3 - p.c21[idx], 'mark')} left)`;
+    if (!p || g.pullUntil || g.mode !== '21') return null;
+    if (g.tiebreak) return g.tiebreakRule === 'firstBull' ? 'Tiebreak – hit the bull (1 dart)' : 'Tiebreak – closest to the bull (1 dart)';
+    const t = this.target21();
+    return `Round ${g.round} – Target: ${t === 25 ? 'Bull' : t} (dart ${Math.min(3, g.darts.length + 1)} of 3)`;
   }
 
   snapshot() {
@@ -484,15 +601,18 @@ class DartsGame {
     return {
       game: g && {
         mode: g.mode, title: titleOf(g), doubleIn: g.doubleIn, doubleOut: g.doubleOut, format: g.format, roundLimit: g.roundLimit, style: g.style,
+        scoring: g.scoring, tiebreakRule: g.tiebreakRule, coin: g.coin,
+        target: g.mode === '21' && g.state === 'playing' ? this.target21(g) : null,
+        tiebreak: g.tiebreak && { ids: g.tiebreak.ids, round: g.tiebreak.round, throws: g.tiebreak.throws },
         fee: g.fee, pot: g.pot, creator: g.creator, state: g.state, round: g.round, maxPlayers: this.maxPlayers(g),
         players: g.players.map((p) => {
           const out = { id: p.id, name: p.name, score: p.score, target: p.target, turns: p.turns, last: p.last, darts: p.thrown };
           if (isX01(g.mode)) out.opened = p.opened;
           if (g.mode === 'cricket') { out.side = p.side; out.marks = p.marks; out.mpr = DartsGame.mpr(p.marks, p.thrown); }
-          if (g.mode === 'c21') {
+          if (g.mode === '21') {
             Object.assign(out, {
-              c21: p.c21, left: p.left, finished: p.finished, current: p.left > 0 ? TARGETS[p.c21.findIndex((n) => n < 3)] : null,
-              mpr: DartsGame.mpr(21 - p.left, p.thrown), hits: p.hits, best: this.bests.get(p.id) || null,
+              r21: p.r21, total: this.total21(p, g), full: DartsGame.full21(p), marks: p.marks,
+              mpr: DartsGame.mpr(p.marks, p.thrown), hits: p.hits, best: this.bests.get(p.id, g.scoring) || null,
             });
           }
           return out;
@@ -517,4 +637,4 @@ class DartsGame {
   }
 }
 
-module.exports = { DartsGame, MAX_DARTS_PLAYERS: MAX_PLAYERS, TARGETS, DEFAULT_ROUNDS };
+module.exports = { DartsGame, MAX_DARTS_PLAYERS: MAX_PLAYERS, TARGETS, DEFAULT_ROUNDS, ROUNDS_21, BULL_MARK };

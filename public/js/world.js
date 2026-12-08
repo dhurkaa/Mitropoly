@@ -119,6 +119,9 @@ export class World {
     this.tables = { monopoly: this.monopoly, poker: this.poker, okey: this.okey };
     this.room.rugs.push({ x: TABLES.okey.x, z: TABLES.okey.z, hw: 2.1, hd: 2.1 });
     this.darts.onClatter = (at) => sfx.play('clatter', { at, ref: 1.2 });
+    // New marks are chalked on the cabinet doors with a scratch; the coin flip clinks.
+    this.darts.onChalk = (strokes) => sfx.play('chalk', { at: new THREE.Vector3(DARTS.PLACE.board.x - 0.2, DARTS.PLACE.board.y, DARTS.PLACE.board.z), ref: 1.6, strokes: Math.min(6, strokes + 1) });
+    this.darts.onCoin = (what, at) => sfx.play(what === 'flip' ? 'clink' : 'coin', { at, ref: 1.4 });
     this.dartsState = null;
     this.stance = false;     // standing at the oche, aiming
     this.aim = { pull: -1, t0: 0, steadyUntil: 0, steadyReady: 0, lastThrow: 0 };
@@ -1308,7 +1311,9 @@ export class World {
   syncDarts(state, fresh = []) {
     const prev = this.dartsState;
     this.dartsState = state;
-    this.darts.sync(state);
+    // Marks are chalked when the dart that made them lands.
+    const flying = fresh.filter((ev) => ev.t === 'dart').map((ev) => (ev.dart.flight || 0.4) * 1000);
+    this.darts.sync(state, flying.length ? Math.max(...flying) + 120 : 0);
     const g = state.game;
     const colorOf = (id) => { const i = g ? g.players.findIndex((p) => p.id === id) : 0; return DART_COLORS[Math.max(0, i) % DART_COLORS.length]; };
     const center = new THREE.Vector3(DARTS.PLACE.board.x - 0.5, DARTS.PLACE.board.y, DARTS.PLACE.board.z);
@@ -1340,6 +1345,10 @@ export class World {
         if (ev.id === this.localId && this.stance) this.stepBackAt = performance.now() + after + 900;
       }
       if ((ev.t === 'start' || ev.t === 'closed') && this.darts.stuck.length) this.darts.pullOut();
+      // 21 head-to-head: a coin flip decides who throws first.
+      if (ev.t === 'coin') this.darts.flipCoin(ev.heads, () => { if (this.onActBubble) this.onActBubble(ev.id, '🪙 throws first', 'info'); });
+      if (ev.t === 'tiebreak') setTimeout(() => ev.ids.forEach((id) => { if (this.onActBubble) this.onActBubble(id, 'Tiebreak!', 'info'); }), after);
+      if (ev.t === 'full21') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3 }); this.playEmote(ev.id, 'cheer'); }, after);
     });
     // Your turn: step up to the line (if you're near it). Not your turn any more: step back.
     const mine = Boolean(g && g.state === 'playing' && g.turn === this.localId);

@@ -200,7 +200,7 @@ export function moviePoster(name) {
   g.fillText('IN CINEMAS NOW', w / 2, 1000);
   g.font = '500 16px "Segoe UI", system-ui, sans-serif';
   g.fillStyle = 'rgba(255,255,255,.6)';
-  g.fillText('A MITROPOLY PICTURES PRODUCTION · RATED M FOR MONEY · NO REFUNDS', w / 2, 1050);
+  g.fillText('A MAK PUB PICTURES PRODUCTION · RATED M FOR MONEY · NO REFUNDS', w / 2, 1050);
   grain(g, w, h, 0.05);
   return c;
 }

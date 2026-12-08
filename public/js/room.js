@@ -271,7 +271,7 @@ export function buildRoom(scene, { low = false } = {}) {
   });
   [-2.2, 2.2].forEach((x) => warm(x, 2.2, barZ + 1.1, 3.6, 6.5));
   // Neon sign above the bar
-  const neonMat = new THREE.MeshBasicMaterial({ map: TX.neon('MITROPOLY', '#ff2d6f', 'BAR · POKER · MONOPOLY'), transparent: true, toneMapped: false, color: new THREE.Color(2, 2, 2) });
+  const neonMat = new THREE.MeshBasicMaterial({ map: TX.neon('MAK PUB', '#ff2d6f', 'BAR · POKER · OKEY · DARTS'), transparent: true, toneMapped: false, color: new THREE.Color(2, 2, 2) });
   const neon = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.1), neonMat);
   neon.position.set(0, 3.45, -HZ + 0.05);
   root.add(neon);

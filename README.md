@@ -1,6 +1,6 @@
-# MITROPOLY
+# MAK PUB
 
-A 3D first-person game room for friends, played in the browser. One room holds a **Monopoly table** (2–8 players), a **Texas Hold'em table** (2–8 players), an **Okey table** (2–4 players) and a **dartboard** (1–8 players). You walk around as a caricature character (big nose, bushy beard, floppy gnome hood, chunky sneakers), sit down at any table, and talk using proximity voice chat.
+MAK PUB (formerly MITROPOLY) is a 3D first-person pub for friends, played in the browser. One room holds a **Monopoly table** (2–8 players), a **Texas Hold'em table** (2–8 players), an **Okey table** (2–4 players) and a **dartboard** (1–8 players). You walk around as a caricature character (big nose, bushy beard, floppy gnome hood, chunky sneakers), sit down at any table, and talk using proximity voice chat.
 
 Features:
 - Character editor with tabs for body, face, outfit and token, a randomize button, and your own picture on the hoodie.

@@ -1,7 +1,7 @@
 import { World } from './world.js';
 import { AvatarStage } from './preview.js';
 import { Hud } from './hud.js';
-import { PokerHud } from './pokerHud.js';
+import { PokerHud, cornerFaceUp, setCornerFaceUp } from './pokerHud.js';
 import { OkeyHud } from './okeyHud.js';
 import { Voice } from './voice.js';
 import { EMOTES } from './avatar.js';
@@ -192,7 +192,7 @@ function enterRoom(res) {
   const keep = new URLSearchParams(location.search);
   keep.set('room', res.code);
   history.replaceState(null, '', `?${keep}`);
-  document.title = `${res.board.title} · ${res.code}`;
+  document.title = `MAK PUB · ${res.code}`;
   if (app.world) return; // reconnect
 
   $('#menu').classList.add('hidden');
@@ -525,11 +525,12 @@ function onDarts(state) {
   if (state.log.length) app.dartsLog = state.log[state.log.length - 1].seq;
   app.gotDartsLog = true;
   fresh.forEach((ev) => {
-    if (ev.t === 'pb' && ev.id === app.session.clientId) setTimeout(() => toast(`🎉 New personal best: <b>${ev.darts} darts</b> for 21${ev.before ? ` (was ${ev.before})` : ''}`, 'good'), 900);
+    if (ev.t === 'pb' && ev.id === app.session.clientId) setTimeout(() => toast(`🎉 New personal best in 21: <b>${ev.total} ${ev.kind}</b>${ev.before ? ` (was ${ev.before})` : ''}`, 'good'), 900);
+    if (ev.t === 'full21') setTimeout(() => toast(`✓ <b>${esc((state.game && (state.game.players.find((p) => p.id === ev.id) || {}).name) || '')}</b> got all 21: 3 marks or more on every target!`, 'good'), 1200);
     // Immersive HUD: the score floats up at the board instead (world.onDartLand).
     if (ev.t === 'dart' && ev.id === app.session.clientId && !isImmersive()) {
       const d = ev.dart;
-      const marksGame = dartsGame() && (dartsGame().mode === 'cricket' || dartsGame().mode === 'c21');
+      const marksGame = dartsGame() && (dartsGame().mode === 'cricket' || dartsGame().mode === '21');
       const what = marksGame ? `<b>${esc(d.note || 'Miss')}</b>` : `<b>${d.label === 'MISS' ? 'Off the scoring area' : d.label}</b>${d.score ? ` · ${d.score}` : ''}`;
       setTimeout(() => toast(d.where === 'board' ? `🎯 ${what}${d.bust ? ' · <b>BUST</b>' : ''}` : d.where === 'wall' ? `🎯 Into the wall!${marksGame ? ' Miss' : ''}` : `🎯 On the floor…${marksGame ? ' Miss' : ''}`, d.bust ? 'err' : ''), (d.flight || 0.4) * 1000);
     }
@@ -548,7 +549,7 @@ function renderDartsHud() {
   if (!show) return;
   // Only rebuild when something changed (this runs twice a second).
   const me = app.session.clientId;
-  const key = JSON.stringify([g.state, g.turn, g.darts, g.players, g.sides, g.hint, g.tip, g.pot, g.winners, g.pulling, me]);
+  const key = JSON.stringify([g.state, g.turn, g.darts, g.players, g.sides, g.hint, g.tip, g.pot, g.winners, g.pulling, g.tiebreak, me]);
   if (key === app.dartsHudKey) return;
   app.dartsHudKey = key;
   el.innerHTML = `
@@ -556,11 +557,11 @@ function renderDartsHud() {
     ${g.state === 'lobby' ? `<div class="muted small">${g.players.length} waiting · ${g.creator === me ? 'you start it (E at the line)' : 'the creator starts it'}</div>` : ''}
     ${DS.turnHtml(g, me)}
     ${g.state === 'over' ? `<div>${DS.winnerText(g)}</div>` : ''}
-    ${g.mode === 'cricket' || g.mode === 'c21' ? `<div class="dh-grid">${DS.scoreHtml(g, me)}</div>`
+    ${g.mode === 'cricket' || g.mode === '21' ? `<div class="dh-grid">${DS.scoreHtml(g, me)}</div>`
     : `<div class="dh-scores">${g.players.map((p) => `<div class="${p.id === g.turn ? 'cur' : ''}"><span>${esc(p.name)}</span><b>${DS.simpleValue(g, p)}</b></div>`).join('')}</div>`}`;
 }
 
-/** The small hint under the crosshair on your turn: darts left, and the Cricket-Style 21 target. */
+/** The small hint under the crosshair on your turn: darts left, and in 21 the round and target. */
 function renderDartsTip() {
   const el = $('#darts-tip');
   const g = dartsGame();
@@ -572,7 +573,7 @@ function renderDartsTip() {
 }
 
 const DARTS_MODES = [
-  ['501', '501'], ['301', '301'], ['cricket', 'Cricket'], ['c21', 'Cricket-Style 21 (practice)'], ['clock', 'Around the Clock (1–20, then the bull)'],
+  ['301', '301'], ['501', '501'], ['cricket', 'Standard Cricket'], ['21', '21 (Twenty One)'], ['clock', 'Around the Clock (1–20, then the bull)'],
 ];
 
 function renderDartsPanel() {
@@ -588,31 +589,36 @@ function renderDartsPanel() {
     body.dataset.menu = tag;
     body.innerHTML = `
       ${g && g.state === 'over' ? `<p>Last game: ${DS.winnerText(g)}</p>` : '<p class="muted">No game waiting. Set one up and others can join.</p>'}
-      <label class="field"><span>Game</span><select id="dg-mode">${DARTS_MODES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
+      <label class="field"><span>Game</span><select id="dg-mode">${DARTS_MODES.map(([v, l]) => `<option value="${v}" ${v === '501' ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="field" data-for="x01"><span>In / out</span><select id="dg-io">
         <option value="so">Straight in / straight out</option><option value="do" selected>Double out</option><option value="di">Double in</option><option value="dido">Double in + double out</option></select></label>
       <label class="field hidden" data-for="cricket"><span>Players</span><select id="dg-format">
         <option value="1v1">1v1 (2 players)</option><option value="teams">2v2 teams (4 players: partners alternate)</option><option value="ffa">Free-for-all (2–4 players)</option></select></label>
       <label class="field hidden" data-for="cricket"><span>Round limit</span><select id="dg-rounds">
-        ${[0, 10, 15, 20, 25, 30].map((n) => `<option value="${n}" ${n === 20 ? 'selected' : ''}>${n ? `${n} rounds` : 'No limit'}</option>`).join('')}</select></label>
-      <label class="field hidden" data-for="c21"><span>Play</span><select id="dg-style">
-        <option value="solo">Solo practice (personal best is saved)</option><option value="race">Race with friends (2–8 players)</option></select></label>
+        ${[0, 10, 15, 20, 25, 30].map((n) => `<option value="${n}" ${n === 0 ? 'selected' : ''}>${n ? `${n} rounds` : 'No limit'}</option>`).join('')}</select></label>
+      <label class="field hidden" data-for="21"><span>Play</span><select id="dg-style">
+        <option value="solo">Solo practice (personal best is saved)</option><option value="h2h">Head-to-head (2–8 players)</option></select></label>
+      <label class="field hidden" data-for="21"><span>Total</span><select id="dg-scoring">
+        <option value="points">Points: each mark is worth the number (bull 25)</option><option value="marks">Marks only</option></select></label>
+      <label class="field hidden" data-for="21" data-h2h><span>Tiebreaker</span><select id="dg-tiebreak">
+        <option value="closest">Closest to the bull (one dart each)</option><option value="firstBull">First to hit the bull</option></select></label>
       <p class="muted small" id="dg-rules"></p>
       ${fee ? `<p class="muted small" id="dg-fee">Entry fee: <b>${fee} ${esc(app.board.currency)}</b> each, from your bankroll. The winner takes the pot.</p>` : ''}
       <div class="modal-btns"><button class="btn primary" id="dg-create">🎯 Create game</button></div>`;
     const RULES = {
       x01: 'Count down to exactly 0. Double in: nothing counts until you hit a double. Double out: finish on a double or the bull.',
-      cricket: '20–15 and the bull. 3 marks close a number; extra marks score while an opponent still has it open. Close everything with at least as many points to win.',
-      c21: '3 marks on 20, 19, 18, 17, 16, 15 and the bull, in that order. Only the current target counts. 21 marks to 0.',
+      cricket: '20–15 and the bull. 3 marks close a number (21 marks close them all); extra marks score while an opponent still has it open. Close everything with at least as many points to win.',
+      21: 'Seven rounds: 20, 19, 18, 17, 16, 15, then the bull. 3 darts each per round, only the round\'s target counts, and marks above 3 count too. Highest total wins. 3+ marks on every target: 21 ✓.',
       clock: 'Hit 1, 2, 3 … 20 in order, then the bull.',
     };
     const sync = () => {
       const m = $('#dg-mode', body).value;
       const kind = m === '301' || m === '501' ? 'x01' : m;
-      body.querySelectorAll('[data-for]').forEach((x) => x.classList.toggle('hidden', x.dataset.for !== kind));
+      const solo = m === '21' && $('#dg-style', body).value === 'solo';
+      body.querySelectorAll('[data-for]').forEach((x) => x.classList.toggle('hidden', x.dataset.for !== kind || (x.hasAttribute('data-h2h') && solo)));
       $('#dg-rules', body).textContent = RULES[kind];
       const feeEl = $('#dg-fee', body);
-      if (feeEl) feeEl.classList.toggle('hidden', m === 'c21' && $('#dg-style', body).value === 'solo');
+      if (feeEl) feeEl.classList.toggle('hidden', solo);
     };
     $('#dg-mode', body).onchange = sync;
     $('#dg-style', body).onchange = sync;
@@ -626,6 +632,8 @@ function renderDartsPanel() {
         format: $('#dg-format', body).value,
         rounds: Number($('#dg-rounds', body).value),
         style: $('#dg-style', body).value,
+        scoring: $('#dg-scoring', body).value,
+        tiebreak: $('#dg-tiebreak', body).value,
       });
     };
     return;
@@ -637,8 +645,8 @@ function renderDartsPanel() {
     ? `<p class="muted small">Teams: 1st &amp; 3rd to join are Team A, 2nd &amp; 4th Team B. Turns go A1, B1, A2, B2.</p>` : '';
   body.innerHTML = `
     <p><b>${esc(g.title)}</b>${g.fee ? ` · entry ${g.fee} · pot <b>${g.pot}</b>` : ''} · ${g.state === 'lobby' ? 'waiting to start' : 'playing'}</p>
-    ${g.state === 'lobby' || (g.mode !== 'cricket' && g.mode !== 'c21')
-    ? `<ul class="dp-list">${g.players.map((p) => `<li>${esc(p.name)}${p.id === g.creator ? ' <span class="muted small">(host)</span>' : ''}${p.id === me ? ' <span class="muted small">(you)</span>' : ''}<b>${g.state === 'lobby' && (g.mode === 'cricket' || g.mode === 'c21') ? '' : DS.simpleValue(g, p)}</b></li>`).join('')}</ul>`
+    ${g.state === 'lobby' || (g.mode !== 'cricket' && g.mode !== '21')
+    ? `<ul class="dp-list">${g.players.map((p) => `<li>${esc(p.name)}${p.id === g.creator ? ' <span class="muted small">(host)</span>' : ''}${p.id === me ? ' <span class="muted small">(you)</span>' : ''}<b>${g.state === 'lobby' && (g.mode === 'cricket' || g.mode === '21') ? '' : DS.simpleValue(g, p)}</b></li>`).join('')}</ul>`
     : DS.scoreHtml(g, me)}
     ${teams}
     <div class="modal-btns">
@@ -879,6 +887,8 @@ function openSettings() {
     <h4>Graphics</h4>
     <label class="vol"><span>Quality</span><select id="set-gfx">${gfxOptions()}</select><b></b></label>
     <p class="muted small">Auto watches the frame rate and picks a level for this computer<span id="set-gfx-now"></span>. Ultra is only ever picked by hand.</p>
+    <h4>Poker</h4>
+    <label class="check-row"><input type="checkbox" id="set-corner-up" ${cornerFaceUp() ? 'checked' : ''}> Always show my cards face up in the corner (no need to hold <kbd>SPACE</kbd>; only on your screen)</label>
     <h4>HUD</h4>
     <label class="check-row"><input type="checkbox" id="set-imm" ${app.imm.on ? 'checked' : ''}> Immersive HUD (the room on screen, UI only when it's needed). Off: the classic panels.</label>
     <label class="vol"><span>HUD opacity</span><input type="range" min="0.3" max="1" step="0.05" id="set-hud-op" value="${app.imm.settings.opacity}"><b>${Math.round(app.imm.settings.opacity * 100)}%</b></label>
@@ -902,6 +912,7 @@ function openSettings() {
   $('#set-ann', f.el).onchange = (e) => setAnnouncer(e.target.checked);
   $('#set-smoke', f.el).onchange = (e) => { localStorage.setItem(SMOKING_KEY, e.target.checked ? 'on' : 'off'); app.world.setShowSmoking(e.target.checked); };
   $('#set-imm', f.el).onchange = (e) => app.imm.setEnabled(e.target.checked);
+  $('#set-corner-up', f.el).onchange = (e) => { setCornerFaceUp(e.target.checked); app.poker.renderCorner(); };
   $('#set-hud-op', f.el).oninput = (e) => { app.imm.setOpacity(e.target.value); e.target.nextElementSibling.textContent = `${Math.round(app.imm.settings.opacity * 100)}%`; };
   $('#set-hints', f.el).onclick = () => { app.imm.resetHints(); toast('💡 Hints will show again.'); if (myTable()) app.imm.hint(myTable()); };
   const rec = mountRecorder($('.fp-rec', f.el), { onChange: sendVoiceLine });

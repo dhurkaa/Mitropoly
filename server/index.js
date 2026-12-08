@@ -450,7 +450,7 @@ io.on('connection', (socket) => {
 
 store.init().then(() => {
   ready = true;
-  server.listen(PORT, () => console.log(`${B.GAME_TITLE} running on http://localhost:${PORT}`));
+  server.listen(PORT, () => console.log(`MAK PUB running on http://localhost:${PORT}`));
 });
 
 // Render (and Ctrl+C) stop the server with a signal: save every seated poker stack first.

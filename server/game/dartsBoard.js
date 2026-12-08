@@ -142,7 +142,7 @@ function checkout(score, darts = 3, doubleOut = true) {
   return null;
 }
 
-// ---------------- marks (Cricket, Cricket-Style 21) ----------------
+// ---------------- marks (Standard Cricket, 21) ----------------
 /** The Cricket targets, in scoreboard order. 25 is the bull. */
 const CRICKET = [20, 19, 18, 17, 16, 15, 25];
 
@@ -152,14 +152,14 @@ function marksOf(d) {
   return d.mult || 0;
 }
 
-/** "T20", "D17", "Bull" (inner), "Outer bull", "20", or "Miss". */
+/** "T20", "D17", "Inner bull", "Outer bull", "20", or "Miss". */
 function hitName(d) {
   if (!marksOf(d)) return 'Miss';
-  if (d.seg === 25) return d.mult === 2 ? 'Bull' : 'Outer bull';
+  if (d.seg === 25) return d.mult === 2 ? 'Inner bull' : 'Outer bull';
   return d.label;
 }
 
-/** How a dart reads on the board in a marks game: "T20 – 3 marks", "Bull – 2 marks", "5 – no marks", "Miss". */
+/** How a dart reads on the board in a marks game: "T20 – 3 marks", "Inner bull – 2 marks", "5 – no marks", "Miss". */
 function markNote(d, counts = true) {
   const m = marksOf(d);
   if (!m) return 'Miss';

@@ -764,6 +764,9 @@ body:not(.immersive) #dart-arc { display: none !important; }
 .cricket-grid .cr-foot td { font-size: 13px; }
 .cricket-grid .now { background: rgba(159,217,255,.12); }
 .cricket-grid .cr-arrow { color: #9fd9ff; margin-right: 4px; font-size: 14px; }
+.cricket-grid tr.now th, .cricket-grid tr.now td { background: rgba(159,217,255,.08); }
+.cricket-grid .cr-plus { font-size: 10px; margin-left: 1px; color: #9fd9ff; vertical-align: super; }
+.gold21 { color: #ffd54f; font-weight: 700; white-space: nowrap; }
 .cr-mpr { text-align: center; margin-top: 2px; }
 .cr-mpr .cur { color: var(--gold); }
 .tb-darts { margin-bottom: 8px; }
@@ -776,3 +779,31 @@ body:not(.immersive) #dart-arc { display: none !important; }
 
 /* panels pinned from the Esc menu fade in too */
 body.immersive.pin-lobby #lobby-panel, body.immersive.pin-table .panel { animation: fadeIn .25s ease; }
+
+/* ---- your hole cards, bottom-left corner (every view) ---- */
+#hole-corner { position: absolute; left: 40px; bottom: 26px; z-index: 6; width: 220px; height: 176px; pointer-events: auto; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none;
+  transform: translateX(-140%) rotate(-8deg); opacity: 0; transition: transform .45s cubic-bezier(.2,1.25,.4,1), opacity .3s ease; }
+#hole-corner.in { transform: none; opacity: 1; }
+#hole-corner.out { transform: translateY(40%); opacity: 0; pointer-events: none; }
+#hole-corner.folded { transform: translateX(-130%) rotate(-14deg); opacity: 0; pointer-events: none; transition-duration: .5s, .45s; }
+#hole-corner .hc-cards { position: relative; height: 140px; perspective: 700px; }
+#hole-corner .hc-card { position: absolute; bottom: 0; width: 90px; height: 126px; transform-origin: 50% 110%; filter: drop-shadow(0 10px 14px rgba(0,0,0,.5)); transition: transform .3s ease; }
+#hole-corner .hc-0 { left: 6px; transform: rotate(-9deg); }
+#hole-corner .hc-1 { left: 66px; transform: rotate(6deg) translateY(-4px); }
+#hole-corner .flip { width: 90px; height: 126px; transition: transform .42s cubic-bezier(.3,1.3,.5,1); }
+#hole-corner .hc-1 .flip { transition-delay: .06s; }
+#hole-corner .pcard.big { width: 90px; height: 126px; font-size: 34px; border-radius: 9px; animation: none; }
+#hole-corner .pcard.back { border-width: 5px; }
+#hole-corner.up .flip { transform: rotateY(180deg); }
+#hole-corner.up .hc-0 { transform: rotate(-11deg) translateY(-10px) scale(1.08); }
+#hole-corner.up .hc-1 { transform: rotate(8deg) translateY(-14px) scale(1.08); }
+#hole-corner .hc-label { margin-top: 6px; min-height: 22px; padding-left: 8px; font-size: 13px; color: rgba(255,255,255,.85); text-shadow: 0 1px 3px rgba(0,0,0,.8); white-space: nowrap; }
+#hole-corner .hc-label kbd { font-size: 11px; }
+#hole-corner .hc-hand { font-weight: 700; color: #ffe27a; }
+/* Classic HUD: the corner sits above the chat box; the poker bar no longer repeats the cards. */
+body:not(.immersive) #hole-corner { bottom: 262px; }
+#poker-bar .p-cards { display: none !important; }
+/* Immersive: the faint chat lines move up out of the corner while you hold cards. */
+body.immersive.hole-corner-on #chat-lines { bottom: 214px; }
+body.immersive.hole-corner-on #chat { bottom: 196px; }
+@media (prefers-reduced-motion: reduce) { #hole-corner, #hole-corner .flip, #hole-corner .hc-card { transition-duration: .01s !important; } }

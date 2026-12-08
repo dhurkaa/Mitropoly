@@ -75,7 +75,7 @@ export class PokerTable {
     base.castShadow = base.receiveShadow = true;
     st.add(base);
     // Felt with printed logo
-    const feltTex = TX.felt('#1d7a3a', 'MITROPOLY', "TEXAS HOLD'EM");
+    const feltTex = TX.felt('#1d7a3a', 'MAK PUB', "TEXAS HOLD'EM");
     const felt = new THREE.Mesh(new THREE.ShapeGeometry(oval(A - 0.05, B - 0.05), 64), new THREE.MeshStandardMaterial({ map: feltTex, roughness: 1 }));
     // ShapeGeometry UVs are in shape units; remap to 0..1
     const uv = felt.geometry.attributes.uv;
@@ -377,7 +377,7 @@ export class PokerTable {
     if (color === this.feltColor) return;
     this.feltColor = color;
     const old = this.feltMat.map;
-    this.feltMat.map = TX.felt(color, 'MITROPOLY', "TEXAS HOLD'EM");
+    this.feltMat.map = TX.felt(color, 'MAK PUB', "TEXAS HOLD'EM");
     this.feltMat.needsUpdate = true;
     if (old) old.dispose();
   }
