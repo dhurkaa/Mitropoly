@@ -192,7 +192,11 @@ class PlayerStore {
       if (rec) this.cache.set(id, rec);
     }
     if (!rec) return null;
-    if (rec.keyHash !== hashKey(secret)) throw new Error('That player ID is saved with a different key');
+    if (rec.keyHash !== hashKey(secret)) {
+      const err = new Error('That player ID is saved with a different key');
+      err.code = 'KEY_MISMATCH';
+      throw err;
+    }
     return rec;
   }
 
