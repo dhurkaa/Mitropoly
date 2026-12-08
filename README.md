@@ -1,19 +1,24 @@
 # MITROPOLY
 
-A 3D first-person game room for friends, played in the browser. One room holds a **Monopoly table** (2–8 players) and a **Texas Hold'em table** (2–8 players). You walk around as a caricature character (big nose, bushy beard, floppy gnome hood, chunky sneakers), sit down at either table, and talk using proximity voice chat.
+A 3D first-person game room for friends, played in the browser. One room holds a **Monopoly table** (2–8 players), a **Texas Hold'em table** (2–8 players), an **Okey table** (2–4 players) and a **dartboard** (1–8 players). You walk around as a caricature character (big nose, bushy beard, floppy gnome hood, chunky sneakers), sit down at any table, and talk using proximity voice chat.
 
 Features:
 - Character editor with tabs for body, face, outfit and token, a randomize button, and your own picture on the hoodie.
 - Animated characters: they walk, breathe and blink, their hoods swing, their mouths move while they talk on voice, and they do six emotes (keys 1–6). They also react by themselves when they buy property, go to jail or win.
 - Dice rolls: the roller's character shakes the dice in their hand and throws them, and the camera swings over the board so everyone sees where the token lands.
 - A detailed club room: a bar with a neon sign, a fireplace lounge, bookshelves, a jukebox, a ceiling fan, a working clock, and the posters (Hama Makin, Pallm Dekqimi, Dhurim Pacovi).
-- Host settings: lobby name, room mood (Classic den, Midnight or High roller), Monopoly starting money and Pass GO amount, poker buy-in and blinds.
+- Host settings: lobby name, room mood (Classic den, Midnight or High roller), Monopoly starting money and Pass GO amount, poker buy-in and blinds, the poker rebuy waits, the price of a pack of cigarettes and a darts entry fee. The last three can also be changed later under **🏠 House rules** in the Lobby panel.
 - Dice are thrown with real physics: they tumble, bounce off the board's edge and land on the rolled numbers.
 - Poker chips are saved: your bankroll follows you to any poker table, in any lobby, on any day.
 - Hold **Space** to peek at your poker cards. They stay face down until you do.
 - A working bar: order a drink from the bartender, carry it around, sip it, and put it on the table when you sit down.
 - A chalkboard next to the poker table keeps score for the evening.
-- Record your own poker voice lines ("Check", "Call", "Raise", "All-in", "Fold", "Win"). Everyone hears them from your character.
+- Record your own voice lines ("Check", "Call", "Raise", "All-in", "Fold", "Win", and "Okey finish"). Everyone hears them from your character.
+- Poker rebuys have a cooldown that grows each time (5, 15, 30 minutes, then doubling).
+- Monopoly owners can let someone off the rent, or never charge a friend at all (🤝).
+- Playable darts on the east wall: 501 (double out on or off) and Around the Clock, thrown in first person.
+- An Okey table (Turkish tile rummy, like Okey Plus): classic 20-point games, or Okey Plus rounds played for Maka.
+- A cigarette machine by the bar. Your Maka (the saved poker bankroll) buys packs; smoke, offer one to a friend, or light theirs. Anyone can hide it all in Settings.
 
 ## Run it locally
 
@@ -48,11 +53,11 @@ A Render web service forgets its files on every restart and redeploy. To keep ev
 1. On Render, choose **New → Postgres**. Any name works. Pick the same region as the web service and the plan you want (check Render's current limits for free databases).
 2. When it's ready, open the database and copy its **Internal Database URL**.
 3. Open the web service → **Environment** → add `DATABASE_URL` with that URL, and save. Render redeploys.
-4. The deploy log should say `poker bankrolls are saved in PostgreSQL`.
+4. The deploy log should say `poker bankrolls (Maka wallets) are saved in PostgreSQL`.
 
-That's all: `npm install` generates the Prisma client, and the server creates the `PokerPlayer` table the first time it starts. To create it by hand instead, run `npm run db:push` with `DATABASE_URL` set. If the database can't be reached, the server logs why and falls back to the JSON file, so the game keeps working.
+That's all: `npm install` generates the Prisma client, and the server creates the `PokerPlayer` table the first time it starts (and adds new columns to a table made by an older version). The same row holds the player's Maka, poker stats, rebuy cooldown and cigarettes. To create it by hand instead, run `npm run db:push` with `DATABASE_URL` set. If the database can't be reached, the server logs why and falls back to the JSON file, so the game keeps working.
 
-When the server is stopped or redeployed in the middle of a hand, everyone at the poker table keeps their chips, including what they had in the pot.
+When the server is stopped or redeployed in the middle of a hand, everyone at the poker table keeps their chips, including what they had in the pot. Bets in an unfinished Okey Plus round and darts entry fees go back to the players.
 
 ### Voice chat behind strict networks (optional)
 
@@ -73,16 +78,19 @@ Alternatively, `ICE_SERVERS` accepts a full JSON array of RTCIceServer objects.
 | Walking | Click the view to look around. **WASD** move, **Shift** run, **Space** jump, **Esc** free the mouse, **E** sit at a nearby chair |
 | At a table | Hold **right mouse** and drag to look around, **scroll** to zoom, **V** overhead view, **Q** stand up |
 | Monopoly | **R** roll, **B** buy, **E** end turn. Hover a space to see its card |
-| Poker | **F** fold, **C** check or call. Type an amount in the bet box and press **Enter** to bet or raise. Min, ½ Pot, Pot and Max fill in the box |
+| Poker | **F** fold, **C** check or call (while it's your turn). Type an amount in the bet box and press **Enter** to bet or raise. Min, ½ Pot, Pot and Max fill in the box |
 | Peeking | Hold **Space** to look at your cards. On a touch screen, press and hold the cards |
 | The bar | Walk up to the counter and press **E** to order. **G** sip, **X** put it down (on the bar) or throw it away |
+| Cigarettes | **E** at the machine (or the bar) to buy a pack. **C** light up, **C** again for a drag, **C C** quickly to put it out. **F** offers the player you're looking at a cigarette, a pack or a light |
+| Darts | **E** at the throw line opens the darts panel. At the line: aim with the mouse, hold **left mouse** to wind up, release to throw, hold **right mouse** to steady your hand. **WASD** steps back |
+| Okey | Drag tiles to sort your rack. Click the pile (or drag your left neighbour's tile onto the rack) to draw. Drag a tile to **Discard**, or your last tile onto 🏁 to finish. **Arrange runs** / **Arrange pairs** sort for you |
 | Anywhere | **1–6** emotes, **M** mute, **Enter** chat, **⚙️** volume and voice lines. The 🎥 button turns the dice camera on or off |
 
 If the game runs slowly on a weak laptop, add `?lowgfx=1` to the URL. This turns off shadows and antialiasing.
 
 ## Rules
 
-**Texas Hold'em:** no-limit poker with blinds that rotate around the table. All-ins create side pots. Each decision has a 30-second timer, after which you check if you can, otherwise you fold. A player who runs out of chips can rebuy for the lobby's buy-in.
+**Texas Hold'em:** no-limit poker with blinds that rotate around the table. All-ins create side pots. Each decision has a 30-second timer, after which you check if you can, otherwise you fold. A player who runs out of chips can rebuy for the lobby's buy-in, but each rebuy starts a wait before the next one: 5 minutes after the 1st, 15 after the 2nd, 30 after the 3rd, then it doubles (60, 120, 240 minutes…) up to 24 hours. After 24 hours without a rebuy it's back to 5 minutes. The wait belongs to the player (it's saved with the bankroll), so leaving, refreshing or going to another lobby doesn't reset it. While you wait, the Rebuy button counts down ("Rebuy in 12:34"); stay and watch or stand up. The host can change the list of waits. The chalkboard still counts every rebuy.
 
 **Monopoly** uses the classic rules and amounts:
 - Everyone starts with 1500 Maka and collects 200 Maka for passing GO.
@@ -95,6 +103,8 @@ If the game runs slowly on a weak laptop, add `?lowgfx=1` to the URL. This turns
 - Players can trade cash, properties and Get Out of Jail Free cards. A property can't be traded while its set has buildings.
 - If you can't pay what you owe, you raise money or go bankrupt. A bankrupt player's assets go to the creditor, or back to the bank if the debt was to the bank.
 - Free Parking does nothing.
+- **Rent is the owner's call.** When someone lands on your property (also when a card sends them there, like double rent at the nearest station), you get 8 seconds: **Collect** or **Let it slide**. Doing nothing collects. Letting it slide waives all of it (it never becomes a debt), the log says "Eris let Dhurka off the hook (350 Maka)" and your character waves. If you're disconnected, the rent is collected straight away. Meanwhile the player who landed can look at their properties but can't roll or end the turn.
+- **Free rent for…**: the 🤝 switch next to a player in the Players list means they never pay you rent, with no prompt (for alliances). Players who get free rent from someone show a small 🤝 badge.
 
 ## Poker: bankroll, peeking, scoreboard, voice lines
 
@@ -112,6 +122,46 @@ If the game runs slowly on a weak laptop, add `?lowgfx=1` to the URL. This turns
 The leader gets a chalk crown and the biggest loser a chalk skull. A changed row is wiped with the eraser and written again. People who join late see the full board. The same table is in **📋 Scoreboard** in the poker panel.
 
 **Voice lines.** Under **🎙️ My voice lines** (poker panel) or **⚙️ Settings**, record up to 4 seconds each for Check, Call, Raise/Bet, All-in, Fold and Win a pot, or upload an audio file. The recorder opens over the table, so you stay seated. If it's your turn, your timer keeps running and is shown in the panel. Your lines are kept in your browser and sent to the lobby when you join. They play from your character's mouth. For lines you haven't recorded, a table announcer reads the action out (you can switch it off in Settings). The first time you sit at the poker table, the game offers to record them.
+
+## Darts
+
+The board hangs in a cabinet on the east wall, next to the chalkboard; the inside of its doors is a small chalk scoreboard. There's a brass throw line (oche) on the floor 2.37 m in front of it, and a high table with a cup of darts.
+
+- Walk up to the line and press **E**: set up a game (**501** with double out on or off, or **Around the Clock**: 1 to 20 in order, then the bull) or join one that is waiting. 1–8 players. Whoever set it up starts it.
+- On your turn you step up to the line. Your aim sways gently like a real hand; hold the **right mouse button** to steady it for a moment (then you need to catch your breath). Hold the **left mouse button** to wind up (the arm pulls back and the power meter fills, then empties again), and release to throw. Power decides how high or low the dart lands.
+- Darts fly in an arc and stick with a thunk. Misses stick in the wall or drop to the floor.
+- Scoring comes from the exact point the dart hits: singles, doubles (outer ring), trebles (inner ring), 25 for the outer bull, 50 for the bull. **501:** going below zero, landing on 1 (with double out) or finishing without a double is a bust, and the score goes back to where the turn started. **Around the Clock:** you move on only by hitting your current number (any ring).
+- 3 darts a turn. Then they're pulled out and the next player steps up; everyone else waits back from the line. The HUD shows whose turn it is, darts left, everyone's score and a checkout hint in 501 ("T20 T20 BULL"). The cabinet doors show the same in chalk.
+- 180s and bulls get a cheer, busts a groan; characters cheer, facepalm, or dance on the winning throw.
+- Everything is decided on the server: your browser only sends where you aimed, the power and the sway at the moment you let go. The server adds a little random spread, works out where the dart lands and scores it, so everyone sees the same throw.
+- Entry fee (optional, off by default): the host can set one; it comes from each player's bankroll and the winner takes the pot. Leaving before the start gives it back.
+
+## Okey
+
+The square table in the south-west corner, by the bookshelves. Walk up and press **E** to sit; 2–4 players (4 is the classic game). Anyone seated can start a game; anyone else can watch. You only ever receive your own tiles: the others see the backs of your rack.
+
+**The tiles.** 106: yellow, blue, black and red, 1–13, two of each, plus 2 fake okeys (★). Each round one tile is turned face up as the **indicator** (a fake okey never is). The **okey** is one higher in the same colour (13 → 1); the two okeys are wild. The fake okeys are not wild: they count as the okey's colour and number.
+
+**Playing.** The starting player gets 15 tiles and begins by discarding one; everyone else gets 14. The start moves one seat to the right each round. Turns go to the right: take the top of the face-down pile **or** the tile your left neighbour just discarded, then discard one face up to your right. 20 seconds a turn; if time runs out you draw from the pile and throw that tile away.
+
+**Finishing.** Lay out 14 tiles as runs (3+ in a row, same colour; 12-13-1 is fine, 13-1-2 isn't) and sets (3 or 4 of a number in different colours), with okeys filling any gap. Or as 7 pairs of identical tiles (an okey can complete a pair). Then drag your 15th tile onto 🏁 in the middle. Groups are what's between the gaps on your rack. If something's wrong the finish is refused and the wrong groups turn red (no penalty). Finishing by putting down an okey is an "okey finish". A player holding the indicator's twin can show it on their first turn, before they discard. If the pile runs out, nobody wins the round.
+
+**Scoring.** Picked when the game is set up:
+- **Classic (20 points):** everyone starts on 20. When someone finishes, the others lose 2 (normal), 4 (okey finish), 4 (pairs) or 8 (pairs ending with an okey). Showing the indicator costs everyone else 1. When someone is at 0 or below, the highest score wins.
+- **Okey Plus (for Maka):** every round is played for Maka from the saved bankroll. Pick the bet (25 / 50 / 100 / 250 / 500). Everyone puts it in at the start; the winner takes the pot, and each loser pays extra for a special finish (×2 for an okey or pairs finish, ×4 for pairs with an okey). Showing the indicator earns 25% of the bet from each other player. A round with no winner gives the bets back. You need 4× the bet to sit at a Maka table, and you can only play for Maka in one lobby at a time.
+
+**The rack.** Drag tiles around (two rows, gaps allowed), or press **Arrange runs** / **Arrange pairs**. The bar shows this round's okey, the indicator and how many tiles are left. In 3D, characters reach for the pile and flick their discards; the winner slams the last tile down, cheers, and their rack tilts toward the table so everyone can see it.
+
+## Cigarettes and your Maka wallet
+
+Your **Maka** is your saved poker bankroll; when you're not at a table it's shown top left ("👛 1,240 Maka").
+- **Buying:** the cigarette machine stands by the bar (glowing panel, pull knobs). Walk up and press **E**, or buy from the bartender in the bar menu. A pack of 20 costs 50 Maka (the host can change it) and comes with a free lighter. You can't buy while you have chips in a poker hand or a bet in an Okey round.
+- **Smoking:** **C** anywhere, walking or seated at any table. Your character takes one out, flicks the lighter and lights up; the tip glows brighter with every drag (every few seconds, or **C** for one right now), smoke comes out with each breath and a thin trail rises from the tip. It burns down with the odd bit of ash and lasts about 3 minutes; **C C** quickly puts it out early. Seated, it rests in an ashtray in front of you between drags. There are ashtrays on every table, the bar and the coffee table.
+- **Giving:** look at someone within about 2 m and press **F** (or use 🤝 next to their name in the Lobby panel) to offer a cigarette or a whole pack, or to light their cigarette. They get "Ana offers you a cigarette – Accept / No thanks"; accepting plays a hand-over and moves it on the server.
+- Purely cosmetic: no health effects. **⚙️ → Show smoking** hides cigarettes, smoke and offers on your own screen.
+- The server checks everything: you can't give more than you have, buy without the Maka, or send more than one offer every few seconds. Inventories are saved with the bankroll.
+
+At the poker table **C** and **F** are still check/call and fold while it's your turn.
 
 ## The bar
 
@@ -131,6 +181,9 @@ Every sound is generated in code and comes from where it happens in the room. Th
 - **Fireplace:** a low roar with quiet crackles and pops. It's local: silent beyond about 6 m and louder as you walk up to it.
 - **Bar:** the bartender pours, glasses clink, sips gulp, and a thrown-away glass breaks.
 - **Chalkboard:** the eraser and the chalk scratching out new numbers.
+- **Darts:** a whoosh as the dart leaves the hand, a thunk in the board (harder in the wall), a clatter on the floor, the darts being pulled out, a cheer for 180s and bulls, a groan for a bust.
+- **Okey:** the shuffle rattle at the start of a round, tile clacks, and a knock when a tile is put down.
+- **Cigarettes:** the lighter's click and gas, the drag and the exhale, the machine dropping a pack.
 - **Voice-over:** characters say short gibberish lines in their own voice ("Mine!" when buying, "Oh no!" at Jail) and their mouths move while they talk. At poker, recorded voice lines or the announcer take over.
 
 **⚙️ Settings** has volume sliders for master, sound effects (including the fireplace), character voices and the announcer, and voice chat. Each has its own channel in `public/js/audio.js`. The sounds themselves are in `public/js/sfx.js`.
@@ -144,20 +197,28 @@ Every property name, price and rent is in `server/game/board.js`. Edit it and re
 ```
 server/
   index.js          Express + Socket.IO: lobby/game events, WebRTC signaling relay, voice-line clips
-  rooms.js          Lobbies, seats, host, reconnects, drinks, peeking, voice lines, input sanitizing
-  store.js          Saved poker bankrolls: PostgreSQL via Prisma, or data/players.json
+  rooms.js          Lobbies, seats, host, reconnects, drinks, peeking, voice lines, wallet, rebuy cooldown,
+                    cigarettes and gifts, darts and Okey hooks, input sanitizing
+  store.js          Saved players (bankroll = Maka, stats, rebuy cooldown, cigarettes): PostgreSQL via Prisma, or data/players.json
   session.js        The lobby's poker scoreboard (Profit / Rebuys / Total Loss)
   game/board.js     Board data (names, prices, rents)
   game/cards.js     Chance / Community Chest decks
   game/engine.js    Monopoly rules engine (pure state machine)
   game/poker.js     Texas Hold'em engine (blinds, betting, side pots, showdown)
   game/pokerEval.js Poker hand ranking
+  game/darts.js     Darts games (501 / Around the Clock), turns, entry fees
+  game/dartsBoard.js Dartboard geometry, scoring, throw physics, checkouts (shared with the browser)
+  game/okey.js      Okey table engine (dealing, turns, timers, both scoring modes, private racks)
+  game/okeyRules.js Okey tiles, run/set/pair checks, auto-arrange (shared with the browser)
 prisma/
   schema.prisma     The PokerPlayer table
 public/
   js/world.js       Renderer, bloom, walking/sitting, cameras (dice cam, peeking), players, drinks, bartender
   js/room.js        The detailed club room (bar, fireplace, posters, lights…)
-  js/monopolyTable.js / js/pokerTable.js   The two tables and their animations
+  js/monopolyTable.js / js/pokerTable.js / js/okeyTable.js   The tables and their animations
+  js/okeyHud.js     The Okey rack panel (drag and drop, arrange, finish)
+  js/dartsArea.js   The darts corner: board, cabinet with chalk doors, oche, dart flights
+  js/smoking.js     Cigarettes, lighter, pack, ashtrays and the smoke particles
   js/avatar.js      Caricature characters, pose blending, emotes, hood physics + tokens
   js/textures.js    Procedural textures and the posters (no image files needed)
   js/pokerHud.js    Poker controls: bet box, peeking, bankroll
@@ -175,13 +236,16 @@ public/
   js/customizer.js  Character editor + image upload (cropped/compressed to 256px)
   js/main.js        App controller / socket wiring
 test/
-  rules.js          Targeted rule checks
+  rules.js          Targeted rule checks (incl. collect / let it slide / timeout / owner offline / free rent / rent from cards)
   simulate.js       400 random bot games checking engine invariants
   poker.js          Hand ranking + ~14,000 simulated poker hands (chips are never created or lost)
   persist.js        Bankrolls save and reload (mid-hand disconnects, other lobbies, rebuys, restarts)
   scoreboard.js     Profit / Rebuys / Total Loss across rebuys, side pots, split pots, players leaving
+  okey.js           Okey: the okey from the indicator, hand checks, both scoring modes, private racks, 3000 bot rounds
+  extras.js         Rebuy cooldown, darts scoring and server-side throws, cigarettes, Okey Plus wallets, refunds on shutdown
   bets.mjs          The bet box rejects non-numbers, decimals, too little and too much
   browser.mjs       Two players in headless Chrome: drinks, peeking, a typed raise with a voice line, the chalkboard
+  browser-games.mjs Two players: buying and smoking, giving a cigarette, a darts turn, waiving rent, a full Okey round
 ```
 
-Run the tests with `npm test`. The browser test needs Google Chrome: `npm run test:browser` (set `CHROME_PATH` if Chrome isn't found).
+Run the tests with `npm test`. The two browser tests need Google Chrome: `npm run test:browser` (set `CHROME_PATH` if Chrome isn't found).

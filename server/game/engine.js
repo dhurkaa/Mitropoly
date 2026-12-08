@@ -8,6 +8,7 @@
  *   roll    -> may roll (or pay/use card when in jail)
  *   buy     -> landed on unowned property: buy or auction
  *   auction -> everyone bids; ends on passes or timer
+ *   rent    -> landed on someone's property: the owner collects or lets it slide (timer)
  *   end     -> may end turn
  *   over    -> game finished
  * Outstanding debts (state.debts) block roll/buy/end until the debtor pays or goes bankrupt.
@@ -19,6 +20,7 @@ const { CHANCE, CHEST } = require('./cards');
 const PLAYER_COLORS = ['#e53935', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#fb8c00', '#00acc1', '#ec407a'];
 const AUCTION_START_MS = 20000;
 const AUCTION_BID_MS = 10000;
+const RENT_DECISION_MS = 8000;
 const MAX_EVENTS = 40;
 const MAX_LOG = 80;
 
@@ -44,6 +46,10 @@ class Game {
     if (players.length < 2 || players.length > 8) fail('Need 2–8 players');
     this.rng = opts.rng || Math.random;
     this.now = opts.now || Date.now;
+    /** (id) -> false when that player has lost their connection: their rent is collected at once. */
+    this.isConnected = opts.isConnected || (() => true);
+    /** Extra time on the rent timer while the dice and the token are still moving on screen. */
+    this.rentGraceMs = opts.rentGraceMs || 0;
     const startingCash = opts.startingCash || B.STARTING_CASH;
     this.goSalary = Number.isInteger(opts.goSalary) ? opts.goSalary : B.GO_SALARY;
     this.seq = 0;
@@ -59,6 +65,7 @@ class Game {
       jailTurns: 0,
       goojf: [], // deck names: 'chance' | 'chest'
       bankrupt: false,
+      freeRent: [], // ids of players whose rent this player always waives (🤝)
     }));
     this.props = B.SPACES.map((s) => (B.isOwnable(s.index) ? { owner: null, houses: 0, mortgaged: false } : null));
     this.housesLeft = B.MAX_HOUSES;
@@ -75,6 +82,7 @@ class Game {
     this.extraRoll = false;
     this.pendingBuy = null;
     this.auction = null;
+    this.rent = null; // { payer, owner, space, amount, reason, deadline, back }
     this.debts = [];
     this.trades = [];
     this.tradeSeq = 0;
@@ -187,7 +195,7 @@ class Game {
       const owner = this.player(prop.owner);
       const diceSum = opts.diceSum ?? (this.dice ? this.dice[0] + this.dice[1] : 0);
       const rent = this.rentFor(i, { diceSum, stationMult: opts.stationMult, utilityTimes: opts.utilityTimes });
-      this.pay(p, owner, rent, `rent for ${B.label(i)}`);
+      this.askRent(p, owner, i, rent);
       return;
     }
     switch (s.type) {
@@ -204,6 +212,68 @@ class Game {
       default:
         break;
     }
+  }
+
+  // ---------- rent decision ----------
+  /**
+   * Rent is due: the owner gets a few seconds to collect it or let it slide. Landing is always
+   * the last thing that happens in a move, so the turn simply waits in the 'rent' phase.
+   * Players on the owner's 🤝 list never pay; a disconnected owner collects at once.
+   */
+  askRent(p, owner, space, amount) {
+    if (amount <= 0) return;
+    const reason = `rent for ${B.label(space)}`;
+    if (owner.freeRent.includes(p.id)) {
+      this.addLog(`🤝 ${owner.name} lets ${p.name} stay at ${B.label(space)} for free (${this.money(amount)}).`);
+      this.emit({ t: 'waive', owner: owner.id, pid: p.id, space, amount, auto: true });
+      return;
+    }
+    if (!this.isConnected(owner.id)) { this.pay(p, owner, amount, reason); return; }
+    this.rent = { payer: p.id, owner: owner.id, space, amount, reason, deadline: this.now() + RENT_DECISION_MS + this.rentGraceMs };
+    this.phase = 'rent';
+    this.addLog(`${p.name} landed on ${owner.name}'s ${B.label(space)}: rent ${this.money(amount)}.`);
+    this.emit({ t: 'rentAsk', owner: owner.id, pid: p.id, space, amount });
+  }
+
+  /** The owner decided (or the timer ran out): take the rent, or waive all of it. */
+  settleRent(waive) {
+    const r = this.rent;
+    if (!r) return;
+    this.rent = null;
+    const payer = this.player(r.payer);
+    const owner = this.player(r.owner);
+    if (payer && owner && !payer.bankrupt && !owner.bankrupt) {
+      if (waive) {
+        this.addLog(`${owner.name} let ${payer.name} off the hook (${this.money(r.amount)}).`);
+        this.emit({ t: 'waive', owner: owner.id, pid: payer.id, space: r.space, amount: r.amount });
+      } else this.pay(payer, owner, r.amount, r.reason);
+    }
+    if (this.phase === 'rent') {
+      this.phase = 'end';
+      this.afterLanding();
+    }
+  }
+
+  a_rent(p, { collect }) {
+    const r = this.rent;
+    if (this.phase !== 'rent' || !r) fail('No rent to decide');
+    if (r.owner !== p.id) fail('Only the owner decides');
+    this.settleRent(!collect);
+  }
+
+  /** "Free rent for…": this player never pays you rent (no prompt). */
+  a_freeRent(p, { to, on }) {
+    const other = this.player(to);
+    if (!other || other.id === p.id) fail('Pick another player');
+    p.freeRent = p.freeRent.filter((id) => id !== other.id);
+    if (on) p.freeRent.push(other.id);
+    this.addLog(on ? `🤝 ${p.name} won't charge ${other.name} rent.` : `${p.name} charges ${other.name} rent again.`);
+  }
+
+  /** The owner lost their connection while deciding: collect now. */
+  playerDisconnected(pid) {
+    if (this.rent && this.rent.owner === pid) { this.settleRent(false); return true; }
+    return false;
   }
 
   drawCard(p, deckName) {
@@ -280,7 +350,7 @@ class Game {
   }
 
   afterLanding() {
-    if (this.phase === 'buy') return;
+    if (this.phase === 'buy' || this.phase === 'rent') return;
     this.phase = this.extraRoll && !this.cur.inJail && !this.cur.bankrupt ? 'roll' : 'end';
   }
 
@@ -304,6 +374,7 @@ class Game {
     this.phase = 'over';
     this.winner = alive[0] ? alive[0].id : null;
     this.auction = null;
+    this.rent = null;
     this.trades = [];
     if (alive[0]) {
       this.addLog(`🏆 ${alive[0].name} wins the game!`);
@@ -624,7 +695,14 @@ class Game {
     this.debts = this.debts.filter((d) => d.debtor !== p.id);
     this.debts.forEach((d) => { if (d.creditor === p.id) d.creditor = null; });
     this.trades = this.trades.filter((t) => t.from !== p.id && t.to !== p.id);
+    this.players.forEach((o) => { o.freeRent = o.freeRent.filter((id) => id !== p.id); });
     this.emit({ t: 'bankrupt', pid: p.id });
+    // A rent decision involving them is void (waived rent never creates a debt either).
+    if (this.rent && (this.rent.payer === p.id || this.rent.owner === p.id)) {
+      const payerGone = this.rent.payer === p.id;
+      this.rent = null;
+      if (this.phase === 'rent' && !payerGone) { this.phase = 'end'; this.afterLanding(); }
+    }
 
     if (this.auction) {
       const a = this.auction;
@@ -719,6 +797,10 @@ class Game {
       this.endAuction();
       return true;
     }
+    if (this.rent && this.now() >= this.rent.deadline) {
+      this.settleRent(false);
+      return true;
+    }
     return false;
   }
 
@@ -742,6 +824,7 @@ class Game {
       extraRoll: this.extraRoll,
       pendingBuy: this.pendingBuy,
       auction: this.auction && { ...this.auction, remaining: Math.max(0, this.auction.deadline - now) },
+      rent: this.rent && { payer: this.rent.payer, owner: this.rent.owner, space: this.rent.space, amount: this.rent.amount, remaining: Math.max(0, this.rent.deadline - now), total: RENT_DECISION_MS },
       debts: this.debts,
       trades: this.trades,
       housesLeft: this.housesLeft,

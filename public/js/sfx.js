@@ -258,7 +258,102 @@ const SOUNDS = {
   /** Felt eraser wiping a row. */
   eraser(c, d, t) { return hiss(c, d, t, { type: 'lowpass', f: 1200, f2: 700, attack: 0.05, dur: 0.3, gain: 0.08 }); },
 
+  // ---- darts ----
+  /** A dart sinking into the board (sisal: dull) or the wall (wood: harder). */
+  thunk(c, d, t, o) {
+    const wall = o.surface === 'wall';
+    tone(c, d, t, { f: wall ? 420 : 240, f2: wall ? 180 : 110, dur: 0.07, gain: 0.35 });
+    hiss(c, d, t, { type: 'bandpass', f: wall ? 2600 : 1400, q: 1.5, dur: 0.03, gain: 0.25 });
+    tone(c, d, t + 0.005, { type: 'triangle', f: rnd(1700, 2100), dur: 0.12, gain: 0.03 }); // the flight shivering
+    return 0.2;
+  },
+  /** A dart clattering on the floorboards. */
+  clatter(c, d, t) {
+    [0, 0.09, 0.15].forEach((k, i) => { tone(c, d, t + k, { f: rnd(900, 1400), dur: 0.04, gain: 0.08 / (i + 1) }); hiss(c, d, t + k, { type: 'highpass', f: 3000, dur: 0.02, gain: 0.08 / (i + 1) }); });
+    return 0.3;
+  },
+  /** Darts being worked out of the board. */
+  pull(c, d, t) {
+    [0, 0.25, 0.5].forEach((k) => hiss(c, d, t + k + rnd(0, 0.05), { type: 'bandpass', f: 1800, f2: 900, q: 2, attack: 0.02, dur: 0.12, gain: 0.07 }));
+    return 0.7;
+  },
+  /** A small crowd cheering (180, a bull, a win). */
+  cheer(c, d, t, o) {
+    const big = o.big ? 1.4 : 1;
+    hiss(c, d, t, { type: 'bandpass', f: 900, f2: 1300, q: 0.7, attack: 0.15, dur: 1.4 * big, gain: 0.1 });
+    for (let i = 0; i < 10; i++) tone(c, d, t + rnd(0, 0.6), { type: 'sawtooth', f: rnd(260, 520), f2: rnd(400, 700), attack: 0.05, dur: rnd(0.25, 0.6), gain: 0.012 });
+    for (let i = 0; i < 14; i++) hiss(c, d, t + 0.4 + rnd(0, 1.1 * big), { type: 'bandpass', f: rnd(1500, 2500), q: 2, dur: 0.02, gain: 0.05 }); // claps
+    return 1.7 * big;
+  },
+  /** "Ohhh": a disappointed groan (a bust). */
+  groan(c, d, t) {
+    for (let i = 0; i < 5; i++) {
+      const f = rnd(140, 220);
+      const o = c.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f * 1.15, t);
+      o.frequency.exponentialRampToValueAtTime(f * 0.8, t + 1);
+      const bp = c.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = 600; bp.Q.value = 2;
+      o.connect(bp).connect(env(c, d, t + rnd(0, 0.1), { attack: 0.15, dur: 0.9, gain: 0.04 }));
+      o.start(t); o.stop(t + 1.2);
+    }
+    return 1.2;
+  },
+
+  // ---- okey ----
+  /** Tile on tile. */
+  clack(c, d, t, o) {
+    const n = o.count || 1;
+    let tt = t;
+    for (let i = 0; i < n; i++) {
+      const f = rnd(1800, 2600);
+      tone(c, d, tt, { f, dur: 0.03, gain: 0.09 });
+      tone(c, d, tt, { f: f * 1.7, dur: 0.015, gain: 0.04 });
+      hiss(c, d, tt, { type: 'highpass', f: 4000, dur: 0.01, gain: 0.05 });
+      tt += rnd(0.04, 0.09);
+    }
+    return tt - t + 0.05;
+  },
+  /** All the tiles being mixed on the table. */
+  shuffle(c, d, t) {
+    hiss(c, d, t, { type: 'bandpass', f: 2200, q: 0.8, attack: 0.1, dur: 1.4, gain: 0.05 });
+    for (let i = 0; i < 40; i++) {
+      const f = rnd(1500, 3000);
+      tone(c, d, t + rnd(0, 1.5), { f, dur: 0.02, gain: rnd(0.02, 0.06) });
+    }
+    return 1.6;
+  },
+
+  // ---- cigarettes ----
+  /** Lighter: flint click, then the gas catching. */
+  lighter(c, d, t) {
+    tone(c, d, t, { type: 'square', f: 2400, dur: 0.01, gain: 0.08 });
+    hiss(c, d, t, { type: 'highpass', f: 5000, dur: 0.015, gain: 0.2 });
+    hiss(c, d, t + 0.06, { type: 'bandpass', f: 900, q: 0.8, attack: 0.04, dur: 0.6, gain: 0.07 });
+    return 0.7;
+  },
+  /** A drag: the tip crackles and the smoke is breathed in, then out. */
+  puff(c, d, t) {
+    for (let i = 0; i < 8; i++) hiss(c, d, t + rnd(0, 0.5), { type: 'highpass', f: 4500, dur: 0.008, gain: 0.04 });
+    hiss(c, d, t, { type: 'bandpass', f: 1200, q: 0.6, attack: 0.2, dur: 0.45, gain: 0.025 });
+    hiss(c, d, t + 0.9, { type: 'lowpass', f: 900, f2: 500, attack: 0.08, dur: 0.7, gain: 0.05 }); // exhale
+    return 1.6;
+  },
+  /** The cigarette machine dropping a pack. */
+  machine(c, d, t) {
+    tone(c, d, t, { type: 'square', f: 120, f2: 70, dur: 0.12, gain: 0.08 });
+    hiss(c, d, t, { type: 'lowpass', f: 800, dur: 0.1, gain: 0.15 });
+    tone(c, d, t + 0.35, { f: 300, f2: 150, dur: 0.06, gain: 0.15 });
+    hiss(c, d, t + 0.35, { type: 'bandpass', f: 1500, dur: 0.04, gain: 0.1 });
+    return 0.5;
+  },
+  /** Something handed over. */
+  handover(c, d, t) { return hiss(c, d, t, { type: 'bandpass', f: 2500, q: 1, attack: 0.03, dur: 0.12, gain: 0.05 }); },
+
   // ---- interface cues ----
+  /** The rebuy button lights up again. */
+  ready(c, d, t) { [784, 1175].forEach((f, i) => tone(c, d, t + i * 0.1, { type: 'triangle', f, dur: 0.25, gain: 0.08 })); return 0.4; },
   coin(c, d, t) { tone(c, d, t, { type: 'square', f: 988, dur: 0.08, gain: 0.05 }); return tone(c, d, t + 0.08, { type: 'square', f: 1319, dur: 0.25, gain: 0.05 }) + 0.08; },
   pay(c, d, t) { tone(c, d, t, { type: 'triangle', f: 520, dur: 0.12, gain: 0.12 }); return tone(c, d, t + 0.1, { type: 'triangle', f: 390, dur: 0.2, gain: 0.12 }) + 0.1; },
   turn(c, d, t) { [660, 880, 1100].forEach((f, i) => tone(c, d, t + i * 0.12, { f, dur: i === 2 ? 0.25 : 0.12, gain: 0.12 })); return 0.5; },

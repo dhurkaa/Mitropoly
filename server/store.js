@@ -1,7 +1,9 @@
 'use strict';
 
 /**
- * Saved poker bankrolls, keyed by the player ID the browser keeps in localStorage.
+ * Saved players, keyed by the player ID the browser keeps in localStorage: the poker bankroll
+ * (which is also everyone's Maka wallet), poker stats, the rebuy cooldown and the cigarettes
+ * they carry.
  *
  *   - PostgreSQL through Prisma when DATABASE_URL is set (e.g. a Render Postgres database).
  *   - Otherwise a JSON file (data/players.json) for running on your own PC.
@@ -16,6 +18,9 @@ const path = require('path');
 const crypto = require('crypto');
 
 const STAT_FIELDS = ['chips', 'handsPlayed', 'handsWon', 'biggestPot', 'totalWon', 'rebuys'];
+/** Saved besides the stats. Times are epoch milliseconds (0 = never). */
+const EXTRA_FIELDS = ['rebuyStep', 'lastRebuyAt', 'rebuyReadyAt', 'cigarettes', 'packs'];
+const ALL_FIELDS = [...STAT_FIELDS, ...EXTRA_FIELDS];
 const SAVE_DELAY_MS = 250;
 
 function hashKey(secret) {
@@ -23,7 +28,17 @@ function hashKey(secret) {
 }
 
 function blank(id, keyHash, name, chips) {
-  return { id, keyHash, name, chips, handsPlayed: 0, handsWon: 0, biggestPot: 0, totalWon: 0, rebuys: 0, updatedAt: new Date().toISOString() };
+  return {
+    id, keyHash, name, chips, handsPlayed: 0, handsWon: 0, biggestPot: 0, totalWon: 0, rebuys: 0,
+    rebuyStep: 0, lastRebuyAt: 0, rebuyReadyAt: 0, cigarettes: 0, packs: 0, updatedAt: new Date().toISOString(),
+  };
+}
+
+/** Records saved before a field existed get its default. */
+function upgrade(rec) {
+  if (!rec) return rec;
+  EXTRA_FIELDS.forEach((k) => { if (!Number.isFinite(Number(rec[k]))) rec[k] = 0; else rec[k] = Number(rec[k]); });
+  return rec;
 }
 
 /** The part of a record a player may see about themselves. */
@@ -53,7 +68,7 @@ class FileBackend {
     }
   }
 
-  async get(id) { return this.all.get(id) || null; }
+  async get(id) { return upgrade(this.all.get(id) || null); }
 
   /** Writes the whole file (tiny) via a temp file + rename, one write at a time. */
   async save(records) {
@@ -99,16 +114,21 @@ class PrismaBackend {
       "rebuys" INTEGER NOT NULL DEFAULT 0,
       "updatedAt" TIMESTAMP(3) NOT NULL,
       CONSTRAINT "PokerPlayer_pkey" PRIMARY KEY ("id"))`);
+    // Columns added later (rebuy cooldown, cigarettes): add them to tables made by older versions.
+    for (const col of ['"rebuyStep" INTEGER NOT NULL DEFAULT 0', '"lastRebuyAt" BIGINT NOT NULL DEFAULT 0', '"rebuyReadyAt" BIGINT NOT NULL DEFAULT 0', '"cigarettes" INTEGER NOT NULL DEFAULT 0', '"packs" INTEGER NOT NULL DEFAULT 0']) {
+      await this.db.$executeRawUnsafe(`ALTER TABLE "PokerPlayer" ADD COLUMN IF NOT EXISTS ${col}`);
+    }
   }
 
   async get(id) {
     const r = await this.db.pokerPlayer.findUnique({ where: { id } });
-    return r ? { ...r, updatedAt: r.updatedAt.toISOString() } : null;
+    return r ? upgrade({ ...r, lastRebuyAt: Number(r.lastRebuyAt), rebuyReadyAt: Number(r.rebuyReadyAt), updatedAt: r.updatedAt.toISOString() }) : null;
   }
 
   async save(records) {
     await Promise.all(records.map((r) => {
-      const data = { keyHash: r.keyHash, name: r.name, chips: r.chips, handsPlayed: r.handsPlayed, handsWon: r.handsWon, biggestPot: r.biggestPot, totalWon: r.totalWon, rebuys: r.rebuys };
+      const data = { keyHash: r.keyHash, name: r.name };
+      ALL_FIELDS.forEach((k) => { data[k] = k === 'lastRebuyAt' || k === 'rebuyReadyAt' ? BigInt(Math.round(r[k] || 0)) : r[k]; });
       return this.db.pokerPlayer.upsert({ where: { id: r.id }, create: { id: r.id, ...data }, update: data });
     }));
   }
@@ -143,7 +163,7 @@ class PlayerStore {
       try {
         await db.init();
         this.backend = db;
-        console.log('[store] poker bankrolls are saved in PostgreSQL');
+        console.log('[store] poker bankrolls (Maka wallets) are saved in PostgreSQL');
         return this;
       } catch (err) {
         console.error(`[store] could not use the database (${err.message.split('\n')[0]}). Falling back to ${this.file}`);
@@ -153,7 +173,7 @@ class PlayerStore {
     const file = new FileBackend(this.file);
     await file.init();
     this.backend = file;
-    console.log(`[store] poker bankrolls are saved in ${path.relative(process.cwd(), this.file) || this.file}`);
+    console.log(`[store] poker bankrolls (Maka wallets) are saved in ${path.relative(process.cwd(), this.file) || this.file}`);
     return this;
   }
 
@@ -218,7 +238,14 @@ class PlayerStore {
     await this.flushing;
   }
 
-  // ---- one poker table at a time, across lobbies ----
+  /** Load the record, or create one with `chips` for a new player. Throws on a key mismatch. */
+  async ensure(id, secret, name, chips) {
+    const rec = await this.load(id, secret);
+    if (rec) return rec;
+    return this.cache.get(id) || this.create(id, secret, name, chips);
+  }
+
+  // ---- one money table at a time, across lobbies (poker, or Okey played for Maka) ----
   activeLobby(id) { return this.active.get(id) || null; }
   setActive(id, code) { if (code) this.active.set(id, code); else this.active.delete(id); }
 

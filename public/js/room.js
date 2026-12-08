@@ -12,6 +12,7 @@ export const ROOM = { halfX: 15, halfZ: 11, height: 4.6 };
 export const TABLES = {
   monopoly: { x: -6.2, z: 0.5 },
   poker: { x: 6.2, z: 0.5 },
+  okey: { x: -10.6, z: 7.3 }, // south-west corner, by the bookshelves
 };
 
 /** Table-room moods the host can pick. Light colours, intensity multipliers and felt colours. */
@@ -478,16 +479,7 @@ export function buildRoom(scene, { low = false } = {}) {
     rod.position.set(0, 1.25, 0.14);
     g.add(rod);
   });
-  // Dartboard
-  const dart = TX.canvasTex(256, 256, (g, w) => {
-    const c = w / 2;
-    for (let r = 6; r > 0; r--) { g.fillStyle = r % 2 ? '#1b1b1b' : '#f4e6c8'; g.beginPath(); g.arc(c, c, r * 20, 0, Math.PI * 2); g.fill(); }
-    for (let i = 0; i < 20; i++) { g.fillStyle = i % 2 ? '#c62828' : '#2e7d32'; g.beginPath(); g.moveTo(c, c); g.arc(c, c, 120, (i / 20) * Math.PI * 2, ((i + 0.5) / 20) * Math.PI * 2); g.fill(); }
-    g.fillStyle = '#c62828'; g.beginPath(); g.arc(c, c, 10, 0, Math.PI * 2); g.fill();
-  });
-  const board = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.05, 32), [M('#111', 0.8), new THREE.MeshStandardMaterial({ map: dart, roughness: 0.9 }), M('#111', 0.8)]);
-  board.rotation.z = Math.PI / 2;
-  add(board, HX - 0.04, 1.75, -1.0, { ry: 0 });
+  // The dartboard is darts.js / dartsArea.js (it's playable).
   // Jukebox
   const juke = new THREE.Group();
   juke.position.set(HX - 0.6, 0, -9.6);
@@ -567,6 +559,62 @@ export function buildRoom(scene, { low = false } = {}) {
   cbLight.target.position.set(HX, CB.y - 0.3, CB.z);
   root.add(cbLight, cbLight.target);
 
+  // ---------- cigarette machine (north wall, left of the bar) ----------
+  // An old vending machine: wood and chrome, a glowing panel of brands and a row of pull knobs.
+  const cm = new THREE.Group();
+  cm.position.set(-6.15, 0, -HZ + 0.36);
+  root.add(cm);
+  const cmBody = new THREE.Mesh(new RoundedBoxGeometry(0.78, 1.72, 0.52, 3, 0.04), new THREE.MeshStandardMaterial({ map: TX.darkWood([1, 2]), color: '#7a3b1c', roughness: 0.45 }));
+  cmBody.position.y = 0.86;
+  cmBody.castShadow = true;
+  cm.add(cmBody);
+  const cmTop = new THREE.Mesh(new RoundedBoxGeometry(0.82, 0.08, 0.56, 2, 0.02), chrome);
+  cmTop.position.y = 1.74;
+  cm.add(cmTop);
+  const cmPanelTex = TX.canvasTex(256, 320, (g, w, h) => {
+    const grad = g.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#fff4d6'); grad.addColorStop(1, '#ffd98a');
+    g.fillStyle = grad; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#7a1d1d'; g.font = '700 30px Georgia, serif'; g.textAlign = 'center'; g.fillText('CIGARETTES', w / 2, 38);
+    const brands = [['MAKA', '#b71c1c'], ['GOLF 8', '#1b5e20'], ['DHURIM', '#0d47a1'], ['PALLM', '#4a148c'], ['HAMA', '#e65100'], ['NIGHT', '#212121']];
+    brands.forEach(([b, c], i) => {
+      const x = 22 + (i % 3) * 74;
+      const y = 62 + Math.floor(i / 3) * 120;
+      g.fillStyle = '#f6f2e8'; g.fillRect(x, y, 62, 96);
+      g.fillStyle = c; g.fillRect(x, y, 62, 40);
+      g.fillStyle = '#fff'; g.font = '700 12px Georgia, serif'; g.fillText(b, x + 31, y + 25);
+      g.fillStyle = c; g.font = '600 10px Georgia, serif'; g.fillText('20', x + 31, y + 75);
+    });
+    g.fillStyle = '#7a1d1d'; g.font = '600 18px Georgia, serif'; g.fillText('PULL KNOB', w / 2, h - 16);
+  });
+  const cmPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.75), new THREE.MeshStandardMaterial({ map: cmPanelTex, emissive: '#ffffff', emissiveMap: cmPanelTex, emissiveIntensity: 0.55, roughness: 0.4 }));
+  cmPanel.position.set(0, 1.25, 0.265);
+  cm.add(cmPanel);
+  const cmGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.77), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.05, transparent: true, opacity: 0.12, envMapIntensity: 1 }));
+  cmGlass.position.set(0, 1.25, 0.27);
+  cm.add(cmGlass);
+  const cmKnobs = [];
+  for (let i = 0; i < 6; i++) {
+    const knob = new THREE.Group();
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.06, 8), chrome);
+    stem.rotation.x = Math.PI / 2;
+    stem.position.z = 0.03;
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.02, 16), chrome);
+    handle.rotation.x = Math.PI / 2;
+    handle.position.z = 0.065;
+    knob.add(stem, handle);
+    knob.position.set(-0.27 + i * 0.108, 0.74, 0.26);
+    cm.add(knob);
+    cmKnobs.push(knob);
+  }
+  const tray = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 0.08), chrome);
+  tray.position.set(0, 0.42, 0.27);
+  cm.add(tray);
+  const cmLight = new THREE.PointLight('#ffd98a', 1.6, 2.4, 2);
+  cmLight.position.set(0, 1.25, 0.6);
+  cm.add(cmLight);
+  collide(-6.6, -5.7, -HZ, -HZ + 0.66);
+
   // ---------- clock (north wall, real time) ----------
   const clock = new THREE.Group();
   clock.position.set(-8.5, 3.55, -HZ + 0.05);
@@ -637,6 +685,8 @@ export function buildRoom(scene, { low = false } = {}) {
     ],
     /** Where ambient sounds come from. */
     sounds: { fire: new THREE.Vector3(0, 0.5, fpZ - 0.4) },
+    /** The cigarette machine: walk-up zone, where packs drop out, and its knobs (pulled when you buy). */
+    cigMachine: { zone: { minX: -7.3, maxX: -5.0, minZ: -HZ + 0.1, maxZ: -HZ + 2.1 }, tray: new THREE.Vector3(-6.15, 0.44, -HZ + 0.66), knobs: cmKnobs },
     /** The bar: where you can order (walk-up zone), where the bartender stands, the counter top. */
     bar: {
       zone: { minX: bx0 - 0.2, maxX: bx1 + 0.2, minZ: barZ + 0.35, maxZ: barZ + 2.0 },

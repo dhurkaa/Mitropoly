@@ -6,6 +6,14 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const $ = (sel, root = document) => root.querySelector(sel);
 const SUIT = { s: '♠', h: '♥', d: '♦', c: '♣' };
 const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+/** 754000 → "12:34", 4 h → "4:00:00". */
+const fmtWait = (ms) => {
+  const t = Math.ceil(ms / 1000);
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const sec = String(t % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+};
 const ACTION_MS = 30000;
 
 function cardHtml(code, big) {
@@ -65,6 +73,8 @@ export class PokerHud {
     const prevHand = this.state ? this.state.handNo : -1;
     this.state = state;
     this.received = performance.now();
+    // Rebuy cooldown: the server says how long is left; count down locally.
+    if (state.me && Number.isFinite(state.me.rebuyIn)) this.rebuyAt = this.received + state.me.rebuyIn;
     state.log.filter((l) => l.seq > this.lastLogSeq).forEach((l) => feed(`♠ ${esc(l.text)}`));
     if (state.log.length) this.lastLogSeq = Math.max(this.lastLogSeq, state.log[state.log.length - 1].seq);
     if (!this.active) return;
@@ -184,8 +194,13 @@ export class PokerHud {
     this.betCtx = null;
 
     if (me.chips === 0 && (!me.inHand || me.folded || s.phase !== 'playing')) {
-      status = 'You are out of chips.';
-      controls = `<button class="btn primary" data-p="rebuy">💰 Rebuy ${this.money(s.buyIn)}</button>`;
+      const wait = Math.max(0, (this.rebuyAt || 0) - performance.now());
+      this.rebuyWaiting = wait > 0;
+      const next = stats && stats.nextRebuyWait ? ` The wait after this one: ${fmtWait(stats.nextRebuyWait)}.` : '';
+      status = wait > 0 ? 'You are out of chips. Watch, or stand up and come back later.' : `You are out of chips.${next}`;
+      controls = wait > 0
+        ? `<button class="btn" data-p="rebuy" disabled title="Rebuys have a cooldown that grows each time (resets after 24 h without one)">⏳ Rebuy in <span class="rb-count">${fmtWait(wait)}</span></button>`
+        : `<button class="btn primary" data-p="rebuy">💰 Rebuy ${this.money(s.buyIn)}</button>`;
     } else if (s.phase === 'waiting' || !h) {
       status = s.seats.filter((x) => x && x.chips > 0).length < 2 ? 'Waiting for another player to sit down…' : 'Next hand starting…';
     } else if (s.phase === 'showdown') {
@@ -309,7 +324,20 @@ export class PokerHud {
     return { mine: Boolean(me && h.toActSeat === me.seat), left: Math.max(0, h.remaining - (performance.now() - this.received)) };
   }
 
+  /** True while you have a decision to make (C and F are check/call and fold then). */
+  isMyTurn() {
+    const info = this.turnInfo();
+    return Boolean(this.active && info && info.mine);
+  }
+
   tickTimer() {
+    // Rebuy countdown, and the button lighting up when it's over.
+    if (this.active && this.rebuyWaiting) {
+      const wait = Math.max(0, (this.rebuyAt || 0) - performance.now());
+      const el = this.el.bar.querySelector('.rb-count');
+      if (el) el.textContent = fmtWait(wait);
+      if (wait <= 0) { this.rebuyWaiting = false; sfx.play('ready'); this.render(); const b = this.el.bar.querySelector('[data-p=rebuy]'); if (b) b.classList.add('lit'); }
+    }
     if (!this.active || !this.state || !this.state.hand) return;
     const bar = $('.p-timer .bar', this.el.bar);
     if (!bar) return;

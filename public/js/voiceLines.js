@@ -16,6 +16,7 @@ export const LINES = [
   { key: 'allin', label: 'All-in' },
   { key: 'fold', label: 'Fold' },
   { key: 'win', label: 'Win a pot' },
+  { key: 'okey', label: 'Okey finish' },
 ];
 export const MAX_SECONDS = 4;
 const MAX_UPLOAD = 256 * 1024;

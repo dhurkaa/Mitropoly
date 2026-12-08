@@ -110,7 +110,7 @@ silence();
   // ================= random session =================
   for (let game = 0; game < 12; game++) {
     const clock = { t: 0 };
-    const room = makeRoom(manager, { buyIn: 300 + game * 50, blindsLevel: game % 4 }, clock);
+    const room = makeRoom(manager, { buyIn: 300 + game * 50, blindsLevel: game % 4, rebuyWaits: [0] }, clock);
     const n = 3 + (game % 5);
     const ids = Array.from({ length: n }, (_, i) => `g${game}p${i}_xxxxx`);
     let seed = 11 + game;

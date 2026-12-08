@@ -40,6 +40,12 @@ function botStep(g, rng) {
     g.act(p.id, 'bankrupt');
     return true;
   }
+  if (s.phase === 'rent') {
+    // The owner collects, lets it slide, or lets the timer run out.
+    const r = rng();
+    if (r < 0.15) { clock += 9000; assert(g.tick(), 'rent timer'); } else assert(g.act(s.rent.owner, 'rent', { collect: r < 0.8 }).ok);
+    return true;
+  }
   if (s.phase === 'auction') {
     clock += 3000;
     const bidders = s.auction.active;
@@ -63,6 +69,9 @@ function botStep(g, rng) {
       const t = g.trades[g.trades.length - 1];
       if (t) g.act(other.id, rng() < 0.5 ? 'acceptTrade' : 'rejectTrade', { id: t.id });
     }
+  } else if (r < 0.19) {
+    const other = g.alive().find((o) => o.id !== p.id);
+    if (other) assert(g.act(p.id, 'freeRent', { to: other.id, on: rng() < 0.5 }).ok);
   } else if (r < 0.2) {
     const m = g.ownedBy(p.id).find((i) => g.props[i].mortgaged);
     if (m !== undefined) g.act(p.id, 'unmortgage', { space: m });

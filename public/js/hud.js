@@ -8,7 +8,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
  * anything with text inputs (trade) is built once per open so typing isn't clobbered.
  */
 export class Hud {
-  constructor({ board, me, act, emit, onEditCharacter, onLeave, onSitAny }) {
+  constructor({ board, me, act, emit, onEditCharacter, onLeave, onSitAny, onGift, onDarts, onHouseRules }) {
     this.board = board;
     this.me = me;
     this.act = act;
@@ -16,6 +16,9 @@ export class Hud {
     this.onEditCharacter = onEditCharacter;
     this.onLeave = onLeave;
     this.onSitAny = onSitAny;
+    this.onGift = onGift || (() => {});
+    this.onDarts = onDarts || (() => {});
+    this.onHouseRules = onHouseRules || (() => {});
     this.room = null;
     this.game = null;
     this.speaking = new Set();
@@ -52,7 +55,7 @@ export class Hud {
       e.stopPropagation();
     });
     this.el.modal.addEventListener('mousedown', (e) => { if (e.target === this.el.modal) this.closeModal(); });
-    setInterval(() => this.tickAuction(), 250);
+    setInterval(() => { this.tickAuction(); this.tickRent(); }, 250);
   }
 
   money(n) { return `${n} ${this.board.currency}`; }
@@ -106,7 +109,9 @@ export class Hud {
     $('#btn-stand').classList.toggle('hidden', !seated);
     if (!this.lobbyPinned) this.el.lobby.classList.toggle('hidden', seated);
 
-    const where = (p) => (p.table === 'monopoly' ? '<span class="loc m">🎲 Monopoly</span>' : p.table === 'poker' ? '<span class="loc p">♠ Poker</span>' : '<span class="loc">🚶 Walking</span>');
+    const where = (p) => (p.table === 'monopoly' ? '<span class="loc m">🎲 Monopoly</span>' : p.table === 'poker' ? '<span class="loc p">♠ Poker</span>' : p.table === 'okey' ? '<span class="loc o">🀄 Okey</span>' : '<span class="loc">🚶 Walking</span>');
+    const atO = room.players.filter((p) => p.table === 'okey').length;
+    const darts = this.dartsState && this.dartsState.game;
     const atM = room.players.filter((p) => p.table === 'monopoly' && p.connected).length;
     const atP = room.players.filter((p) => p.table === 'poker').length;
     const S = room.settings;
@@ -120,7 +125,9 @@ export class Hud {
             <span class="pname">${esc(p.name)}${p.id === this.me ? ' <span class="muted">(you)</span>' : ''}</span>
             ${p.id === room.hostId ? '<span title="Host">👑</span>' : ''}
             ${p.voice ? '<span title="In voice">🎙️</span>' : ''}
+            ${p.smoke ? '<span title="Smoking">🚬</span>' : ''}
             ${where(p)}
+            ${p.id !== this.me && p.connected ? `<button class="x gift" data-gift="${p.id}" title="Offer ${esc(p.name)} a cigarette or a pack">🤝</button>` : ''}
             ${isHost && p.id !== this.me ? `<button class="x" data-kick="${p.id}" title="Remove from lobby">✕</button>` : ''}
           </li>`).join('')}
       </ul>
@@ -137,9 +144,20 @@ export class Hud {
           <div class="muted small">Buy-in ${this.money(S.buyIn)} · blinds ${S.smallBlind}/${S.bigBlind}</div>
           ${me && me.table === 'poker' ? '' : '<button class="btn small" data-sit="poker">Take a seat</button>'}
         </div>
+        <div class="tcard o">
+          <div class="tt">🀄 Okey <span class="muted small">${atO}/4 seated</span></div>
+          <div class="muted small">${this.okeyLine()}</div>
+          ${me && me.table === 'okey' ? '' : '<button class="btn small" data-sit="okey">Take a seat</button>'}
+        </div>
+        <div class="tcard d">
+          <div class="tt">🎯 Darts <span class="muted small">${darts && darts.state !== 'over' ? `${darts.players.length} player${darts.players.length === 1 ? '' : 's'}` : 'board free'}</span></div>
+          <div class="muted small">${darts && darts.state === 'lobby' ? `${darts.mode === '501' ? '501' : 'Around the Clock'} waiting to start${darts.fee ? ` · entry ${darts.fee}` : ''}` : darts && darts.state === 'playing' ? 'Game on' : `East wall${S.dartsFee ? ` · entry ${S.dartsFee}` : ''}`}</div>
+          <button class="btn small" data-darts="1">${darts && darts.state === 'lobby' ? 'Join' : 'Open'}</button>
+        </div>
       </div>
       <div class="lp-btns">
         ${seated ? '' : '<button class="btn small ghost" id="btn-edit">🎨 Edit character</button>'}
+        ${isHost ? '<button class="btn small ghost" id="btn-rules">🏠 House rules</button>' : ''}
       </div>
       <p class="muted small">Walk up to a chair and press <kbd>E</kbd>, or use “Take a seat”. Share the code <b>${room.code}</b> to invite friends.</p>`;
     const edit = $('#btn-edit', this.el.lobby);
@@ -149,10 +167,29 @@ export class Hud {
     const start = $('#lp-start', this.el.lobby);
     if (start) start.onclick = () => this.emit('startMonopoly', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
     this.el.lobby.querySelectorAll('[data-sit]').forEach((b) => { b.onclick = () => this.onSitAny(b.dataset.sit); });
+    this.el.lobby.querySelectorAll('[data-gift]').forEach((b) => { b.onclick = () => this.onGift(b.dataset.gift); });
+    this.el.lobby.querySelectorAll('[data-darts]').forEach((b) => { b.onclick = () => this.onDarts(); });
+    const rules = $('#btn-rules', this.el.lobby);
+    if (rules) rules.onclick = () => this.onHouseRules();
     this.el.lobby.querySelectorAll('[data-kick]').forEach((b) => {
       b.onclick = () => this.confirm(`Remove ${esc(this.nameOf(b.dataset.kick))}?`, 'They will be removed from the lobby.', () => this.emit('kick', { id: b.dataset.kick }, (res) => !res.ok && this.toast(esc(res.error), 'err')));
     });
     this.refreshMonopolyVisibility();
+  }
+
+  okeyLine() {
+    const o = this.okeyState;
+    if (!o || !o.game || o.phase === 'idle') return 'Classic or Okey Plus (for Maka) · 2–4 players';
+    if (o.phase === 'over') return 'Game over · start a new one';
+    return o.game.mode === 'maka' ? `Okey Plus · ${o.game.bet} Maka a round` : `Classic · round ${o.game.roundNo}`;
+  }
+
+  /** The lobby panel lists the Okey table and the darts board too. */
+  setSideGames(okey, darts) {
+    const changed = JSON.stringify([okey && okey.phase, okey && okey.game && okey.game.roundNo, darts && darts.game && [darts.game.state, darts.game.players.length]]) !== this.sideKey;
+    this.okeyState = okey || this.okeyState;
+    this.dartsState = darts || this.dartsState;
+    if (changed && this.room) { this.sideKey = JSON.stringify([okey && okey.phase, okey && okey.game && okey.game.roundNo, darts && darts.game && [darts.game.state, darts.game.players.length]]); this.setRoom(this.room); }
   }
 
   toggleLobby() {
@@ -178,6 +215,7 @@ export class Hud {
   setGame(game, fresh, initial) {
     if (!game) { this.resetGame(); this.refreshMonopolyVisibility(); return; }
     this.game = game;
+    this.gameReceived = performance.now();
     if (game.auction) this.auctionReceived = performance.now();
     game.log.filter((l) => l.seq > this.lastLogSeq).forEach((l) => this.addFeed(`🎲 ${esc(l.text)}`));
     if (game.log.length) this.lastLogSeq = Math.max(this.lastLogSeq, game.log[game.log.length - 1].seq);
@@ -212,6 +250,12 @@ export class Hud {
       case 'jail': if (mine) this.toast('⛓️ You went to Jail!', 'err'); break;
       case 'trade': if (ev.to === this.me) { sfx.play('turn'); this.toast(`🤝 ${esc(this.nameOf(ev.from))} sent you a trade offer`); } break;
       case 'win': sfx.play('win'); break;
+      case 'rentAsk':
+        if (ev.owner === this.me) { sfx.play('turn'); this.toast(`💰 ${esc(this.nameOf(ev.pid))} owes you rent: collect or let it slide?`, 'good'); }
+        break;
+      case 'waive':
+        this.toast(ev.auto ? `🤝 ${esc(this.nameOf(ev.owner))} doesn't charge ${esc(this.nameOf(ev.pid))} rent (${this.money(ev.amount)})` : `🤝 ${esc(this.nameOf(ev.owner))} let ${esc(this.nameOf(ev.pid))} off the hook (${this.money(ev.amount)})`, 'good');
+        break;
       default: break;
     }
   }
@@ -236,16 +280,22 @@ export class Hud {
       const rp = roomP.get(p.id);
       const props = g.props.filter((x) => x && x.owner === p.id).length;
       const turn = g.current === p.id && g.phase !== 'over';
+      const meP = this.gp(this.me);
+      const from = g.players.filter((o) => (o.freeRent || []).includes(p.id)).map((o) => o.name);
+      const canToggle = meP && !meP.bankrupt && p.id !== this.me && !p.bankrupt && g.phase !== 'over';
+      const on = meP && (meP.freeRent || []).includes(p.id);
       return `<div class="prow ${turn ? 'turn' : ''} ${p.bankrupt ? 'out' : ''} ${rp && !rp.connected ? 'off' : ''}" data-assets="${p.id}">
         <i class="dot big" style="background:${p.color}"></i>
         <div class="pinfo">
           <div class="pname">${esc(p.name)}${p.id === this.me ? ' <span class="muted">(you)</span>' : ''}
             ${this.speaking.has(p.id) ? '<span class="speak">🔊</span>' : rp && rp.voice ? '<span class="muted">🎙️</span>' : ''}
             ${rp && !rp.connected ? '<span class="muted" title="Disconnected">📴</span>' : ''}
+            ${from.length ? `<span class="badge-free" title="Free rent from ${esc(from.join(', '))}">🤝</span>` : ''}
           </div>
           <div class="pmeta">${p.bankrupt ? 'Bankrupt' : `🏠 ${props}${p.inJail ? ' · ⛓️ Jail' : ''}${p.goojf.length ? ` · 🃏${p.goojf.length}` : ''}`}</div>
         </div>
         <div class="cash">${p.bankrupt ? '—' : this.money(p.cash)}</div>
+        ${canToggle ? `<button class="free-rent ${on ? 'on' : ''}" data-free="${p.id}" title="${on ? `${esc(p.name)} stays on your properties for free. Click to charge rent again.` : `Free rent for ${esc(p.name)}: never charge them (no prompt)`}">🤝</button>` : ''}
         ${turn ? '<span class="turn-tag">🎲</span>' : ''}
       </div>`;
     }).join('')}
@@ -253,6 +303,14 @@ export class Hud {
     ${this.room && this.room.hostId === this.me && g.phase !== 'over' ? '<button class="btn tiny ghost" id="btn-host-tools">Host tools</button>' : ''}`;
     this.el.players.querySelectorAll('[data-assets]').forEach((row) => {
       row.onclick = () => this.openAssets(row.dataset.assets);
+    });
+    this.el.players.querySelectorAll('[data-free]').forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const on = !b.classList.contains('on');
+        this.act('freeRent', { to: b.dataset.free, on });
+        this.toast(on ? `🤝 Free rent for ${esc(this.nameOf(b.dataset.free))}` : `Charging ${esc(this.nameOf(b.dataset.free))} rent again`);
+      };
     });
     const tools = $('#btn-host-tools', this.el.players);
     if (tools) tools.onclick = () => this.openHostTools();
@@ -293,6 +351,19 @@ export class Hud {
     } else if (g.phase === 'auction') {
       status = 'Auction in progress';
       buttons.push(['manage', '🏠 Properties']);
+    } else if (g.phase === 'rent' && g.rent) {
+      const r = g.rent;
+      const what = `<span class="chip-color" style="background:${this.groupColor(r.space)}"></span><b>${esc(this.label(r.space))}</b>`;
+      if (r.owner === this.me) {
+        status = `<b>${esc(this.nameOf(r.payer))}</b> landed on ${what} – rent <b>${this.money(r.amount)}</b>`;
+        buttons.push(['collectRent', `💰 Collect ${this.money(r.amount)}`, 'primary'], ['waiveRent', '🤝 Let it slide']);
+      } else if (r.payer === this.me) {
+        status = `You landed on ${esc(this.nameOf(r.owner))}'s ${what}: rent <b>${this.money(r.amount)}</b>. Waiting for them to decide…`;
+        buttons.push(['manage', '🏠 Properties']);
+      } else {
+        status = `${esc(this.nameOf(r.owner))} is deciding on ${esc(this.nameOf(r.payer))}'s rent (${this.money(r.amount)})…`;
+        buttons.push(['manage', '🏠 Properties']);
+      }
     } else if (myTurn) {
       if (g.phase === 'roll') {
         if (meP.inJail) {
@@ -321,6 +392,7 @@ export class Hud {
 
     bar.innerHTML = `
       <div class="status">${status}</div>
+      ${g.phase === 'rent' && g.rent ? '<div class="rent-timer"><div class="bar"></div></div>' : ''}
       <div class="me-cash">${this.dot(this.me)}${this.money(meP.cash)}</div>
       <div class="btns">${buttons.map(([a, label, cls = '', disabled]) => `<button class="btn ${cls}" data-a="${a}" ${disabled ? 'disabled' : ''}>${label}</button>`).join('')}</div>`;
     bar.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => this.handle(b.dataset.a); });
@@ -330,6 +402,8 @@ export class Hud {
     sfx.play('click');
     switch (a) {
       case 'manage': return this.openManage();
+      case 'collectRent': return this.act('rent', { collect: true });
+      case 'waiveRent': return this.act('rent', { collect: false });
       case 'trade': return this.openTrade();
       case 'restart': return this.emit('resetMonopoly', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
       case 'startMonopoly': return this.emit('startMonopoly', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
@@ -394,6 +468,15 @@ export class Hud {
       : 'You passed. Still bidding: ' + a.active.map((id) => esc(this.nameOf(id))).join(', ');
     this.auctionTotal = this.auctionTotal && this.auctionSpace === a.space ? Math.max(this.auctionTotal, a.remaining) : a.remaining;
     this.auctionRemaining = a.remaining;
+  }
+
+  /** The owner's 8 seconds (counted from when the token has landed). */
+  tickRent() {
+    const g = this.game;
+    const bar = $('.rent-timer .bar', this.el.actions);
+    if (!g || !g.rent || !bar) return;
+    const left = Math.max(0, g.rent.remaining - (performance.now() - this.gameReceived));
+    bar.style.width = `${Math.min(100, (left / (g.rent.total || 8000)) * 100)}%`;
   }
 
   tickAuction() {
@@ -679,13 +762,20 @@ export class Hud {
         <p>Monopoly: <kbd>R</kbd> roll · <kbd>B</kbd> buy · <kbd>E</kbd> end turn. Hover a space to see its card.</p>
         <p>Poker: <kbd>F</kbd> fold · <kbd>C</kbd> check / call. Type an amount in the box and press <kbd>Enter</kbd> to bet or raise (Min / ½ Pot / Pot / Max fill it in). Your cards stay face down: hold <kbd>Space</kbd> to peek. Your chips are saved and follow you to any poker table.</p>
         <p>The chalkboard next to the poker table keeps score for this lobby (also under 📋 Scoreboard). Record your own “Check / Call / Raise / All-in / Fold / Win” lines under 🎙️ My voice lines or ⚙️.</p>
-        <h4>The bar</h4>
+        <h4>The bar &amp; cigarettes</h4>
         <p>Walk up to the bar and press <kbd>E</kbd> for a drink (free). <kbd>G</kbd> takes a sip, <kbd>X</kbd> puts it down (on the bar) or throws it away. Sit at a table and it waits in front of you.</p>
+        <p>👛 Your Maka is your saved poker bankroll (shown bottom left when you're not at a table). Buy a pack of 20 at the cigarette machine left of the bar, or from the bartender (<kbd>E</kbd>). <kbd>C</kbd> lights up, <kbd>C</kbd> again takes a drag, <kbd>C</kbd><kbd>C</kbd> quickly puts it out; one lasts about 3 minutes and rests in the ashtray when you sit. <kbd>F</kbd> offers a cigarette, a pack or a light to the player you're looking at (or use 🤝 next to their name in the Lobby panel). At the poker table <kbd>C</kbd> and <kbd>F</kbd> are still check/call and fold while it's your turn. Don't want to see it? ⚙️ → Show smoking.</p>
+        <h4>Darts</h4>
+        <p>Walk up to the line in front of the board (east wall) and press <kbd>E</kbd>: create a game (501 with or without double out, or Around the Clock) or join one; whoever created it starts it. On your turn you step up to the line: aim with the mouse (your hand sways a little; hold <kbd>right mouse</kbd> to steady it for a moment), hold <kbd>left mouse</kbd> to wind up and release to throw. More power lands higher. 3 darts a turn. 501: going below 0, onto 1 (double out) or finishing without a double is a bust. The host can set an entry fee; the winner takes the pot.</p>
+        <h4>Okey</h4>
+        <p>The table in the corner by the bookshelves, 2–4 players. Turns go to the right: take the top of the pile or the tile your left neighbour just threw away, then discard one to your right. Finish with 14 tiles in runs (same colour, in a row; 12-13-1 is fine, 13-1-2 isn't) and sets (same number, different colours), or seven identical pairs; the okey (one above the face-up indicator, same colour) is wild, the ★ tiles count as the okey. Drag tiles to sort your rack (gaps split groups), or use <b>Arrange runs</b> / <b>Arrange pairs</b>. Click the pile or drag your left neighbour's tile to draw; drag a tile to <b>Discard</b> to throw it, or onto 🏁 to finish. Holding the indicator's twin? Show it on your first turn. 20 seconds a turn.</p>
+        <p><b>Classic:</b> 20 points each; a finish costs the others 2 (okey finish or pairs 4, pairs with the okey 8); first to 0 ends it. <b>Okey Plus:</b> every round is played for Maka: the winner takes the bets, special finishes pay ×2 / ×4, showing the indicator earns 25% of the bet from each player.</p>
         <h4>Voice</h4>
         <p>Click <b>Join voice</b> and allow your microphone. Voices are positional: people closer to you are louder. <kbd>M</kbd> mutes. Mouths move when people talk!</p>
         <h4>Rules</h4>
         <p><b>Monopoly:</b> classic rules. Doubles roll again (three in a row = Jail), unbought property is auctioned, rent doubles on a full colour set, build evenly, mortgage for half, unmortgage +10%.</p>
-        <p><b>Texas Hold'em:</b> no-limit, blinds rotate, side pots for all-ins, 30 seconds per decision. Run out of chips? Hit Rebuy.</p>
+        <p><b>Monopoly rent:</b> when someone lands on your property you get 8 seconds to <b>Collect</b> or <b>Let it slide</b> (doing nothing collects). 🤝 next to a player in the list means they never pay you rent.</p>
+        <p><b>Texas Hold'em:</b> no-limit, blinds rotate, side pots for all-ins, 30 seconds per decision. Run out of chips? Rebuy, but each rebuy makes you wait longer for the next one (5, 15, 30 minutes, then doubling up to 24 h; back to 5 after a day without one).</p>
       </div>
       <div class="modal-btns"><button class="btn primary" data-close>Got it</button></div>`);
   }

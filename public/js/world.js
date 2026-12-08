@@ -4,12 +4,15 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Avatar, STAND_EYE, DRINK_ACTIONS } from './avatar.js';
+import { Avatar, STAND_EYE, DRINK_ACTIONS, ACTIONS } from './avatar.js';
 import { buildRoom, ROOM, TABLES } from './room.js';
 import { MonopolyTable, TABLE_TOP as MONO_TOP } from './monopolyTable.js';
 import { PokerTable } from './pokerTable.js';
 import { createDrink, DRINKS, DRINK_SIPS } from './drinks.js';
 import { Chalkboard } from './chalkboard.js';
+import { OkeyTable } from './okeyTable.js';
+import { DartsArea, DARTS, STANCE, WAIT_SPOT, nearOche, worldToBoard, createDart } from './dartsArea.js';
+import { createCigarette, createLighter, createPack, createAshtray, Smoke, SMOKE_SECONDS } from './smoking.js';
 import * as sfx from './sfx.js';
 
 const WALK = 3.2;
@@ -27,6 +30,14 @@ const LINES = {
 };
 /** Poker actions -> the player's recorded voice line. */
 const LINE_OF = { Check: 'check', Call: 'call', Raise: 'raise', Bet: 'raise', 'All-in': 'allin', Fold: 'fold' };
+const TABLE_NAMES = { monopoly: 'Monopoly', poker: 'Poker', okey: 'Okey' };
+const DART_COLORS = ['#c62828', '#1565c0', '#2e7d32', '#f9a825', '#6a1b9a', '#ef6c00', '#00838f', '#ad1457'];
+const GIFT_RANGE = 2.0;
+/** Sway of your aim (metres at the board) and how long the steadying breath lasts. */
+const SWAY = 0.032;
+const STEADY_MS = 1500;
+const STEADY_REST_MS = 3500;
+const POWER_CYCLE = 1.15; // seconds from empty to full
 const BARTENDER = {
   skin: '#f2c09b', hair: '#3b2a20', top: '#f4f4f4', pants: '#1c1c1c', shoes: '#1c1c1c', hatColor: '#1c1c1c',
   hat: 'none', nose: 'potato', beard: 'none', mustache: 'handlebar', brows: 'bushy', eyes: 'normal', ears: 'normal',
@@ -79,8 +90,37 @@ export class World {
     this.room = buildRoom(this.scene, { low });
     this.monopoly = new MonopolyTable(this.scene, board, TABLES.monopoly, this.renderer);
     this.poker = new PokerTable(this.scene, TABLES.poker);
-    this.colliders = [...this.room.colliders, this.monopoly.collider(), this.poker.collider()];
-    this.tables = { monopoly: this.monopoly, poker: this.poker };
+    this.okey = new OkeyTable(this.scene, TABLES.okey);
+    this.darts = new DartsArea(this.scene);
+    this.colliders = [...this.room.colliders, this.monopoly.collider(), this.poker.collider(), this.okey.collider(), ...this.darts.colliders];
+    this.tables = { monopoly: this.monopoly, poker: this.poker, okey: this.okey };
+    this.room.rugs.push({ x: TABLES.okey.x, z: TABLES.okey.z, hw: 2.1, hd: 2.1 });
+    this.darts.onClatter = (at) => sfx.play('clatter', { at, ref: 1.2 });
+    this.dartsState = null;
+    this.stance = false;     // standing at the oche, aiming
+    this.aim = { pull: -1, t0: 0, steadyUntil: 0, steadyReady: 0, lastThrow: 0 };
+    this.onDartThrow = null; // (throwData) => void, set by main.js
+    this.onDartsTurn = null; // (mine) => void
+    this.handDart = createDart('#c62828');
+    this.handDart.visible = false;
+    this.scene.add(this.handDart);
+
+    // Cigarettes: smoke particles, ashtrays on every table, the bar and the coffee table.
+    this.smoke = new Smoke(this.scene);
+    this.showSmoking = true;
+    this.machine = this.room.cigMachine;
+    this.props = []; // things flying from hand to hand (packs, cigarettes)
+    this.ashtrays = [];
+    const tray = (pos, color) => { const a = createAshtray({ color }); a.position.copy(pos); this.scene.add(a); this.ashtrays.push(a); return a; };
+    tray(new THREE.Vector3(TABLES.monopoly.x + 1.05, MONO_TOP + 0.001, TABLES.monopoly.z + 1.05));
+    tray(new THREE.Vector3(TABLES.monopoly.x - 1.05, MONO_TOP + 0.001, TABLES.monopoly.z - 1.05));
+    tray(new THREE.Vector3(TABLES.poker.x - 1.25, 0.781, TABLES.poker.z - 0.55), '#a7b9a0');
+    tray(new THREE.Vector3(TABLES.poker.x + 1.25, 0.781, TABLES.poker.z + 0.55), '#a7b9a0');
+    tray(this.okey.ashtraySpot(), '#c4a88f');
+    tray(this.darts.ashtraySpot);
+    tray(new THREE.Vector3(-2.4, this.room.bar.counterY, this.room.bar.counterZ), '#9fb3c8');
+    tray(new THREE.Vector3(2.6, this.room.bar.counterY, this.room.bar.counterZ), '#9fb3c8');
+    tray(new THREE.Vector3(-0.45, 0.48, ROOM.halfZ - 2.65), '#c8b28f');
 
     // Sound: table props report their own contacts; the fireplace crackles on its own.
     this.monopoly.onSound = (name, at, opts) => sfx.play(name, { ...opts, at, ref: 1.2 });
@@ -122,7 +162,16 @@ export class World {
     });
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     c.addEventListener('mousedown', (e) => { if (this.mySeat() && (e.button === 2 || e.button === 1)) this.dragging = true; });
-    window.addEventListener('mouseup', () => { this.dragging = false; });
+    // Darts at the oche: hold left to wind up, release to throw; right steadies your hand.
+    c.addEventListener('mousedown', (e) => {
+      if (!this.stance || !this.locked() || this.inputBlocked) return;
+      if (e.button === 0) this.windUp();
+      if (e.button === 2 && this.steady() && this.onSteady) this.onSteady();
+    });
+    window.addEventListener('mouseup', (e) => {
+      this.dragging = false;
+      if (e.button === 0 && this.aim.pull >= 0) this.release();
+    });
     window.addEventListener('mousemove', (e) => {
       if (this.locked() || this.dragging) {
         const k = this.locked() ? 0.0022 : 0.004;
@@ -192,6 +241,7 @@ export class World {
       e.table = p.table;
       e.seat = p.seat;
       this.syncDrink(e, p.drink);
+      this.syncSmoke(e, p.smoke);
       e.connected = p.connected;
       e.avatar.setName(p.name);
       e.avatar.setConfig(p.avatar);
@@ -224,6 +274,7 @@ export class World {
     const e = this.players.get(id);
     if (!e) return;
     this.syncDrink(e, null);
+    this.syncSmoke(e, null);
     if (e.table === 'poker') this.poker.setPeek(e.seat, false);
     this.scene.remove(e.avatar.group);
     e.avatar.dispose();
@@ -349,7 +400,19 @@ export class World {
       const r = new THREE.Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw));
       return new THREE.Vector3(s.x, MONO_TOP + 0.008, s.z).addScaledVector(f, 0.82).addScaledVector(r, 0.4);
     }
+    if (e.table === 'okey') return this.okey.drinkSpot(e.seat);
     return null;
+  }
+
+  /** A seated smoker's own ashtray: across from their drink (Okey: the table's ashtray). */
+  ashtrayRest(e) {
+    if (e.table === 'okey') return this.okey.ashtraySpot();
+    const d = this.drinkRest(e);
+    if (!d) return null;
+    const s = this.seatPose(e.table, e.seat);
+    const r = new THREE.Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw));
+    const v = d.clone().sub(new THREE.Vector3(s.x, d.y, s.z));
+    return d.clone().addScaledVector(r, -2 * v.dot(r));
   }
 
   updateDrinks(dt, now) {
@@ -448,6 +511,445 @@ export class World {
     return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
   }
 
+  // ---------------- cigarettes ----------------
+  /** Match a player's cigarette to the room data ({ age, puffs } or null). */
+  syncSmoke(e, sm) {
+    if (sm && !e.smoke) this.startSmoke(e, performance.now() - sm.age, false);
+    else if (!sm && e.smoke && !e.smoke.leaving) this.endSmoke(e, true);
+    e.avatar.smoking = Boolean(e.smoke && !e.smoke.leaving);
+  }
+
+  startSmoke(e, since, animate) {
+    if (e.smoke) return e.smoke;
+    const cig = createCigarette();
+    this.scene.add(cig.group);
+    const tray = createAshtray({ color: '#b8c4cc' });
+    tray.visible = false;
+    this.scene.add(tray);
+    e.smoke = { cig, tray, since, litAt: animate ? performance.now() + 1050 : 1, puffAt: 0, trailAt: 0, ashAt: since, ash: 0, leaving: false };
+    e.avatar.smoking = true;
+    return e.smoke;
+  }
+
+  endSmoke(e, instant) {
+    const sm = e.smoke;
+    if (!sm) return;
+    e.smoke = null;
+    e.avatar.smoking = false;
+    const cleanup = () => { this.scene.remove(sm.cig.group); this.scene.remove(sm.tray); sm.cig.dispose(); };
+    if (instant) { cleanup(); return; }
+    // Stubbed out: into the ashtray (seated) or dropped on the floor, then gone.
+    sm.leaving = true;
+    const from = sm.cig.group.position.clone();
+    this.props.push({ kind: 'stub', m: sm.cig.group, cig: sm.cig, t0: performance.now(), from, to: sm.rest && e.table ? sm.rest.clone() : from.clone().setY(0.005), done: cleanup });
+  }
+
+  ensureLighter(e) {
+    if (!e.lighter) { e.lighter = createLighter(); e.lighter.group.visible = false; this.scene.add(e.lighter.group); }
+    return e.lighter;
+  }
+
+  /** Cigarette moments everyone sees: { id, op: 'light' | 'puff' | 'out' | 'done', by }. */
+  smokeFx({ id, op, by }) {
+    const e = this.players.get(id);
+    if (!e) return;
+    const av = e.avatar;
+    const now = performance.now();
+    if (op === 'light') {
+      const sm = this.startSmoke(e, now, true);
+      sm.since = now;
+      sm.ashAt = now;
+      sm.litAt = now + (by ? 1300 : 1050);
+      av.play('light', ACTIONS.light);
+      if (by) {
+        // Someone else holds the lighter: they lean in.
+        const g = this.players.get(by);
+        if (g) g.avatar.play('lightOther', ACTIONS.lightOther);
+      }
+      sfx.play('lighter', { at: av.mouthWorld(new THREE.Vector3()), ref: 0.8, delay: by ? 0.75 : 0.95 });
+      sfx.play('puff', { at: av.mouthWorld(new THREE.Vector3()), ref: 0.8, delay: 1.25 });
+      sm.exhaleAt = now + 2050;
+    } else if (op === 'puff') {
+      const sm = e.smoke;
+      if (!sm) return;
+      const seated = Boolean(e.table);
+      const dur = seated ? ACTIONS.puffSeated : ACTIONS.puff;
+      av.play(seated ? 'puffSeated' : 'puff', dur);
+      sm.puffAt = now + dur * (seated ? 0.34 : 0.22) * 1000;
+      sm.exhaleAt = now + dur * (seated ? 0.7 : 0.62) * 1000;
+      sfx.play('puff', { at: av.mouthWorld(new THREE.Vector3()), ref: 0.8, delay: dur * (seated ? 0.3 : 0.18) });
+    } else if (op === 'out' || op === 'done') {
+      this.endSmoke(e, false);
+    }
+  }
+
+  /** Something handed over: { from, to, kind: 'cig' | 'pack' | 'light' }. */
+  giftFx({ from, to, kind }) {
+    const a = this.players.get(from);
+    const b = this.players.get(to);
+    if (!a || !b || kind === 'light') return;
+    a.avatar.play('give', ACTIONS.give);
+    setTimeout(() => b.avatar.play('take', ACTIONS.take), 250);
+    const m = kind === 'pack' ? createPack() : createCigarette().group;
+    this.scene.add(m);
+    this.props.push({ kind: 'handover', m, t0: performance.now() + 350, dur: 700, fromAv: a.avatar, toAv: b.avatar });
+    sfx.play('handover', { at: b.avatar.handWorld('R', new THREE.Vector3()), ref: 1, delay: 0.9 });
+  }
+
+  /** Bought a pack: { id, at: 'machine' | 'bar' }. */
+  shopFx({ id, at }) {
+    const e = this.players.get(id);
+    if (!e) return;
+    e.avatar.play('buy', ACTIONS.buy);
+    const m = createPack();
+    this.scene.add(m);
+    if (at === 'machine') {
+      const knob = this.machine.knobs[Math.floor(Math.random() * this.machine.knobs.length)];
+      this.props.push({ kind: 'knob', m: knob, t0: performance.now(), base: knob.position.z });
+      sfx.play('machine', { at: this.machine.tray, ref: 1.2, delay: 0.15 });
+      this.props.push({ kind: 'handover', m, t0: performance.now() + 500, dur: 650, fromPos: this.machine.tray.clone(), toAv: e.avatar });
+    } else {
+      this.bartender.play('receive', DRINK_ACTIONS.receive);
+      this.props.push({ kind: 'handover', m, t0: performance.now() + 300, dur: 650, fromAv: this.bartender, toAv: e.avatar });
+    }
+  }
+
+  setShowSmoking(on) {
+    this.showSmoking = on;
+    this.smoke.setVisible(on);
+  }
+
+  updateSmoking(dt, now) {
+    const show = this.showSmoking;
+    const hand = new THREE.Vector3();
+    const mouth = new THREE.Vector3();
+    const Z = new THREE.Vector3(0, 0, 1);
+    const t = this.clock.elapsedTime;
+    this.players.forEach((e, id) => {
+      const sm = e.smoke;
+      const av = e.avatar;
+      const st = av.cigState();
+      // Lighter (also when lighting someone else's).
+      const lighterOut = st.lighter > 0.05;
+      if (lighterOut || e.lighter) {
+        const L = this.ensureLighter(e);
+        L.group.visible = show && lighterOut && (av.group.visible || Boolean(e.table));
+        if (L.group.visible) {
+          av.handWorld('R', L.group.position);
+          L.group.position.y -= 0.01;
+          L.group.rotation.set(0, av.group.rotation.y, 0);
+          L.setFlame(st.flame, t);
+          if (st.flame > 0.5 && Math.random() < 0.3) this.smoke.emit(L.flameWorld(new THREE.Vector3()), { size: 0.006, life: 0.8, opacity: 0.12, grow: 0.02 });
+        } else L.setFlame(0, t);
+      }
+      if (!sm || sm.leaving) return;
+      const g = sm.cig.group;
+      g.visible = show;
+      const yaw = av.group.rotation.y;
+      const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+      const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+      const local = id === this.localId && !e.table && !this.isOverview(now);
+      const lit = now > sm.litAt;
+      // How burnt and how hot.
+      const age = (now - sm.since) / 1000;
+      const burn = Math.min(1, age / SMOKE_SECONDS);
+      if (lit && now - sm.ashAt > 22000) {
+        sm.ashAt = now;
+        if (show) this.smoke.ash(sm.cig.tipWorld(new THREE.Vector3()));
+      }
+      sm.cig.setBurn(burn, lit ? Math.min(0.016, ((now - sm.ashAt) / 22000) * 0.016) : 0);
+      let glow = lit ? 0.32 + Math.sin(t * 2.3 + id.length) * 0.04 : 0;
+      if (lit && st.mouth > 0.6) glow = 0.6 + st.mouth * 0.4;
+      if (sm.puffAt && now > sm.puffAt && now < sm.puffAt + 700) glow = 1;
+      sm.glow = (sm.glow || 0) + (glow - (sm.glow || 0)) * Math.min(1, dt * 8);
+      sm.cig.setGlow(sm.glow);
+      // Where it is: hand, lips, or the ashtray.
+      let pos;
+      let dir;
+      if (local) {
+        const cam = this.camera;
+        const off = new THREE.Vector3(-0.15, -0.17, -0.36).lerp(new THREE.Vector3(-0.015, -0.075, -0.13), st.mouth);
+        pos = off.applyQuaternion(cam.quaternion).add(cam.position);
+        dir = new THREE.Vector3(0.35, 0.25 - st.mouth * 0.5, -1).applyQuaternion(cam.quaternion).normalize();
+        sm.tray.visible = false;
+      } else {
+        av.handWorld('L', hand);
+        const inHand = hand.clone().addScaledVector(fwd, 0.02).add(new THREE.Vector3(0, 0.02, 0));
+        const handDir = fwd.clone().multiplyScalar(0.7).addScaledVector(right, -0.5).add(new THREE.Vector3(0, 0.35, 0)).normalize();
+        av.mouthWorld(mouth);
+        const atLips = mouth.clone().addScaledVector(fwd, 0.005);
+        const lipDir = fwd.clone().add(new THREE.Vector3(0, -0.3, 0)).normalize();
+        pos = inHand;
+        dir = handDir;
+        sm.tray.visible = false;
+        if (e.table) {
+          const rest = this.ashtrayRest(e);
+          if (rest) {
+            sm.rest = rest.clone().add(new THREE.Vector3(0, 0.022, 0));
+            const restDir = fwd.clone().negate().addScaledVector(right, 0.4).normalize();
+            pos = sm.rest.clone().addScaledVector(restDir, -0.03).lerp(inHand, st.hand);
+            dir = restDir.lerp(handDir, st.hand).normalize();
+            sm.tray.visible = show && e.table !== 'okey';
+            sm.tray.position.copy(rest);
+          }
+        }
+        pos.lerp(atLips, st.mouth);
+        dir.lerp(lipDir, st.mouth).normalize();
+      }
+      g.position.copy(pos);
+      g.quaternion.setFromUnitVectors(Z, dir);
+      if (!show) return;
+      // A thin trail from the tip; a cloud when they breathe out.
+      if (lit && now > sm.trailAt) {
+        sm.trailAt = now + 90;
+        this.smoke.emit(sm.cig.tipWorld(new THREE.Vector3()), { vel: new THREE.Vector3((Math.random() - 0.5) * 0.02, 0.07 + Math.random() * 0.04, (Math.random() - 0.5) * 0.02), size: 0.01, life: 3.2, opacity: 0.16, grow: 0.07 });
+      }
+      if (sm.exhaleAt && now > sm.exhaleAt) {
+        sm.exhaleAt = 0;
+        const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+        const from = local ? this.camera.position.clone().addScaledVector(camFwd, 0.25).add(new THREE.Vector3(0, -0.06, 0)) : av.mouthWorld(new THREE.Vector3());
+        const out = local ? camFwd : fwd.clone().add(new THREE.Vector3(0, 0.15, 0));
+        for (let i = 0; i < 12; i++) {
+          setTimeout(() => this.smoke.emit(from.clone(), { vel: out.clone().multiplyScalar(0.25 + Math.random() * 0.2).add(new THREE.Vector3((Math.random() - 0.5) * 0.08, 0.04, (Math.random() - 0.5) * 0.08)), size: 0.03, life: 2.6, opacity: 0.28, grow: 0.22 }), i * 45);
+        }
+      }
+    });
+    // Hand-overs, the machine knob, stubbed-out cigarettes.
+    this.props = this.props.filter((P) => {
+      if (P.kind === 'knob') {
+        const k = Math.min(1, (now - P.t0) / 600);
+        P.m.position.z = P.base + Math.sin(k * Math.PI) * 0.07;
+        return k < 1;
+      }
+      if (P.kind === 'stub') {
+        const k = Math.min(1, (now - P.t0) / 700);
+        P.m.position.lerpVectors(P.from, P.to, k);
+        P.cig.setGlow(Math.max(0, 0.3 * (1 - k * 2)));
+        if (k >= 1) P.m.scale.setScalar(Math.max(0.001, 1 - (now - P.t0 - 700) / 800));
+        if (now - P.t0 > 1500) { P.done(); return false; }
+        return true;
+      }
+      // handover
+      P.m.visible = now >= P.t0 && this.showSmoking;
+      if (now < P.t0) return true;
+      const k = Math.min(1, (now - P.t0) / P.dur);
+      const a = P.fromPos ? P.fromPos.clone() : P.fromAv.handWorld('R', new THREE.Vector3());
+      const b = P.toAv.handWorld('R', new THREE.Vector3());
+      P.m.position.lerpVectors(a, b, k * k * (3 - 2 * k));
+      P.m.position.y += Math.sin(k * Math.PI) * 0.08;
+      P.m.rotation.y = P.toAv.group.rotation.y;
+      if (k >= 1) { setTimeout(() => this.scene.remove(P.m), 600); return false; }
+      return true;
+    });
+    this.smoke.update(dt);
+  }
+
+  /** The player you're looking at, within reach (for F: offer a cigarette). */
+  lookTarget(range = GIFT_RANGE) {
+    const me = this.me;
+    const dir = new THREE.Vector3(-Math.sin(me.yaw), 0, -Math.cos(me.yaw));
+    const seat = this.mySeat();
+    let best = null;
+    this.players.forEach((e, id) => {
+      if (id === this.localId || !e.connected) return;
+      const p = e.avatar.group.position;
+      const v = new THREE.Vector3(p.x - me.x, 0, p.z - me.z);
+      const d = v.length();
+      if (d > range + (seat ? 0.6 : 0) || d < 0.05) return;
+      const ang = v.normalize().dot(dir);
+      if (ang < 0.55) return;
+      const score = d - ang;
+      if (!best || score < best.score) best = { id, score };
+    });
+    return best ? best.id : null;
+  }
+
+  inZone(z, x, y) { return x >= z.minX && x <= z.maxX && y >= z.minZ && y <= z.maxZ; }
+
+  // ---------------- darts ----------------
+  syncDarts(state, fresh = []) {
+    const prev = this.dartsState;
+    this.dartsState = state;
+    this.darts.sync(state);
+    const g = state.game;
+    const colorOf = (id) => { const i = g ? g.players.findIndex((p) => p.id === id) : 0; return DART_COLORS[Math.max(0, i) % DART_COLORS.length]; };
+    const center = new THREE.Vector3(DARTS.PLACE.board.x - 0.5, DARTS.PLACE.board.y, DARTS.PLACE.board.z);
+    fresh.forEach((ev) => {
+      const e = this.players.get(ev.id);
+      if (ev.t === 'dart') {
+        const d = ev.dart;
+        if (e) e.avatar.play('dartThrow', ACTIONS.dartThrow);
+        sfx.play('whoosh', { at: d.from || center, ref: 1.2, gain: 0.7 });
+        this.darts.throwDart(d, d.from, (dart, at) => {
+          if (dart.where === 'board') sfx.play('thunk', { at, ref: 1.5 });
+          else if (dart.where === 'wall') sfx.play('thunk', { at, ref: 1.5, surface: 'wall' });
+        }, colorOf(ev.id));
+        this.lastFlight = (d.flight || 0.4) * 1000;
+      }
+      const after = (this.lastFlight || 400) + 150;
+      if (ev.t === 'oneEighty') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3, big: true }); this.playEmote(ev.id, 'cheer'); this.say(ev.id, 'One hundred and eighty!'); }, after);
+      if (ev.t === 'bull') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3 }); this.say(ev.id, ev.double ? 'Bullseye!' : 'Bull!'); }, after);
+      if (ev.t === 'bust') setTimeout(() => { sfx.play('groan', { at: center, ref: 3 }); this.playEmote(ev.id, 'facepalm'); }, after);
+      if (ev.t === 'win') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3, big: true }); this.playEmote(ev.id, 'dance'); }, after);
+      if (ev.t === 'pull') {
+        setTimeout(() => {
+          this.darts.pullOut();
+          sfx.play('pull', { at: center.clone().setX(DARTS.PLACE.board.x - 0.05), ref: 1.2 });
+          if (e) e.avatar.play('pull', ACTIONS.pull);
+        }, after + 700);
+        // Your three darts are thrown: step back from the line while they're pulled out.
+        if (ev.id === this.localId && this.stance) this.stepBackAt = performance.now() + after + 900;
+      }
+      if ((ev.t === 'start' || ev.t === 'closed') && this.darts.stuck.length) this.darts.pullOut();
+    });
+    // Your turn: step up to the line (if you're near it). Not your turn any more: step back.
+    const mine = Boolean(g && g.state === 'playing' && g.turn === this.localId);
+    const wasMine = Boolean(prev && prev.game && prev.game.state === 'playing' && prev.game.turn === this.localId);
+    if (mine && !wasMine) {
+      if (!this.mySeat() && Math.hypot(this.me.x - DARTS.PLACE.ocheX, this.me.z - DARTS.PLACE.board.z) < 4.5) this.setStance(true);
+      if (this.onDartsTurn) this.onDartsTurn(true);
+    }
+    if (!mine && this.stance && (wasMine || !g)) this.stepBackAt = performance.now() + (this.lastFlight || 400) + 1200;
+    if (!g || g.state !== 'playing') this.aim.pull = -1;
+  }
+
+  myDartsTurn() {
+    const g = this.dartsState && this.dartsState.game;
+    return Boolean(g && g.state === 'playing' && g.turn === this.localId && !g.pulling);
+  }
+
+  /** Step up to the oche (aiming) or back to the waiting spot. */
+  setStance(on) {
+    if (on === this.stance) return;
+    this.stance = on;
+    this.aim.pull = -1;
+    const me = this.me;
+    if (on) {
+      me.x = STANCE.x; me.z = STANCE.z; me.yaw = STANCE.yaw; me.pitch = 0.05;
+      this.camera.fov = 52;
+    } else {
+      me.x = WAIT_SPOT.x; me.z = WAIT_SPOT.z; me.yaw = -Math.PI / 2; me.pitch = 0;
+      this.camera.fov = 70;
+      this.handDart.visible = false;
+    }
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Current sway (metres at the board). The right mouse button steadies it for a moment. */
+  swayAt(now) {
+    const t = now / 1000;
+    const steady = now < this.aim.steadyUntil ? 0.35 : 1;
+    const breathe = 1 + Math.sin(t * 0.7) * 0.2;
+    return {
+      x: SWAY * steady * breathe * (Math.sin(t * 1.27) * 0.62 + Math.sin(t * 2.91 + 1.3) * 0.38),
+      y: SWAY * steady * breathe * (Math.sin(t * 1.71 + 2.1) * 0.6 + Math.sin(t * 3.67 + 0.4) * 0.3 + 0.1 * Math.sin(t * 7.3)),
+    };
+  }
+
+  powerAt(now) {
+    if (this.aim.pull < 0) return 0;
+    const k = ((now - this.aim.t0) / 1000) / POWER_CYCLE;
+    const m = k % 2;
+    return m <= 1 ? m : 2 - m; // fills up, then back down
+  }
+
+  steady() {
+    const now = performance.now();
+    if (!this.stance || now < this.aim.steadyReady) return false;
+    this.aim.steadyUntil = now + STEADY_MS;
+    this.aim.steadyReady = now + STEADY_MS + STEADY_REST_MS;
+    return true;
+  }
+
+  windUp() {
+    if (!this.stance || !this.myDartsTurn() || this.aim.pull >= 0) return;
+    if (performance.now() - this.aim.lastThrow < 700) return;
+    this.aim.pull = 0;
+    this.aim.t0 = performance.now();
+  }
+
+  release() {
+    if (this.aim.pull < 0) return;
+    const now = performance.now();
+    const power = this.powerAt(now);
+    this.aim.pull = -1;
+    this.aim.lastThrow = now;
+    const eye = this.camera.position.clone();
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(this.me.pitch, this.me.yaw, 0, 'YXZ')));
+    if (dir.x <= 0.05) return;
+    const k = (DARTS.PLACE.board.x - eye.x) / dir.x;
+    const aim = worldToBoard(eye.clone().addScaledVector(dir, k));
+    const sway = this.swayAt(now);
+    const from = this.handDart.position.clone();
+    this.handDart.visible = false;
+    if (this.onDartThrow) this.onDartThrow({ aim, power, sway, from: { x: from.x, y: from.y, z: from.z } });
+  }
+
+  updateDarts(dt, now) {
+    this.darts.update(dt, now);
+    const g = this.dartsState && this.dartsState.game;
+    // Whoever is throwing holds a dart up; the local thrower's arm follows the wind-up.
+    this.players.forEach((e, id) => {
+      const p = e.avatar.group.position;
+      const throwing = g && g.state === 'playing' && g.turn === id && !e.table && nearOche(p.x, p.z, 1.8);
+      e.avatar.dartPull = throwing ? (id === this.localId ? Math.max(0.15, this.powerAt(now)) : 0.2) : -1;
+    });
+    if (this.stepBackAt && now > this.stepBackAt) { this.stepBackAt = 0; if (!this.myDartsTurn()) this.setStance(false); }
+    // The dart in your hand (first person).
+    const show = this.stance && this.myDartsTurn() && now - this.aim.lastThrow > 650 && (!g || g.darts.length < 3);
+    this.handDart.visible = show;
+    if (show) {
+      const cam = this.camera;
+      const p = this.aim.pull >= 0 ? this.powerAt(now) : 0;
+      const off = new THREE.Vector3(0.1, -0.085, -0.3).lerp(new THREE.Vector3(0.12, -0.03, -0.14), p);
+      this.handDart.position.copy(off.applyQuaternion(cam.quaternion)).add(cam.position);
+      this.handDart.quaternion.copy(cam.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, -0.12 - p * 0.25)));
+    }
+  }
+
+  // ---------------- okey ----------------
+  syncOkey(state, fresh = []) {
+    this.okey.sync(state, this.localId, fresh);
+    const at = (seat) => (seat >= 0 ? this.okey.racks[seat].g.getWorldPosition(new THREE.Vector3()) : this.okey.center.clone().setY(0.8));
+    const idAt = (seat) => (state.seats[seat] ? state.seats[seat].id : null);
+    const middle = this.okey.center.clone().setY(0.8);
+    fresh.forEach((ev) => {
+      if (ev.t === 'deal') {
+        sfx.play('shuffle', { at: middle, ref: 1.4 });
+        ev.seats.forEach((seat, i) => {
+          if (idAt(seat) !== this.localId) for (let k = 0; k < 4; k++) this.okey.ghost(this.okey.pileWorld(), at(seat), { delay: 1400 + (i * 4 + k) * 70 });
+        });
+        sfx.play('clack', { at: middle, ref: 1.4, count: 10, delay: 1.4 });
+      }
+      if (ev.t === 'draw') {
+        const id = idAt(ev.seat);
+        const av = id && this.avatarOf(id);
+        if (av) av.play('reach', ACTIONS.reach);
+        if (id !== this.localId) this.okey.ghost(ev.from === 'left' ? at((ev.seat + 3) % 4) : this.okey.pileWorld(), at(ev.seat), { delay: 250 });
+        sfx.play('clack', { at: at(ev.seat), ref: 1.2, delay: 0.5 });
+      }
+      if (ev.t === 'discard') {
+        const id = idAt(ev.seat);
+        const av = id && this.avatarOf(id);
+        if (av) av.play('flick', ACTIONS.flick);
+        sfx.play('knock', { at: at(ev.seat), ref: 1.1, delay: 0.3, gain: 0.5 });
+      }
+      if (ev.t === 'show') { sfx.play('clack', { at: at(ev.seat), ref: 1.2 }); const id = idAt(ev.seat); if (id) this.say(id, 'Indicator!'); }
+      if (ev.t === 'end' && ev.result && ev.result.winner !== null && ev.result.winner !== undefined) {
+        const res = ev.result;
+        const wid = res.winnerId;
+        const w = this.players.get(wid);
+        if (w && res.kind !== 'walkover') {
+          w.avatar.play('slam', ACTIONS.slam);
+          sfx.play('knock', { at: middle, ref: 2, delay: 0.45 });
+          setTimeout(() => { this.speakLine(wid, 'okey', null, res.okeyFinish ? 'Okey!' : 'Bitti!'); this.playEmote(wid, 'cheer'); }, 1100);
+        }
+        Object.keys(res.deltas || {}).forEach((id) => { if (id !== wid && (res.deltas[id] || 0) < 0) setTimeout(() => this.playEmote(id, 'facepalm'), 1300); });
+      }
+      if (ev.t === 'gameOver' && ev.winner) setTimeout(() => this.playEmote(ev.winner, 'dance'), 2500);
+    });
+  }
+
   // ---------------- peeking ----------------
   /** Someone holds Space to peek at their hole cards: lean in, cup the cards, lift the corners. */
   setPeek(id, on) {
@@ -512,6 +1014,8 @@ export class World {
         }
         if (ev.t === 'pay' && ev.from && ev.amount >= 150) { this.say(ev.from, pickLine(LINES.rent)); this.playEmote(ev.from, 'facepalm'); }
         if (ev.t === 'win') { this.say(ev.pid, pickLine(LINES.winGame)); this.playEmote(ev.pid, 'dance'); }
+        // Rent waived: the owner waves them through.
+        if (ev.t === 'waive' && !ev.auto) setTimeout(() => this.playEmote(ev.owner, 'wave'), 200);
       });
     }
     return end;
@@ -593,6 +1097,9 @@ export class World {
     this.updateBartender(dt);
     this.updateCamera(dt, now);
     this.updateDrinks(dt, now);
+    this.okey.update(now, dt);
+    this.updateDarts(dt, now);
+    this.updateSmoking(dt, now);
     this.chalk.update(now);
     this.updatePrompt();
     this.updateHover();
@@ -605,7 +1112,24 @@ export class World {
     if (!e) return;
     const av = e.avatar;
     const seat = this.mySeat();
-    if (!seat) {
+    if (!seat && this.stance) {
+      // At the oche: feet planted; any movement key steps away from the line.
+      const k = this.keys;
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((c) => k.has(c)) && this.aim.pull < 0) {
+        this.stance = false;
+        this.camera.fov = 70;
+        this.camera.updateProjectionMatrix();
+        this.handDart.visible = false;
+      } else {
+        me.x = STANCE.x; me.z = STANCE.z; me.y = 0; me.speed = 0;
+        av.group.position.set(me.x, 0, me.z);
+        av.group.rotation.y = STANCE.yaw;
+        av.seated = false; av.speed = 0; av.grounded = true;
+        av.lookYaw = THREE.MathUtils.clamp(wrap(me.yaw - STANCE.yaw), -1.2, 1.2);
+        av.lookPitch = me.pitch;
+      }
+    }
+    if (!seat && !this.stance) {
       const k = this.keys;
       const fwd = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
       const str = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
@@ -633,7 +1157,12 @@ export class World {
       av.grounded = me.grounded;
       av.lookYaw = THREE.MathUtils.clamp(wrap(me.yaw - av.group.rotation.y), -1.2, 1.2);
       av.lookPitch = me.pitch;
-    } else {
+      // Not your throw: don't crowd the line.
+      const g = this.dartsState && this.dartsState.game;
+      if (g && g.state === 'playing' && g.turn !== this.localId && Math.abs(me.z - DARTS.PLACE.board.z) < DARTS.PLACE.laneHalf && me.x > DARTS.PLACE.ocheX - 0.7 && me.x < 14.6) {
+        me.x += (DARTS.PLACE.ocheX - 0.75 - me.x) * Math.min(1, dt * 3);
+      }
+    } else if (seat) {
       const s = this.seatPose(seat.table, seat.seat);
       me.x = s.x; me.z = s.z; me.y = 0; me.speed = 0;
       av.group.position.set(s.x, 0, s.z);
@@ -712,7 +1241,7 @@ export class World {
     let quat;
     if (this.isOverview(now)) {
       const s = this.seatPose(seat.table, seat.seat);
-      ({ pos, quat } = seat.table === 'monopoly' ? this.monopoly.boardCamera(s.yaw) : this.poker.tableCamera(s.yaw));
+      ({ pos, quat } = seat.table === 'monopoly' ? this.monopoly.boardCamera(s.yaw) : this.tables[seat.table].tableCamera(s.yaw));
     } else {
       const e = this.mine();
       if (seat && e) {
@@ -722,6 +1251,12 @@ export class World {
         pos = new THREE.Vector3(me.x, STAND_EYE * (e ? e.avatar.cfg.height : 1) + me.y + bob, me.z);
       }
       quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(me.pitch, me.yaw, 0, 'YXZ'));
+      if (this.stance && !seat) {
+        // Your hand isn't perfectly still: the view (and so the aim) sways a little.
+        const sw = this.swayAt(now);
+        const dist = DARTS.PLACE.board.x - pos.x;
+        quat.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(sw.y / dist, -sw.x / dist, 0, 'YXZ')));
+      }
       // Peeking: the view tips down to your cards (the head is already leaning in with the body).
       const pw = e && seat && seat.table === 'poker' ? e.avatar.peekW : 0;
       if (pw > 0.001) {
@@ -746,7 +1281,7 @@ export class World {
   }
 
   updatePrompt() {
-    if (this.mySeat() || !this.mine()) { this.nearSeat = null; this.nearBar = false; this.setPrompt(null); return; }
+    if (this.mySeat() || !this.mine()) { this.nearSeat = null; this.nearBar = false; this.nearOche = false; this.nearMachine = false; this.setPrompt(null); return; }
     const me = this.me;
     let best = null;
     const occupied = new Set([...this.players.values()].filter((p) => p.table).map((p) => `${p.table}:${p.seat}`));
@@ -758,7 +1293,20 @@ export class World {
     });
     this.nearSeat = best;
     this.nearBar = !best && this.inBarZone(me.x, me.z);
-    if (best) { this.setPrompt(`Press <kbd>E</kbd> to sit at the ${best.table === 'monopoly' ? 'Monopoly' : 'Poker'} table`); return; }
+    if (best) { this.setPrompt(`Press <kbd>E</kbd> to sit at the ${TABLE_NAMES[best.table]} table`); return; }
+    this.nearMachine = false;
+    this.nearOche = !this.stance && nearOche(me.x, me.z, 2.2);
+    if (this.stance) {
+      this.setPrompt(this.myDartsTurn() ? '🎯 Hold <kbd>left mouse</kbd> to wind up, release to throw · hold <kbd>right mouse</kbd> to steady · <kbd>WASD</kbd> steps back' : '🎯 Waiting… <kbd>WASD</kbd> steps back from the line');
+      return;
+    }
+    if (this.nearOche) {
+      const g = this.dartsState && this.dartsState.game;
+      this.setPrompt(g && g.state === 'playing' && g.turn === this.localId ? '🎯 Your throw! Press <kbd>E</kbd> to step up to the line' : '🎯 Press <kbd>E</kbd> to play darts');
+      return;
+    }
+    this.nearMachine = this.inZone(this.machine.zone, me.x, me.z);
+    if (this.nearMachine) { this.setPrompt('🚬 Press <kbd>E</kbd> to buy cigarettes'); return; }
     if (this.nearBar) {
       const d = this.mine() && this.mine().drink;
       this.setPrompt(d ? `🍹 <kbd>G</kbd> sip your ${DRINKS[d.type].name.toLowerCase()} · <kbd>X</kbd> put it down on the bar` : '🍸 Press <kbd>E</kbd> for a drink');

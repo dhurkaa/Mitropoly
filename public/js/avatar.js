@@ -57,6 +57,11 @@ const bump = (x, a, b, c, d) => ss(a, b, x) * (1 - ss(c, d, x));
 
 /** Drink actions and how long they take (seconds). */
 export const DRINK_ACTIONS = { receive: 1.1, sip: 1.6, sipSeated: 2.3, toss: 0.8, putdown: 0.9 };
+/** Cigarettes, gifts, Okey and darts: action lengths (seconds). */
+export const ACTIONS = {
+  light: 2.2, puff: 1.9, puffSeated: 2.4, give: 1.2, take: 1.2, lightOther: 2.0, buy: 1.0,
+  reach: 0.9, flick: 0.6, slam: 1.1, dartThrow: 0.55, pull: 1.3,
+};
 
 /** Capsule limb hanging down (-Y) from its pivot. */
 function limb(r, len, material, castShadow = true) {
@@ -153,6 +158,8 @@ export class Avatar {
     this.holding = false;    // a drink in the right hand (standing)
     this.peeking = false;    // peeking at poker hole cards
     this.peekW = 0;          // eased 0..1
+    this.smoking = false;    // a lit cigarette (left hand / ashtray)
+    this.dartPull = -1;      // aiming a dart: 0..1 wind-up, -1 = not aiming
     this.time = Math.random() * 10;
     this.walkPhase = 0;
     this.blinkAt = 1 + Math.random() * 3;
@@ -562,6 +569,7 @@ export class Avatar {
     return this.j[`hand${side}`].localToWorld(out.set(0, -0.07, -0.02));
   }
   headWorld(out = new THREE.Vector3()) { return this.j.head.getWorldPosition(out); }
+  mouthWorld(out = new THREE.Vector3()) { return this.mouth.getWorldPosition(out); }
 
   // ---------- animation ----------
   targetPose(t) {
@@ -617,6 +625,16 @@ export class Avatar {
     // Holding a drink while standing: forearm forward, glass upright in front of the chest.
     if (this.holding && !this.seated) {
       set('shR', 0.32, -0.1, 0.14); set('elR', 1.3, -0.2, 0); set('handR', -0.15);
+    }
+    // A cigarette between the fingers of the left hand, held up by the chest.
+    if (this.smoking && !this.seated) {
+      set('shL', 0.12, 0, -0.14); set('elL', 1.05, -0.05, 0); set('handL', -0.5, 0, 0);
+    }
+    // Aiming a dart: forearm up, elbow bending further back as you wind up.
+    if (this.dartPull >= 0 && !this.seated) {
+      const w = this.dartPull;
+      set('shR', 1.55 - w * 0.15, 0.05, 0.12); set('elR', 1.5 + w * 0.75, 0, 0); set('handR', -0.3 - w * 0.4, 0, 0);
+      set('spine', 0.3 - w * 0.08);
     }
     // Peeking at your cards: lean in, one hand cupped over them, the other lifting the corners.
     if (this.seated && this.peekW > 0.001) {
@@ -713,6 +731,84 @@ export class Avatar {
           mixW('shR', 0.95, 0, 0.1, w); mixW('elR', 0.25, 0, 0, w); mixW('spine', 0.5, 0, 0, w);
           break;
         }
+        // ---- cigarettes ----
+        case 'light': { // cigarette to the lips, lighter up in the other hand, flick, draw
+          const u = k / a.dur;
+          const lips = bump(u, 0, 0.14, 0.86, 1);
+          mixW('shL', 1.4, -0.25, 0.34, lips); mixW('elL', 2.05, 0.35, 0, lips); mixW('handL', 0.1, 0, 0, lips);
+          const lit = bump(u, 0.22, 0.38, 0.72, 0.88);
+          mixW('shR', 1.35, 0.3, -0.38, lit); mixW('elR', 1.95, -0.35, 0, lit); mixW('handR', 0.2, 0, 0, lit);
+          mixW('neck', 0.15, 0, 0, bump(u, 0.3, 0.4, 0.7, 0.8));
+          break;
+        }
+        case 'puff': { // to the lips, draw, exhale with the head tipped back
+          const u = k / a.dur;
+          const lips = bump(u, 0, 0.18, 0.5, 0.68);
+          mixW('shL', 1.4, -0.25, 0.34, lips); mixW('elL', 2.05, 0.35, 0, lips); mixW('handL', 0.1, 0, 0, lips);
+          mixW('neck', -0.45, 0, 0, bump(u, 0.55, 0.65, 0.85, 1));
+          break;
+        }
+        case 'puffSeated': { // pick it up from the ashtray, draw, put it back
+          const u = k / a.dur;
+          mixW('shL', 1.1, 0, -0.28, bump(u, 0, 0.14, 0.86, 1)); mixW('elL', 0.4, 0.25, 0, bump(u, 0, 0.14, 0.86, 1));
+          const lips = bump(u, 0.18, 0.32, 0.55, 0.7);
+          mixW('shL', 1.4, -0.25, 0.34, lips); mixW('elL', 2.05, 0.35, 0, lips); mixW('handL', 0.1, 0, 0, lips);
+          mixW('neck', -0.45, 0, 0, bump(u, 0.6, 0.68, 0.82, 0.92));
+          break;
+        }
+        case 'give':
+        case 'take':
+        case 'buy': { // arm out, hand over (or take), back
+          const u = k / a.dur;
+          const w = bump(u, 0, 0.3, 0.65, 1);
+          mixW('shR', 1.35, 0, 0.06, w); mixW('elR', 0.25, 0, 0, w); mixW('handR', 0.3, 0, 0, w);
+          mixW('spine', 0.42, 0, 0, w);
+          break;
+        }
+        case 'lightOther': { // lean in with the lighter held out
+          const u = k / a.dur;
+          const w = bump(u, 0, 0.25, 0.75, 1);
+          mixW('spine', 0.55, 0, 0, w);
+          mixW('shR', 1.45, 0.1, 0.1, w); mixW('elR', 0.55, 0, 0, w); mixW('handR', 0.2, 0, 0, w);
+          mixW('shL', 0.9, 0, -0.25, w); mixW('elL', 1.0, 0.4, 0, w); // cupping the flame
+          break;
+        }
+        // ---- okey ----
+        case 'reach': { // reach to the middle of the table and pull the tile in
+          const u = k / a.dur;
+          const w = bump(u, 0, 0.35, 0.55, 1);
+          mixW('shR', 1.3, -0.1, 0.12, w); mixW('elR', 0.15, 0, 0, w); mixW('spine', 0.5, 0, 0, w);
+          break;
+        }
+        case 'flick': { // a quick flick onto the table to the right
+          const u = k / a.dur;
+          const w = bump(u, 0, 0.3, 0.5, 1);
+          mixW('shR', 1.05, -0.4, 0.5, w); mixW('elR', 0.45, 0, 0, w); mixW('handR', -0.5 + u, 0, 0, w);
+          break;
+        }
+        case 'slam': { // up… and down on the table
+          const u = k / a.dur;
+          mixW('shR', 2.5, 0, 0.25, bump(u, 0, 0.25, 0.35, 0.45));
+          mixW('elR', 0.6, 0, 0, bump(u, 0, 0.25, 0.35, 0.45));
+          mixW('shR', 1.15, 0, 0.1, bump(u, 0.35, 0.45, 0.7, 1)); mixW('elR', 0.1, 0, 0, bump(u, 0.35, 0.45, 0.7, 1));
+          mixW('spine', 0.55, 0, 0, bump(u, 0.35, 0.45, 0.7, 1));
+          break;
+        }
+        // ---- darts ----
+        case 'dartThrow': { // the forearm snaps forward and follows through
+          const u = k / a.dur;
+          const snap = ss(0, 0.25, u);
+          mixW('shR', 1.55 + snap * 0.1, 0.05, 0.12, 1 - ss(0.7, 1, u)); mixW('elR', lerp(2.2, 0.05, snap), 0, 0, 1 - ss(0.7, 1, u));
+          mixW('handR', lerp(-0.7, 0.6, snap), 0, 0, 1 - ss(0.7, 1, u));
+          mixW('spine', 0.38, 0, 0, bump(u, 0.1, 0.25, 0.5, 1));
+          break;
+        }
+        case 'pull': { // reach out and pull the darts back
+          const u = k / a.dur;
+          mixW('shR', 1.45, 0, 0.08, bump(u, 0, 0.25, 0.75, 1)); mixW('elR', lerp(0.15, 0.9, ss(0.35, 0.7, u)), 0, 0, bump(u, 0, 0.25, 0.75, 1));
+          mixW('spine', 0.45, 0, 0, bump(u, 0, 0.25, 0.75, 1));
+          break;
+        }
         case 'clap': {
           const s = Math.sin(k * 16);
           mix('shL', 1.15, 0, 0.35 + s * 0.22); mix('shR', 1.15, 0, -0.35 - s * 0.22); mix('elL', 0.5, 0.6, 0); mix('elR', 0.5, -0.6, 0);
@@ -743,6 +839,26 @@ export class Avatar {
     if (a && a.name === 'sip') return { hand: 1, tilt: bump(u, 0.28, 0.4, 0.6, 0.72), lift: bump(u, 0, 0.25, 0.75, 1) };
     if (a && a.name === 'receive') return { hand: 1, tilt: 0, lift: 0, receive: u };
     return { hand: 1, tilt: 0, lift: 0 };
+  }
+
+  /**
+   * Where the cigarette is: `mouth` 1 = between the lips; `hand` 1 = in the left hand
+   * (seated: 0 = resting in the ashtray). `lighter` = lighter in the right hand, `flame` = lit.
+   */
+  cigState() {
+    const a = this.action;
+    const u = a ? a.t / a.dur : 0;
+    const name = a ? a.name : '';
+    const out = { mouth: 0, hand: this.seated ? 0 : 1, lighter: 0, flame: 0 };
+    if (name === 'light') {
+      out.mouth = bump(u, 0.1, 0.2, 0.84, 0.96);
+      out.hand = 1;
+      out.lighter = bump(u, 0.18, 0.3, 0.8, 0.9);
+      out.flame = bump(u, 0.42, 0.45, 0.74, 0.77);
+    } else if (name === 'puff') out.mouth = bump(u, 0.12, 0.22, 0.48, 0.62);
+    else if (name === 'puffSeated') { out.hand = bump(u, 0.08, 0.16, 0.84, 0.92); out.mouth = bump(u, 0.24, 0.34, 0.55, 0.66); }
+    else if (name === 'lightOther') { out.lighter = bump(u, 0.1, 0.25, 0.8, 0.92); out.flame = bump(u, 0.3, 0.33, 0.75, 0.78); }
+    return out;
   }
 
   update(dt) {

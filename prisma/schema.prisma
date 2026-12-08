@@ -1,4 +1,5 @@
-// Saved poker bankrolls (see server/store.js). Used only when DATABASE_URL is set.
+// Saved players: poker bankroll (= Maka wallet), stats, rebuy cooldown, cigarettes (see server/store.js).
+// Used only when DATABASE_URL is set.
 // The server creates this table on startup if it is missing; `npm run db:push` does the same by hand.
 
 generator client {
@@ -11,14 +12,19 @@ datasource db {
 }
 
 model PokerPlayer {
-  id          String   @id // the player ID kept in the browser
-  keyHash     String // SHA-256 of the player's private key (never the key itself)
-  name        String
-  chips       Int
-  handsPlayed Int      @default(0)
-  handsWon    Int      @default(0)
-  biggestPot  Int      @default(0)
-  totalWon    Int      @default(0) // net result of every hand: negative when down
-  rebuys      Int      @default(0)
-  updatedAt   DateTime @updatedAt
+  id           String   @id // the player ID kept in the browser
+  keyHash      String // SHA-256 of the player's private key (never the key itself)
+  name         String
+  chips        Int
+  handsPlayed  Int      @default(0)
+  handsWon     Int      @default(0)
+  biggestPot   Int      @default(0)
+  totalWon     Int      @default(0) // net result of every hand: negative when down
+  rebuys       Int      @default(0)
+  rebuyStep    Int      @default(0) // rebuys in a row; back to 0 after 24 h without one
+  lastRebuyAt  BigInt   @default(0) // epoch ms
+  rebuyReadyAt BigInt   @default(0) // epoch ms: no rebuy before this
+  cigarettes   Int      @default(0) // loose, from an opened pack
+  packs        Int      @default(0) // unopened packs of 20
+  updatedAt    DateTime @updatedAt
 }

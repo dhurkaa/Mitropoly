@@ -2,11 +2,14 @@
 
 const { Game } = require('./game/engine');
 const { PokerGame, POKER_SEATS } = require('./game/poker');
+const { DartsGame } = require('./game/darts');
+const { OkeyTable, OKEY_SEATS } = require('./game/okey');
+const DB = require('./game/dartsBoard');
 const { SessionBoard } = require('./session');
 const { publicStats } = require('./store');
 const B = require('./game/board');
 
-const MAX_PLAYERS = 8 + 8; // both tables full
+const MAX_PLAYERS = 8 + 8 + 4; // every table full
 const MONOPOLY_SEATS = 8;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const LOBBY_GRACE_MS = 60 * 1000;
@@ -22,7 +25,36 @@ const DRINK_SIPS = 8;
 const SIP_GAP_MS = 1100;
 /** Where you can order at the bar (room coordinates, a little generous). See room.js. */
 const BAR_ZONE = { minX: -4.6, maxX: 4.6, minZ: -9.6, maxZ: -6.2 };
-const VOICE_LINES = ['check', 'call', 'raise', 'allin', 'fold', 'win'];
+const VOICE_LINES = ['check', 'call', 'raise', 'allin', 'fold', 'win', 'okey'];
+const TABLES = { monopoly: MONOPOLY_SEATS, poker: POKER_SEATS, okey: OKEY_SEATS };
+/** The cigarette machine stands against the north wall, left of the bar. See room.js. */
+const CIG_ZONE = { minX: -7.3, maxX: -5.0, minZ: -10.9, maxZ: -8.9 };
+const PACK = 20;
+const SMOKE_MS = 3 * 60 * 1000;
+const PUFF_GAP_MS = 1200;
+const OFFER_GAP_MS = 4000;
+const OFFER_TTL_MS = 20000;
+const GIFT_RANGE = 2.6; // metres (a little more than the 2 m in the prompt: positions lag)
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_REBUY_WAITS = [5, 15, 30];
+const inZone = (z, t) => Boolean(t && t.x >= z.minX && t.x <= z.maxX && t.z >= z.minZ && t.z <= z.maxZ);
+
+/**
+ * Minutes to wait after the n-th rebuy in a row (n >= 1): the host's list (default 5, 15, 30),
+ * then doubling after the last entry, never more than 24 hours.
+ */
+function rebuyWaitMs(n, waits = DEFAULT_REBUY_WAITS) {
+  const list = waits && waits.length ? waits : DEFAULT_REBUY_WAITS;
+  const last = list[list.length - 1];
+  const min = n <= list.length ? list[n - 1] : last * 2 ** (n - list.length);
+  return Math.min(24 * 60, min) * 60 * 1000;
+}
+
+function sanitizeWaits(v) {
+  const raw = Array.isArray(v) ? v : String(v ?? '').split(/[\s,;]+/);
+  const list = raw.filter((x) => x !== '' && x !== null && x !== undefined).map(Number).filter((n) => Number.isFinite(n) && n >= 0).map((n) => Math.min(1440, Math.round(n))).slice(0, 10);
+  return list.length ? list : [...DEFAULT_REBUY_WAITS];
+}
 const MAX_VOICE_CHARS = 360 * 1024; // base64 of a ~270 KB clip
 const nearBar = (t) => Boolean(t && t.x >= BAR_ZONE.minX && t.x <= BAR_ZONE.maxX && t.z >= BAR_ZONE.minZ && t.z <= BAR_ZONE.maxZ);
 
@@ -86,13 +118,24 @@ function sanitizeSettings(s = {}) {
     blindsLevel: BLINDS.indexOf(blinds),
     goSalary: GO_OPTIONS.includes(Number(s.goSalary)) ? Number(s.goSalary) : B.GO_SALARY,
     theme: THEMES.includes(s.theme) ? s.theme : 'classic',
+    rebuyWaits: sanitizeWaits(s.rebuyWaits),
+    cigPrice: int(s.cigPrice, 0, 10000, 50),
+    dartsFee: int(s.dartsFee, 0, 10000, 0),
   };
 }
+
+const fmtWait = (ms) => {
+  const s = Math.ceil(ms / 1000);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+};
 
 class Room {
   /**
    * @param {object} store    PlayerStore: saved poker bankrolls (store.js)
-   * @param {function} [seatedElsewhere]  (id, code) -> true if that lobby still has them at its poker table
+   * @param {function} [seatedElsewhere]  (id, code) -> 'poker' | 'Okey for Maka' if that lobby has them at a money table
    */
   constructor(code, io, settings, store, seatedElsewhere = () => false) {
     this.code = code;
@@ -111,6 +154,33 @@ class Room {
     this.lineSeq = 0;
     this.chat = [];
     this.lastActive = Date.now();
+    this.now = () => Date.now();
+    this.offers = new Map(); // gift offers waiting for an answer
+    this.offerSeq = 0;
+    // Darts at the east wall; entry fees come out of the Maka wallet.
+    this.darts = new DartsGame({
+      bank: {
+        charge: (id, amount) => this.spend(id, amount, 'the entry fee'),
+        give: (id, amount) => this.adjustWallet(id, amount),
+      },
+    });
+    // The Okey table; Okey Plus tables play for Maka from the wallet.
+    this.okey = new OkeyTable({
+      bank: {
+        balance: (id) => this.walletOf(id) ?? 0,
+        take: (id, amount) => { const n = Math.max(0, Math.min(amount, this.walletOf(id) ?? 0)); if (n) this.adjustWallet(id, -n); return n; },
+        give: (id, amount) => { if (amount > 0) this.adjustWallet(id, amount); },
+      },
+    });
+    this.okey.onBroke = (id) => {
+      const p = this.players.get(id);
+      if (p && p.table === 'okey') { this.stand(id); this.notice(id, `You need ${this.okey.stake()} Maka to stay at this Okey table.`); }
+    };
+  }
+
+  notice(id, text) {
+    const p = this.players.get(id);
+    if (p && p.connected) this.io.to(p.socketId).emit('notice', { text });
   }
 
   get channel() { return `room:${this.code}`; }
@@ -123,6 +193,7 @@ class Room {
       id: p.id, name: p.name, avatar: p.avatar, imageVersion: p.imageVersion,
       connected: p.connected, voice: p.voice, table: p.table, seat: p.seat,
       drink: p.drink ? { type: p.drink.type, sips: p.drink.sips } : null,
+      smoke: p.smoke ? { age: this.now() - p.smoke.since, puffs: p.smoke.puffs } : null,
       lines: Object.fromEntries(Object.entries(p.lines || {}).map(([k, v]) => [k, v.v])),
     }));
   }
@@ -146,6 +217,14 @@ class Room {
       players: this.publicPlayers(),
       scoreboard,
     });
+    this.players.forEach((p) => this.sendWallet(p.id));
+  }
+
+  broadcastDarts() { this.io.to(this.channel).emit('darts', this.darts.snapshot()); }
+
+  /** Okey snapshots are per player: each client only gets its own rack. */
+  broadcastOkey() {
+    this.players.forEach((p) => { if (p.connected) this.io.to(p.socketId).emit('okey', this.okey.snapshot(p.id)); });
   }
 
   broadcastMonopoly() {
@@ -166,9 +245,101 @@ class Room {
     const rec = this.store.peek(id);
     if (rec) {
       const seated = this.poker.seatChips(id);
-      view.me = { ...publicStats(rec), bankroll: seated === null ? rec.chips : seated };
+      view.me = { ...publicStats(rec), bankroll: seated === null ? rec.chips : seated, ...this.rebuyInfo(rec) };
     }
     return view;
+  }
+
+  /** Time left before this player may rebuy (ms), and how long the wait after the next rebuy will be. */
+  rebuyInfo(rec) {
+    const now = this.now();
+    const streak = now - (rec.lastRebuyAt || 0) >= DAY_MS ? 0 : rec.rebuyStep || 0;
+    return { rebuyIn: Math.max(0, (rec.rebuyReadyAt || 0) - now), nextRebuyWait: rebuyWaitMs(streak + 1, this.settings.rebuyWaits) };
+  }
+
+  // ---------- wallet (the saved poker bankroll, in Maka) ----------
+  /** Load (or start) this player's saved record. Called when they join. */
+  async loadWallet(id) {
+    const p = this.players.get(id);
+    if (!p) return null;
+    try {
+      const rec = await this.store.ensure(id, p.secret, p.name, this.settings.buyIn);
+      p.walletError = null;
+      this.sendWallet(id);
+      return rec;
+    } catch (err) {
+      p.walletError = err.message;
+      this.sendWallet(id);
+      return null;
+    }
+  }
+
+  async needRecord(id) {
+    const p = this.players.get(id);
+    if (!p) throw new Error('Not in this lobby');
+    const rec = this.store.peek(id) || (await this.store.ensure(id, p.secret, p.name, this.settings.buyIn));
+    return rec;
+  }
+
+  /** Maka right now: the stack in front of them at this poker table, otherwise the saved bankroll. */
+  walletOf(id) {
+    const rec = this.store.peek(id);
+    if (!rec) return null;
+    const seated = this.poker.seatChips(id);
+    return seated === null ? rec.chips : seated;
+  }
+
+  sendWallet(id) {
+    const p = this.players.get(id);
+    if (!p || !p.connected) return;
+    const rec = this.store.peek(id);
+    this.io.to(p.socketId).emit('wallet', rec ? {
+      maka: this.walletOf(id), cigarettes: rec.cigarettes, packs: rec.packs, ...this.rebuyInfo(rec),
+    } : { maka: null, cigarettes: 0, packs: 0, error: p.walletError || null });
+  }
+
+  /** Playing for Maka in another lobby (poker, or an Okey Plus table): that lobby owns the wallet. */
+  busyElsewhere(id) {
+    const other = this.store.activeLobby(id);
+    return other && other !== this.code && this.seatedElsewhere(id, other) ? other : null;
+  }
+
+  busyMessage(id, other) {
+    const what = this.seatedElsewhere(id, other);
+    return `You're already playing ${what === 'poker' ? 'poker' : what} in lobby ${other}. Stand up there first.`;
+  }
+
+  /** Why this player can't spend Maka right now, or null. */
+  spendBlock(id) {
+    const hp = this.poker.handPlayer(id);
+    if (hp && this.poker.phase === 'playing' && !hp.folded) return 'Wait until your poker hand is over';
+    if (this.okey.inRound(id) && this.okey.config.mode === 'maka') return 'Wait until your Okey round is over';
+    const other = this.busyElsewhere(id);
+    if (other) return `You're playing ${this.seatedElsewhere(id, other) === 'poker' ? 'poker' : 'Okey for Maka'} in lobby ${other}: spend your Maka there`;
+    return null;
+  }
+
+  /** Change the wallet; seated at poker here, it's the stack in front of them. */
+  adjustWallet(id, delta) {
+    const rec = this.store.peek(id);
+    if (!rec || !delta) return;
+    const s = this.poker.seatOf(id);
+    if (s >= 0) {
+      this.poker.seats[s].chips += delta;
+      this.session.shift(id, delta); // not a poker win or loss
+      this.store.update(id, { chips: this.poker.seats[s].chips });
+    } else this.store.update(id, { chips: rec.chips + delta });
+    this.sendWallet(id);
+  }
+
+  /** Take `amount` Maka for something (throws with a clear message if they can't pay). */
+  spend(id, amount, what = 'that') {
+    const block = this.spendBlock(id);
+    if (block) throw new Error(block);
+    const have = this.walletOf(id);
+    if (have === null) throw new Error((this.players.get(id) || {}).walletError || 'Your wallet is still loading');
+    if (have < amount) throw new Error(`You need ${amount} Maka for ${what} (you have ${have})`);
+    this.adjustWallet(id, -amount);
   }
 
   addPlayer({ clientId, name, avatar, image }, socket) {
@@ -180,12 +351,13 @@ class Room {
       p.name = sanitizeName(name || p.name);
       if (avatar) p.avatar = sanitizeAvatar(avatar);
       this.poker.setConnected(clientId, true);
+      this.okey.setConnected(clientId, true);
     } else {
       if (this.players.size >= MAX_PLAYERS) throw new Error('Lobby is full');
       p = {
         id: clientId, socketId: socket.id, name: sanitizeName(name), avatar: sanitizeAvatar(avatar),
         image: sanitizeImage(image) || null, imageVersion: 0, connected: true, voice: false,
-        table: null, seat: null, transform: null, drink: null, lines: {}, peeking: false,
+        table: null, seat: null, transform: null, drink: null, lines: {}, peeking: false, smoke: null,
       };
       if (p.image) p.imageVersion = 1;
       this.players.set(clientId, p);
@@ -203,31 +375,42 @@ class Room {
   async sit(id, table, seat) {
     const p = this.players.get(id);
     if (!p) throw new Error('Not in this lobby');
-    if (!['monopoly', 'poker'].includes(table)) throw new Error('Unknown table');
-    const max = table === 'monopoly' ? MONOPOLY_SEATS : POKER_SEATS;
+    if (!TABLES[table]) throw new Error('Unknown table');
+    const max = TABLES[table];
     if (!Number.isInteger(seat) || seat < 0 || seat >= max) throw new Error('Unknown seat');
     if (p.table === table && p.seat === seat) return;
     if (this.seatTaken(table, seat)) throw new Error('Someone is already sitting there');
     if (table === 'monopoly' && this.monopoly) throw new Error('A Monopoly game is running at that table');
     if (p.table === 'monopoly' && this.inMonopoly(id)) throw new Error("You're in a Monopoly game. Use Leave to quit it.");
-    if (table === 'poker') {
+    if (p.table === 'okey' && this.okey.inRound(id)) throw new Error("You're in an Okey round. Stand up to leave it.");
+    if (this.darts.isPlaying(id)) throw new Error("You're in a darts game. Leave it first (darts panel).");
+    if (table === 'poker' || table === 'okey') {
       if (p.sitting) throw new Error('One moment…');
-      // Your saved bankroll comes with you to any poker table, in any lobby.
+      // Your saved bankroll comes with you to any table, in any lobby.
       p.sitting = true;
       let rec;
       try { rec = await this.store.load(id, p.secret); } finally { p.sitting = false; }
       if (this.players.get(id) !== p) throw new Error('Not in this lobby');
       if (p.table === table && p.seat === seat) return;
       if (this.seatTaken(table, seat)) throw new Error('Someone is already sitting there');
-      const other = this.store.activeLobby(id);
-      if (other && other !== this.code && this.seatedElsewhere(id, other)) throw new Error(`You're already playing poker in lobby ${other}. Stand up there first.`);
-      if (p.table) this.stand(id);
-      const chips = rec ? rec.chips : this.settings.buyIn;
-      if (rec) this.store.update(id, { name: p.name });
-      else this.store.create(id, p.secret, p.name, chips);
-      this.poker.sit(id, p.name, seat, chips);
-      this.store.setActive(id, this.code);
-      this.session.sit(id, p.name, chips);
+      if (!rec) rec = this.store.peek(id) || this.store.create(id, p.secret, p.name, this.settings.buyIn);
+      else this.store.update(id, { name: p.name });
+      const other = this.busyElsewhere(id);
+      if (table === 'poker') {
+        if (other) throw new Error(this.busyMessage(id, other));
+        if (p.table) this.stand(id);
+        this.poker.sit(id, p.name, seat, rec.chips);
+        this.store.setActive(id, this.code);
+        this.session.sit(id, p.name, rec.chips);
+      } else {
+        const ok = this.okey;
+        const maka = ok.config.mode === 'maka' && ok.phase !== 'idle' && ok.phase !== 'over';
+        if (maka && other) throw new Error(this.busyMessage(id, other));
+        if (maka && rec.chips < ok.stake()) throw new Error(`This Okey table plays for ${ok.config.bet} Maka: you need at least ${ok.stake()} Maka to sit down`);
+        if (p.table) this.stand(id);
+        ok.sit(id, p.name, seat);
+        if (maka) this.store.setActive(id, this.code);
+      }
     } else if (p.table) this.stand(id);
     p.table = table;
     p.seat = seat;
@@ -238,6 +421,10 @@ class Room {
     if (!p || !p.table) return;
     if (p.table === 'monopoly' && this.inMonopoly(id)) throw new Error("You're in a Monopoly game. Use Leave to quit it.");
     if (p.table === 'poker') this.leavePoker(id);
+    if (p.table === 'okey') {
+      this.okey.leave(id);
+      if (this.store.activeLobby(id) === this.code) this.store.setActive(id, null);
+    }
     p.table = null;
     p.seat = null;
   }
@@ -259,10 +446,23 @@ class Room {
   }
 
   pokerAct(id, type, data) {
+    let rec = null;
+    if (type === 'rebuy') {
+      // The cooldown belongs to the player (saved with their bankroll), not to the table or lobby.
+      rec = this.store.peek(id);
+      const now = this.now();
+      if (rec && (rec.rebuyReadyAt || 0) > now) return { ok: false, error: `You can rebuy in ${fmtWait(rec.rebuyReadyAt - now)}` };
+    }
     const res = this.poker.act(id, type, data);
     if (res.ok && type === 'rebuy') {
-      const rec = this.store.peek(id);
-      if (rec) this.store.update(id, { rebuys: rec.rebuys + 1, chips: this.poker.seatChips(id) });
+      if (rec) {
+        const now = this.now();
+        const step = (now - (rec.lastRebuyAt || 0) >= DAY_MS ? 0 : rec.rebuyStep || 0) + 1;
+        this.store.update(id, {
+          rebuys: rec.rebuys + 1, chips: this.poker.seatChips(id),
+          rebuyStep: step, lastRebuyAt: now, rebuyReadyAt: now + rebuyWaitMs(step, this.settings.rebuyWaits),
+        });
+      }
       this.session.rebuy(id, this.poker.buyIn);
     }
     return res;
@@ -308,6 +508,173 @@ class Room {
     this.broadcastRoom();
   }
 
+  // ---------- cigarettes ----------
+  /** Buy a pack at the machine by the bar (or from the bartender). */
+  async buyCigarettes(id) {
+    const p = this.players.get(id);
+    if (!p) throw new Error('Not in this lobby');
+    if (p.table || (p.transform && !inZone(CIG_ZONE, p.transform) && !nearBar(p.transform))) throw new Error('Walk up to the cigarette machine or the bar first');
+    await this.needRecord(id);
+    const price = this.settings.cigPrice;
+    this.spend(id, price, 'a pack');
+    const rec = this.store.peek(id);
+    this.store.update(id, { packs: rec.packs + 1 });
+    this.io.to(this.channel).emit('shopFx', { id, at: inZone(CIG_ZONE, p.transform) ? 'machine' : 'bar' });
+    this.sendWallet(id);
+    return { price };
+  }
+
+  /** One cigarette out of the open pack (opening a new one if needed). false if they have none. */
+  takeCigarette(id) {
+    const rec = this.store.peek(id);
+    if (!rec) return false;
+    if (rec.cigarettes > 0) this.store.update(id, { cigarettes: rec.cigarettes - 1 });
+    else if (rec.packs > 0) this.store.update(id, { packs: rec.packs - 1, cigarettes: PACK - 1 });
+    else return false;
+    return true;
+  }
+  cigarettesOf(id) { const rec = this.store.peek(id); return rec ? rec.cigarettes + rec.packs * PACK : 0; }
+
+  /** C: light up / take a puff; twice quickly: put it out. */
+  smoke(id, op) {
+    const p = this.players.get(id);
+    if (!p) throw new Error('Not in this lobby');
+    const now = this.now();
+    if (op === 'light') {
+      if (p.smoke) return this.smoke(id, 'puff');
+      if (!this.takeCigarette(id)) throw new Error('No cigarettes. Buy a pack at the machine by the bar.');
+      this.lightUp(p, null);
+      return;
+    }
+    if (!p.smoke) return;
+    if (op === 'puff') {
+      if (now - p.smoke.lastPuff < PUFF_GAP_MS) return;
+      p.smoke.lastPuff = now;
+      p.smoke.puffs += 1;
+      this.io.to(this.channel).emit('smokeFx', { id, op: 'puff' });
+    } else if (op === 'out') {
+      p.smoke = null;
+      this.io.to(this.channel).emit('smokeFx', { id, op: 'out' });
+      this.broadcastRoom();
+    }
+  }
+
+  lightUp(p, by) {
+    const now = this.now();
+    p.smoke = { since: now, lastPuff: now, puffs: 0 };
+    this.io.to(this.channel).emit('smokeFx', { id: p.id, op: 'light', by });
+    this.sendWallet(p.id);
+    this.broadcastRoom();
+  }
+
+  /** F: offer a cigarette, a whole pack, or a light. The other player accepts or not. */
+  offerGift(id, { to, kind, viaLobby } = {}) {
+    const p = this.players.get(id);
+    const o = this.players.get(to);
+    if (!p) throw new Error('Not in this lobby');
+    if (!o || !o.connected || o.id === id) throw new Error('Pick another player');
+    if (!['cig', 'pack', 'light'].includes(kind)) throw new Error('Unknown offer');
+    const now = this.now();
+    if (now - (p.lastOffer || 0) < OFFER_GAP_MS) throw new Error('Wait a few seconds before offering again');
+    const near = p.transform && o.transform && Math.hypot(p.transform.x - o.transform.x, p.transform.z - o.transform.z) <= GIFT_RANGE;
+    if (!near && (kind === 'light' || !viaLobby)) throw new Error(`Walk up to ${o.name} first`);
+    if (kind === 'cig' && this.cigarettesOf(id) < 1) throw new Error("You don't have any cigarettes");
+    if (kind === 'pack' && !(this.store.peek(id) && this.store.peek(id).packs > 0)) throw new Error("You don't have an unopened pack");
+    if (kind === 'light') {
+      if (o.smoke) throw new Error(`${o.name} is already smoking`);
+      if (this.cigarettesOf(o.id) < 1) throw new Error(`${o.name} has no cigarettes to light`);
+    }
+    p.lastOffer = now;
+    const offer = { id: ++this.offerSeq, from: id, to, kind, expires: now + OFFER_TTL_MS };
+    this.offers.set(offer.id, offer);
+    this.io.to(o.socketId).emit('giftOffer', { id: offer.id, from: id, name: p.name, kind });
+    return { offer: offer.id };
+  }
+
+  answerGift(id, { offer, accept } = {}) {
+    const o = this.offers.get(Number(offer));
+    if (!o || o.to !== id) throw new Error('That offer has gone');
+    this.offers.delete(o.id);
+    const giver = this.players.get(o.from);
+    const me = this.players.get(id);
+    if (!giver || !me) throw new Error('They left');
+    if (this.now() > o.expires) throw new Error('That offer has run out');
+    if (!accept) {
+      if (giver.connected) this.io.to(giver.socketId).emit('giftAnswer', { to: id, name: me.name, kind: o.kind, accepted: false });
+      return;
+    }
+    if (o.kind === 'light') {
+      if (me.smoke) throw new Error("You're already smoking");
+      if (!this.takeCigarette(id)) throw new Error('You have no cigarettes left');
+      this.io.to(this.channel).emit('giftFx', { from: o.from, to: id, kind: 'light' });
+      this.lightUp(me, o.from);
+      return;
+    }
+    const a = this.store.peek(o.from);
+    const b = this.store.peek(id);
+    if (!a || !b) throw new Error('Wallet not loaded yet');
+    if (o.kind === 'pack') {
+      if (a.packs < 1) throw new Error(`${giver.name} has no pack left`);
+      this.store.update(o.from, { packs: a.packs - 1 });
+      this.store.update(id, { packs: b.packs + 1 });
+    } else {
+      if (!this.takeCigarette(o.from)) throw new Error(`${giver.name} has no cigarettes left`);
+      this.store.update(id, { cigarettes: b.cigarettes + 1 });
+    }
+    this.io.to(this.channel).emit('giftFx', { from: o.from, to: id, kind: o.kind });
+    this.sendWallet(o.from);
+    this.sendWallet(id);
+  }
+
+  // ---------- darts ----------
+  atOche(p) {
+    const t = p.transform;
+    if (!t) return true; // no position yet (tests, a fresh join): trust it
+    return t.x >= DB.PLACE.ocheX - 1.8 && t.x <= DB.PLACE.ocheX + 0.4 && Math.abs(t.z - DB.PLACE.board.z) <= DB.PLACE.laneHalf + 0.6;
+  }
+
+  async dartsAct(id, type, data = {}) {
+    const p = this.players.get(id);
+    if (!p) throw new Error('Not in this lobby');
+    if (type === 'throw') {
+      if (p.table) throw new Error('Stand up to throw darts');
+      if (!this.atOche(p)) throw new Error('Step up to the throw line');
+    }
+    if ((type === 'create' || type === 'join') && p.table) throw new Error('Stand up first: darts are played at the board');
+    const fee = type === 'create' ? this.settings.dartsFee : 0;
+    if (type === 'create' || (type === 'join' && this.darts.game && this.darts.game.fee)) await this.needRecord(id);
+    const res = this.darts.act(id, p.name, type, type === 'create' ? { ...data, fee } : data);
+    if (!res.ok) throw new Error(res.error);
+    this.broadcastDarts();
+    return res.dart ? { dart: res.dart } : {};
+  }
+
+  // ---------- Okey ----------
+  okeyAct(id, type, data = {}) {
+    const p = this.players.get(id);
+    if (!p || p.table !== 'okey') throw new Error('Sit at the Okey table first');
+    if (type === 'start' && data.mode === 'maka') {
+      // Everyone at a Maka table plays from their wallet here, and nowhere else at the same time.
+      const busy = this.okey.occupied().map((s) => this.okey.seats[s].id).find((pid) => this.busyElsewhere(pid));
+      if (busy) throw new Error(`${this.players.get(busy).name} is playing for Maka in another lobby`);
+    }
+    const res = this.okey.act(id, type, data);
+    if (!res.ok) { const err = new Error(res.error); err.bad = res.bad; throw err; }
+    if (type === 'start' && this.okey.config.mode === 'maka') this.okey.occupied().forEach((s) => this.store.setActive(this.okey.seats[s].id, this.code));
+    this.broadcastOkey();
+  }
+
+  // ---------- host: house rules ----------
+  setHouseRules(id, rules = {}) {
+    if (id !== this.hostId) throw new Error('Only the host can change the house rules');
+    const next = sanitizeSettings({ ...this.settings, ...rules, blindsLevel: this.settings.blindsLevel });
+    this.settings.rebuyWaits = next.rebuyWaits;
+    this.settings.cigPrice = next.cigPrice;
+    this.settings.dartsFee = next.dartsFee;
+    this.broadcastRoom();
+    this.broadcastPoker();
+  }
+
   // ---------- poker voice lines ----------
   setVoiceLine(id, line, data) {
     const p = this.players.get(id);
@@ -344,7 +711,12 @@ class Room {
       .filter((o) => o.table === 'monopoly' && o.connected)
       .sort((a, b) => MONOPOLY_AROUND.indexOf(a.seat) - MONOPOLY_AROUND.indexOf(b.seat));
     if (list.length < 2) throw new Error('Need at least 2 players at the Monopoly table');
-    this.monopoly = new Game(list.map((o) => ({ id: o.id, name: o.name, seat: o.seat })), { startingCash: this.settings.startingCash, goSalary: this.settings.goSalary });
+    this.monopoly = new Game(list.map((o) => ({ id: o.id, name: o.name, seat: o.seat })), {
+      startingCash: this.settings.startingCash,
+      goSalary: this.settings.goSalary,
+      isConnected: (pid) => { const o = this.players.get(pid); return Boolean(o && o.connected); },
+      rentGraceMs: 2500, // the 8 seconds start once the token has landed on screen
+    });
     this.broadcastRoom();
     this.broadcastMonopoly();
   }
@@ -368,6 +740,8 @@ class Room {
     p.voice = false;
     if (p.table === 'poker') { this.savePokerSeat(id); this.setPeek(id, false); }
     this.poker.setConnected(id, false);
+    this.okey.setConnected(id, false);
+    if (this.monopoly && this.monopoly.playerDisconnected(id)) this.broadcastMonopoly();
     this.lastActive = Date.now();
     if (p.removeTimer) clearTimeout(p.removeTimer);
     p.removeTimer = setTimeout(() => {
@@ -383,13 +757,18 @@ class Room {
     if (!p) return;
     if (p.removeTimer) clearTimeout(p.removeTimer);
     if (p.table === 'poker') this.leavePoker(id);
+    if (p.table === 'okey') { this.okey.leave(id); if (this.store.activeLobby(id) === this.code) this.store.setActive(id, null); }
     if (this.monopoly) this.monopoly.removePlayer(id);
+    this.darts.leave(id);
+    [...this.offers.values()].forEach((o) => { if (o.from === id || o.to === id) this.offers.delete(o.id); });
     this.players.delete(id);
     this.io.to(this.channel).emit('playerLeft', { id });
     this.reassignHost();
     this.broadcastRoom();
     this.broadcastMonopoly();
     this.broadcastPoker();
+    this.broadcastDarts();
+    this.broadcastOkey();
   }
 
   reassignHost() {
@@ -400,6 +779,39 @@ class Room {
   }
 
   isEmpty() { return ![...this.players.values()].some((p) => p.connected); }
+
+  /** The server is stopping: Maka sitting in an Okey Plus pot or a darts pot goes back to the players. */
+  refundPots() {
+    const ok = this.okey;
+    const r = ok.round;
+    if (r && ok.phase === 'playing' && ok.game && ok.game.mode === 'maka' && r.pot > 0) {
+      const ids = Object.values(r.ids);
+      ids.forEach((id) => { const back = Math.min(r.pot, ok.game.bet); r.pot -= back; this.adjustWallet(id, back); });
+    }
+    const g = this.darts.game;
+    if (g && g.pot > 0 && g.state !== 'over' && g.players.length) {
+      const share = Math.floor(g.pot / g.players.length);
+      g.players.forEach((p, i) => this.adjustWallet(p.id, share + (i === 0 ? g.pot - share * g.players.length : 0)));
+      g.pot = 0;
+    }
+  }
+
+  /** Once a second: cigarettes burn down, gift offers run out, darts and Okey timers. */
+  tick() {
+    const now = this.now();
+    let room = false;
+    this.players.forEach((p) => {
+      if (p.smoke && now - p.smoke.since >= SMOKE_MS) {
+        p.smoke = null;
+        this.io.to(this.channel).emit('smokeFx', { id: p.id, op: 'done' });
+        room = true;
+      }
+    });
+    this.offers.forEach((o) => { if (now > o.expires) this.offers.delete(o.id); });
+    if (room) this.broadcastRoom();
+    if (this.darts.tick()) this.broadcastDarts();
+    if (this.okey.tick()) this.broadcastOkey();
+  }
 }
 
 class RoomManager {
@@ -422,7 +834,9 @@ class RoomManager {
     const room = new Room(this.newCode(), this.io, settings, this.store, (id, code) => {
       const other = this.rooms.get(code);
       const p = other && other.players.get(id);
-      return Boolean(p && p.table === 'poker');
+      if (!p) return false;
+      if (p.table === 'poker') return 'poker';
+      return p.table === 'okey' && other.okey.config.mode === 'maka' && ['playing', 'between'].includes(other.okey.phase) ? 'Okey for Maka' : false;
     });
     this.rooms.set(room.code, room);
     return room;
@@ -435,6 +849,7 @@ class RoomManager {
     for (const room of this.rooms.values()) {
       if (room.monopoly && room.monopoly.tick()) room.broadcastMonopoly();
       if (room.poker.tick()) room.broadcastPoker();
+      room.tick();
       if (room.isEmpty() && now - room.lastActive > EMPTY_ROOM_TTL_MS) this.rooms.delete(room.code);
     }
   }
@@ -445,6 +860,7 @@ class RoomManager {
    */
   async saveAll() {
     for (const room of this.rooms.values()) {
+      room.refundPots();
       room.players.forEach((p) => {
         const chips = p.table === 'poker' ? room.poker.seatChips(p.id) : null;
         if (chips !== null) room.store.update(p.id, { chips: chips + room.poker.inPot(p.id) });
@@ -454,4 +870,4 @@ class RoomManager {
   }
 }
 
-module.exports = { Room, RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES, DRINKS, VOICE_LINES, BAR_ZONE };
+module.exports = { Room, RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES, DRINKS, VOICE_LINES, BAR_ZONE, CIG_ZONE, rebuyWaitMs, PACK };

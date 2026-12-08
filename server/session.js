@@ -66,6 +66,14 @@ class SessionBoard {
     });
   }
 
+  /** Maka spent or received away from the poker game (cigarettes, darts) while seated: not profit. */
+  shift(id, delta) {
+    const r = this.rows.get(id);
+    if (!r) return;
+    r.start += delta;
+    r.chips += delta;
+  }
+
   /** Keep a seated player's live stack in step (e.g. after a disconnect). */
   setChips(id, chips) { const r = this.rows.get(id); if (r) r.chips = chips; }
 

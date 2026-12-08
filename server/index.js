@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('path');
+const fs = require('fs');
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
@@ -41,6 +42,26 @@ const BOARD = {
   jailFine: B.JAIL_FINE,
 };
 
+/**
+ * Rule files shared with the browser (dart scoring, Okey hand checks): the same CommonJS file
+ * the server runs, wrapped as an ES module. The server and the players can never disagree.
+ */
+const SHARED = { 'dartsBoard.js': 'game/dartsBoard.js', 'okeyRules.js': 'game/okeyRules.js' };
+const sharedCache = new Map();
+app.get('/shared/:file', (req, res) => {
+  const rel = SHARED[req.params.file];
+  if (!rel) { res.status(404).end(); return; }
+  if (!sharedCache.has(rel)) {
+    const src = fs.readFileSync(path.join(__dirname, rel), 'utf8');
+    sharedCache.set(rel, `const module = { exports: {} };
+const exports = module.exports;
+${src}
+export default module.exports;
+`);
+  }
+  res.type('application/javascript').set('Cache-Control', 'no-cache').send(sharedCache.get(rel));
+});
+
 app.get('/api/config', (_req, res) => res.json({ iceServers: iceServers() }));
 /** A player's recorded poker voice line (the URL carries ?v=version, so it can be cached). */
 app.get('/api/voice/:code/:id/:line', (req, res) => {
@@ -74,7 +95,7 @@ function safe(handler) {
       ack({ ok: true, ...(result || {}) });
     } catch (err) {
       if (!(err instanceof Error)) console.error(err);
-      ack({ ok: false, error: (err && err.message) || 'Something went wrong' });
+      ack({ ok: false, error: (err && err.message) || 'Something went wrong', ...(err && err.bad ? { bad: err.bad } : {}) });
     }
   };
 }
@@ -116,7 +137,9 @@ function enterRoom(socket, room, payload) {
   if (p.image) socket.to(room.channel).emit('avatarImage', { id: p.id, image: p.image, version: p.imageVersion });
   room.broadcastRoom();
   socket.emit('monopoly', room.monopoly ? room.monopoly.snapshot() : null);
-  socket.emit('poker', room.poker.snapshot(clientId));
+  socket.emit('poker', room.pokerView(clientId));
+  socket.emit('darts', room.darts.snapshot());
+  socket.emit('okey', room.okey.snapshot(clientId));
   // Current positions of everyone already walking around.
   room.players.forEach((o) => { if (o.transform && o.id !== clientId) socket.emit('move', { id: o.id, ...o.transform }); });
 
@@ -135,20 +158,26 @@ function detach(socket) {
 
 // ---------- Socket events ----------
 io.on('connection', (socket) => {
-  socket.on('create', safe((payload = {}) => {
+  socket.on('create', safe(async (payload = {}) => {
     const room = rooms.create(payload.settings);
+    let res;
     try {
-      return enterRoom(socket, room, payload);
+      res = enterRoom(socket, room, payload);
     } catch (err) {
       rooms.rooms.delete(room.code); // don't leave an empty lobby behind
       throw err;
     }
+    await room.loadWallet(res.you);
+    return res;
   }));
 
-  socket.on('join', safe((payload) => {
+  socket.on('join', safe(async (payload) => {
     const room = rooms.get(payload && payload.code);
     if (!room) throw new Error('No lobby with that code');
-    return enterRoom(socket, room, payload);
+    const res = enterRoom(socket, room, payload);
+    await room.loadWallet(res.you); // your Maka wallet and cigarettes
+    room.broadcastPoker();
+    return res;
   }));
 
   socket.on('avatar', safe((payload = {}) => {
@@ -182,6 +211,7 @@ io.on('connection', (socket) => {
     await room.sit(player.id, table, seat);
     room.broadcastRoom();
     room.broadcastPoker();
+    room.broadcastOkey();
   }));
 
   socket.on('stand', safe(() => {
@@ -189,6 +219,7 @@ io.on('connection', (socket) => {
     room.stand(player.id);
     room.broadcastRoom();
     room.broadcastPoker();
+    room.broadcastOkey();
   }));
 
   socket.on('startMonopoly', safe(() => {
@@ -226,6 +257,80 @@ io.on('connection', (socket) => {
     const { room, player } = ctx(socket);
     room.drink(player.id, { op: String(payload.op || ''), type: String(payload.type || '') });
   }));
+
+  // ---- cigarettes ----
+  socket.on('cigs', safe(async () => {
+    const { room, player } = ctx(socket);
+    return room.buyCigarettes(player.id);
+  }));
+
+  socket.on('smoke', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    room.smoke(player.id, ['light', 'puff', 'out'].includes(payload.op) ? payload.op : 'light');
+  }));
+
+  socket.on('gift', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    return room.offerGift(player.id, { to: String(payload.to || ''), kind: String(payload.kind || ''), viaLobby: Boolean(payload.viaLobby) });
+  }));
+
+  socket.on('giftAnswer', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    room.answerGift(player.id, { offer: payload.offer, accept: Boolean(payload.accept) });
+  }));
+
+  // ---- darts ----
+  socket.on('darts', safe(async (payload = {}) => {
+    const { room, player } = ctx(socket);
+    const type = String(payload.type || '');
+    if (!['create', 'join', 'leave', 'start', 'throw'].includes(type)) throw new Error('Unknown darts action');
+    return room.dartsAct(player.id, type, payload.data || {});
+  }));
+
+  // ---- Okey ----
+  socket.on('okey', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    const type = String(payload.type || '');
+    if (!['start', 'draw', 'discard', 'finish', 'show'].includes(type)) throw new Error('Unknown Okey action');
+    room.okeyAct(player.id, type, payload.data || {});
+  }));
+
+  socket.on('houseRules', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    room.setHouseRules(player.id, payload);
+  }));
+
+  // Test hooks for the browser test (test/browser-games.mjs): a known Okey hand, a rigged Monopoly roll.
+  // Only when the server is started with MITROPOLY_TEST_HOOKS=1.
+  if (process.env.MITROPOLY_TEST_HOOKS === '1') {
+    socket.on('test:okeyHand', safe(({ hand } = {}) => {
+      const { room, player } = ctx(socket);
+      const r = room.okey.round;
+      const seat = room.okey.seatOf(player.id);
+      if (!r || seat < 0) throw new Error('No round');
+      const places = [r.pile, ...Object.values(r.hands)];
+      hand.forEach((id) => {
+        if (r.hands[seat].includes(id)) return;
+        const from = places.find((list) => list.includes(id));
+        if (!from) throw new Error(`tile ${id} is not available`);
+        const give = r.hands[seat].find((x) => !hand.includes(x));
+        from[from.indexOf(id)] = give;
+        r.hands[seat][r.hands[seat].indexOf(give)] = id;
+      });
+      r.deadline = room.okey.now() + 90000; // headless browsers are slow: more time for this turn
+      room.broadcastOkey();
+    }));
+    socket.on('test:monopolyRoll', safe(({ space, owner, dice } = {}) => {
+      const { room } = ctx(socket);
+      const g = room.monopoly;
+      g.props[space].owner = owner;
+      const vals = dice.map((v) => (v - 1) / 6 + 0.01);
+      let k = 0;
+      const rng = g.rng;
+      g.rng = () => (k < vals.length ? vals[k++] : rng());
+      room.broadcastMonopoly();
+    }));
+  }
 
   socket.on('voiceLine', safe((payload = {}) => {
     const { room, player } = ctx(socket);

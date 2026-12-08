@@ -1,0 +1,355 @@
+'use strict';
+/* Rebuy cooldown, darts scoring and server-side throws, cigarettes (buying, giving, smoking), Okey Plus wallets. */
+const assert = require('assert');
+const D = require('../server/game/dartsBoard');
+const { DartsGame } = require('../server/game/darts');
+const { RoomManager, fakeIo, tempFile, makeStore, makeRoom, join, silence } = require('./helpers');
+const { rebuyWaitMs, CIG_ZONE } = require('../server/rooms');
+
+silence();
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
+
+(async () => {
+  // ======================= rebuy cooldown =======================
+  assert.deepStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => rebuyWaitMs(n) / MIN), [5, 15, 30, 60, 120, 240, 480, 960, 1440, 1440], '5, 15, 30, then doubling, at most 24 h');
+  assert.deepStrictEqual([1, 2, 3].map((n) => rebuyWaitMs(n, [1, 2]) / MIN), [1, 2, 4], "the host's list, then doubling");
+
+  const file = tempFile('extras');
+  let store = await makeStore(file);
+  let manager = new RoomManager(fakeIo, store);
+  const clock = { t: 1e12 };
+  const room = makeRoom(manager, { buyIn: 1000 }, clock);
+  join(room, 'rita_00001', 'Rita');
+  join(room, 'sam_000001', 'Sam');
+  await room.sit('rita_00001', 'poker', 0);
+  const bust = (r = room) => { r.poker.seats[r.poker.seatOf('rita_00001')].chips = 0; };
+  bust();
+  assert(room.pokerAct('rita_00001', 'rebuy').ok, 'first rebuy is free to take');
+  assert.strictEqual(room.poker.seatChips('rita_00001'), 1000);
+  bust();
+  let res = room.pokerAct('rita_00001', 'rebuy');
+  assert(!res.ok && res.error === 'You can rebuy in 5:00', res.error);
+  assert.strictEqual(room.pokerView('rita_00001').me.rebuyIn, 5 * MIN, 'the countdown is sent to the player');
+  assert.strictEqual(room.pokerView('rita_00001').me.nextRebuyWait, 15 * MIN);
+  clock.t += 4 * MIN + 30000;
+  assert(/rebuy in 0:30/.test(room.pokerAct('rita_00001', 'rebuy').error), 'refused until the wait is over');
+  clock.t += 30000;
+  assert(room.pokerAct('rita_00001', 'rebuy').ok, 'after 5 minutes');
+  // Leaving, refreshing and another lobby don't reset it: it belongs to the player.
+  bust();
+  room.stand('rita_00001');
+  room.disconnect('rita_00001');
+  clearTimeout(room.players.get('rita_00001').removeTimer);
+  const other = makeRoom(manager, { buyIn: 5000 }, clock);
+  join(other, 'rita_00001', 'Rita');
+  await other.sit('rita_00001', 'poker', 3);
+  assert.strictEqual(other.poker.seatChips('rita_00001'), 0);
+  assert(/rebuy in 15:00/.test(other.pokerAct('rita_00001', 'rebuy').error), '2nd rebuy → 15 minutes, in any lobby');
+  // A server restart doesn't reset it either.
+  await store.flush();
+  store = await makeStore(file);
+  manager = new RoomManager(fakeIo, store);
+  const after = makeRoom(manager, { buyIn: 1000 }, clock);
+  join(after, 'rita_00001', 'Rita');
+  await after.sit('rita_00001', 'poker', 0);
+  clock.t += 10 * MIN;
+  assert(/rebuy in 5:00/.test(after.pokerAct('rita_00001', 'rebuy').error), 'restart: still waiting');
+  clock.t += 5 * MIN;
+  assert(after.pokerAct('rita_00001', 'rebuy').ok);
+  const waits = [];
+  for (let k = 0; k < 4; k++) {
+    bust(after);
+    const msg = after.pokerAct('rita_00001', 'rebuy').error;
+    waits.push(msg);
+    clock.t += store.peek('rita_00001').rebuyReadyAt - clock.t;
+    assert(after.pokerAct('rita_00001', 'rebuy').ok);
+  }
+  assert.deepStrictEqual(waits, ['You can rebuy in 30:00', 'You can rebuy in 1:00:00', 'You can rebuy in 2:00:00', 'You can rebuy in 4:00:00'], '30, 60, 120, 240 minutes');
+  // 24 hours without a rebuy: back to 5 minutes.
+  bust(after);
+  clock.t += 24 * HOUR;
+  assert(after.pokerAct('rita_00001', 'rebuy').ok);
+  assert.strictEqual(store.peek('rita_00001').rebuyStep, 1);
+  bust(after);
+  assert.strictEqual(after.pokerAct('rita_00001', 'rebuy').error, 'You can rebuy in 5:00', 'steps reset after 24 h');
+  assert.strictEqual(store.peek('rita_00001').rebuys, 8, 'every rebuy is still counted');
+
+  // ======================= darts: scoring =======================
+  D.SEGMENTS.forEach((seg) => {
+    [['S', 1], ['SO', 1], ['T', 3], ['D', 2]].forEach(([ring, mult]) => {
+      const p = D.pointOf(seg, ring);
+      const s = D.scoreAt(p.x, p.y);
+      assert.strictEqual(s.seg, seg, `${ring}${seg} segment`);
+      assert.strictEqual(s.mult, mult, `${ring}${seg} ring`);
+      assert.strictEqual(s.score, seg * mult);
+      assert.strictEqual(s.double, mult === 2);
+    });
+  });
+  assert.deepStrictEqual(D.scoreAt(0, 0), { seg: 25, mult: 2, score: 50, label: 'BULL', double: true });
+  assert.strictEqual(D.scoreAt(0, D.R.outerBull - 0.001).score, 25);
+  assert.strictEqual(D.scoreAt(0, D.R.doubleOut + 0.002).score, 0, 'outside the double ring scores nothing');
+  assert.strictEqual(D.scoreAt(0.001, 0.22).label, 'D20', 'top is 20');
+  assert.strictEqual(D.scoreAt(0.2, 0).label.replace(/\D/g, ''), '6', 'right is 6');
+  assert.strictEqual(D.scoreAt(0, -0.2).label.replace(/\D/g, ''), '3', 'bottom is 3');
+  assert.strictEqual(D.scoreAt(-0.2, 0).label.replace(/\D/g, ''), '11', 'left is 11');
+  assert.deepStrictEqual(D.checkout(170), ['T20', 'T20', 'BULL']);
+  assert.deepStrictEqual(D.checkout(100), ['T20', 'D20']);
+  assert.strictEqual(D.checkout(169), null, 'no 3-dart finish');
+  assert.strictEqual(D.checkout(1), null);
+
+  // ======================= darts: games =======================
+  // rng 0.25 → no random spread, and darts off the board stick in the wall.
+  const still = () => 0.25;
+  const at = (seg, ring) => ({ aim: D.pointOf(seg, ring), power: D.IDEAL_POWER, sway: { x: 0, y: 0 } });
+  const bulls = { aim: { x: 0, y: 0 }, power: D.IDEAL_POWER, sway: { x: 0, y: 0 } };
+  const fees = { bal: { x: 100, y: 100, z: 5 } };
+  const bank = { charge: (id, n) => { if (fees.bal[id] < n) throw new Error(`need ${n}`); fees.bal[id] -= n; }, give: (id, n) => { fees.bal[id] += n; } };
+  {
+    let t = 0;
+    const g = new DartsGame({ rng: still, now: () => t, bank });
+    const ok = (r) => { assert(r.ok, r.error); return r; };
+    ok(g.act('x', 'X', 'create', { mode: '501', doubleOut: true, fee: 10 }));
+    ok(g.act('y', 'Y', 'join'));
+    assert(!g.act('z', 'Z', 'join').ok, "can't join without the entry fee");
+    assert.strictEqual(g.game.pot, 20);
+    assert(!g.act('y', 'Y', 'start').ok, 'the creator starts it');
+    ok(g.act('x', 'X', 'start'));
+    assert(!g.act('y', 'Y', 'throw', at(20, 'T')).ok, 'not your turn');
+    // x: T20 T20 T20 = 180
+    for (let i = 0; i < 3; i++) ok(g.act('x', 'X', 'throw', at(20, 'T')));
+    assert.strictEqual(g.game.players[0].score, 321);
+    assert(g.events.some((e) => e.t === 'oneEighty'));
+    assert(!g.act('x', 'X', 'throw', at(20, 'T')).ok, 'three darts per turn');
+    assert(!g.act('y', 'Y', 'throw', at(20, 'T')).ok, 'wait while the darts come out');
+    t += 3000; g.tick();
+    // y: a bust on the first dart puts nothing on the board
+    g.game.players[1].score = 40;
+    g.game.turnStart = 40;
+    ok(g.act('y', 'Y', 'throw', at(20, 'S'))); // 20 left
+    ok(g.act('y', 'Y', 'throw', at(19, 'S'))); // 1 left: bust with double-out
+    assert.strictEqual(g.game.players[1].score, 40, 'bust: back to the start of the turn');
+    assert(g.events.some((e) => e.t === 'bust'));
+    t += 3000; g.tick();
+    // x: going below zero is a bust
+    g.game.players[0].score = 30;
+    g.game.turnStart = 30;
+    ok(g.act('x', 'X', 'throw', at(20, 'D')));
+    assert.strictEqual(g.game.players[0].score, 30);
+    t += 3000; g.tick();
+    // y: finishing on a single is a bust with double-out; on a double it wins
+    ok(g.act('y', 'Y', 'throw', at(20, 'S'))); // 20 left
+    ok(g.act('y', 'Y', 'throw', at(20, 'S'))); // 0 without a double: bust
+    assert.strictEqual(g.game.players[1].score, 40);
+    t += 3000; g.tick();
+    ok(g.act('x', 'X', 'throw', at(5, 'S'))); // 25 left
+    ok(g.act('x', 'X', 'throw', at(25, 'S'))); // 0 with the outer bull (25): not a double → bust
+    assert.strictEqual(g.game.players[0].score, 30);
+    t += 3000; g.tick();
+    ok(g.act('y', 'Y', 'throw', at(20, 'D'))); // 40 → 0 on D20
+    assert.strictEqual(g.game.state, 'over');
+    assert.strictEqual(g.game.winner, 'y');
+    assert.deepStrictEqual(fees.bal, { x: 90, y: 110, z: 5 }, 'the pot goes to the winner');
+  }
+  {
+    // Double-out off: finishing on a single is fine. Leaving before the start refunds the fee.
+    const g = new DartsGame({ rng: still, now: () => 0, bank });
+    g.act('x', 'X', 'create', { mode: '501', doubleOut: false, fee: 5 });
+    g.act('y', 'Y', 'join');
+    g.act('y', 'Y', 'leave');
+    assert.strictEqual(fees.bal.y, 110, 'refunded');
+    g.act('x', 'X', 'start');
+    g.game.players[0].score = 3;
+    g.game.turnStart = 3;
+    assert(g.act('x', 'X', 'throw', at(3, 'S')).ok);
+    assert.strictEqual(g.game.winner, 'x');
+  }
+  {
+    // Around the Clock: only hitting the current target moves you on.
+    let t = 0;
+    const g = new DartsGame({ rng: still, now: () => t });
+    g.act('x', 'X', 'create', { mode: 'clock' });
+    g.act('x', 'X', 'start');
+    const p = g.game.players[0];
+    g.act('x', 'X', 'throw', at(1, 'T'));
+    assert.strictEqual(p.target, 2, 'treble 1 counts as 1');
+    g.act('x', 'X', 'throw', at(3, 'S'));
+    assert.strictEqual(p.target, 2, '3 is not the target');
+    g.act('x', 'X', 'throw', at(2, 'D'));
+    assert.strictEqual(p.target, 3);
+    t += 3000; g.tick();
+    p.target = 20;
+    g.act('x', 'X', 'throw', at(20, 'S'));
+    assert.strictEqual(p.target, 21, 'then the bull');
+    g.act('x', 'X', 'throw', at(20, 'S'));
+    assert.strictEqual(g.game.state, 'playing');
+    g.act('x', 'X', 'throw', bulls);
+    assert.strictEqual(g.game.winner, 'x');
+  }
+  {
+    // The server decides where the dart lands: same release, different luck → different spot.
+    const input = { ...at(20, 'T'), score: 180, x: 0, y: 0, label: 'BULL' }; // extra fields are ignored
+    const a = D.resolveThrow(input, (() => { let k = 0; return () => [0.9, 0.1, 0.3, 0.7][k++ % 4]; })());
+    const b = D.resolveThrow(input, (() => { let k = 0; return () => [0.2, 0.6, 0.8, 0.4][k++ % 4]; })());
+    assert(a.x !== b.x && a.y !== b.y, 'random spread on the server');
+    assert.strictEqual(a.score, D.scoreAt(a.x, a.y).score, 'scored from the exact landing point');
+    // Power moves the dart up or down; sway is limited.
+    assert(D.resolveThrow({ ...at(20, 'T'), power: 0.9 }, still).y > D.resolveThrow({ ...at(20, 'T'), power: 0.4 }, still).y);
+    const wild = D.resolveThrow({ aim: { x: 0, y: 0 }, power: D.IDEAL_POWER, sway: { x: 5, y: -5 } }, still);
+    assert(Math.abs(wild.x) <= D.SWAY_MAX + 1e-9, 'sway is capped');
+    assert.strictEqual(D.resolveThrow({ ...bulls, power: 0.05 }, still).where, 'floor', 'too soft: drops short');
+    assert.strictEqual(D.resolveThrow({ aim: { x: 0.6, y: 0 }, power: D.IDEAL_POWER }, still).where, 'wall', 'off the board: in the wall');
+    assert.strictEqual(D.resolveThrow({ aim: { x: 0.6, y: 0 }, power: D.IDEAL_POWER }, () => 0.75).where, 'floor', '…or it bounces off and drops');
+  }
+
+  // ======================= cigarettes =======================
+  {
+    const c = { t: 5e12 };
+    const lobby = makeRoom(manager, { buyIn: 1000, cigPrice: 50 }, c);
+    const ann = join(lobby, 'ann_000001', 'Ann');
+    const ben = join(lobby, 'ben_000001', 'Ben');
+    await lobby.loadWallet('ann_000001');
+    await lobby.loadWallet('ben_000001');
+    const machine = { x: (CIG_ZONE.minX + CIG_ZONE.maxX) / 2, y: 0, z: (CIG_ZONE.minZ + CIG_ZONE.maxZ) / 2 };
+    ann.transform = { x: 0, y: 0, z: 5 };
+    await assert.rejects(lobby.buyCigarettes('ann_000001'), /Walk up/);
+    ann.transform = { ...machine };
+    await lobby.buyCigarettes('ann_000001');
+    assert.strictEqual(lobby.walletOf('ann_000001'), 950, 'a pack costs 50 Maka');
+    assert.strictEqual(store.peek('ann_000001').packs, 1);
+    // Too poor
+    store.update('ben_000001', { chips: 30 });
+    ben.transform = { ...machine };
+    await assert.rejects(lobby.buyCigarettes('ben_000001'), /need 50 Maka for a pack \(you have 30\)/);
+    assert.strictEqual(store.peek('ben_000001').chips, 30);
+    // Chips in a poker hand: not now
+    store.update('ben_000001', { chips: 1000 });
+    await lobby.sit('ann_000001', 'poker', 0);
+    await lobby.sit('ben_000001', 'poker', 1);
+    c.t += 10000; lobby.poker.now = () => c.t; lobby.poker.tick();
+    assert.strictEqual(lobby.poker.phase, 'playing');
+    ann.table = null; // walking to the machine with chips still in the hand isn't possible, but check the rule anyway
+    await assert.rejects(lobby.buyCigarettes('ann_000001'), /poker hand is over/);
+    ann.table = 'poker';
+    lobby.stand('ann_000001'); // (her small blind stays in the pot)
+    lobby.stand('ben_000001');
+    const annMaka = lobby.walletOf('ann_000001');
+    // Smoking: C lights one (opens the pack), puffs, out.
+    lobby.smoke('ann_000001', 'light');
+    assert(ann.smoke);
+    assert.deepStrictEqual([store.peek('ann_000001').packs, store.peek('ann_000001').cigarettes], [0, 19]);
+    assert(lobby.publicPlayers().find((p) => p.id === 'ann_000001').smoke, 'everyone sees who is smoking');
+    lobby.smoke('ann_000001', 'puff');
+    c.t += 2000;
+    lobby.smoke('ann_000001', 'puff');
+    assert.strictEqual(ann.smoke.puffs, 1, 'puffs are rate limited');
+    c.t += 3 * MIN; lobby.tick();
+    assert.strictEqual(ann.smoke, null, 'burns out after 3 minutes');
+    // Giving: within reach, accept → the cigarette moves.
+    ann.transform = { x: 0, y: 0, z: 0 };
+    ben.transform = { x: 1.5, y: 0, z: 0 };
+    const offer = lobby.offerGift('ann_000001', { to: 'ben_000001', kind: 'cig' }).offer;
+    assert.throws(() => lobby.offerGift('ann_000001', { to: 'ben_000001', kind: 'cig' }), /Wait a few seconds/);
+    lobby.answerGift('ben_000001', { offer, accept: true });
+    assert.strictEqual(store.peek('ann_000001').cigarettes, 18);
+    assert.strictEqual(store.peek('ben_000001').cigarettes, 1);
+    c.t += 5000;
+    const no = lobby.offerGift('ann_000001', { to: 'ben_000001', kind: 'cig' }).offer;
+    lobby.answerGift('ben_000001', { offer: no, accept: false });
+    assert.strictEqual(store.peek('ben_000001').cigarettes, 1, 'no thanks: nothing moves');
+    c.t += 5000;
+    assert.throws(() => lobby.offerGift('ann_000001', { to: 'ben_000001', kind: 'pack' }), /unopened pack/, "can't give what you don't have");
+    assert.throws(() => lobby.offerGift('ben_000001', { to: 'ann_000001', kind: 'pack' }), /unopened pack/);
+    ben.transform = { x: 6, y: 0, z: 0 };
+    c.t += 5000;
+    assert.throws(() => lobby.offerGift('ann_000001', { to: 'ben_000001', kind: 'cig' }), /Walk up/, 'about 2 m');
+    const viaLobby = lobby.offerGift('ann_000001', { to: 'ben_000001', kind: 'cig', viaLobby: true }).offer;
+    lobby.answerGift('ben_000001', { offer: viaLobby, accept: true });
+    assert.strictEqual(store.peek('ben_000001').cigarettes, 2, 'or from the Lobby panel');
+    // A light: Ben lights up from Ann's lighter.
+    ben.transform = { x: 1, y: 0, z: 0 };
+    c.t += 5000;
+    const light = lobby.offerGift('ann_000001', { to: 'ben_000001', kind: 'light' }).offer;
+    lobby.answerGift('ben_000001', { offer: light, accept: true });
+    assert(ben.smoke, 'lit');
+    assert.strictEqual(store.peek('ben_000001').cigarettes, 1);
+    // Inventories survive a reconnect and a restart.
+    lobby.disconnect('ben_000001');
+    clearTimeout(ben.removeTimer);
+    lobby.addPlayer({ clientId: 'ben_000001', name: 'Ben' }, { id: 'sock-ben-2' });
+    await lobby.loadWallet('ben_000001');
+    assert.strictEqual(store.peek('ben_000001').cigarettes, 1);
+    await store.flush();
+    const again = await makeStore(file);
+    assert.strictEqual((await again.load('ann_000001', 'secret-of-ann_000001')).cigarettes, 17);
+    assert.strictEqual((await again.load('ben_000001', 'secret-of-ben_000001')).cigarettes, 1);
+    assert.strictEqual((await again.load('ann_000001', 'secret-of-ann_000001')).chips, annMaka);
+  }
+
+  // ======================= darts entry fees through the wallet =======================
+  {
+    const c = { t: 6e12 };
+    const lobby = makeRoom(manager, { dartsFee: 100 }, c);
+    const a = join(lobby, 'dart_a_0001', 'A');
+    const b = join(lobby, 'dart_b_0001', 'B');
+    await lobby.loadWallet(a.id);
+    await lobby.loadWallet(b.id);
+    store.update(b.id, { chips: 50 });
+    const before = lobby.walletOf(a.id);
+    await lobby.dartsAct(a.id, 'create', { mode: '501' });
+    assert.strictEqual(lobby.walletOf(a.id), before - 100, 'entry fee taken from the wallet');
+    await assert.rejects(lobby.dartsAct(b.id, 'join'), /need 100 Maka/);
+    a.transform = { x: 0, y: 0, z: 0 };
+    await lobby.dartsAct(a.id, 'start');
+    await assert.rejects(lobby.dartsAct(a.id, 'throw', at(20, 'T')), /Step up to the throw line/);
+    a.transform = { x: D.PLACE.ocheX - 0.2, y: 0, z: D.PLACE.board.z };
+    const r = await lobby.dartsAct(a.id, 'throw', at(20, 'T'));
+    assert(r.dart && Number.isFinite(r.dart.x) && r.dart.where, 'the server answers with where it landed');
+  }
+
+  // ======================= Okey Plus uses the wallet =======================
+  {
+    const c = { t: 7e12 };
+    const lobby = makeRoom(manager, {}, c);
+    const ids = ['ok_a_00001', 'ok_b_00001', 'ok_c_00001'];
+    for (const id of ids) { join(lobby, id); await lobby.loadWallet(id); store.update(id, { chips: 1000 }); }
+    await lobby.sit(ids[0], 'okey', 0);
+    await lobby.sit(ids[1], 'okey', 1);
+    lobby.okeyAct(ids[0], 'start', { mode: 'maka', bet: 100 });
+    assert.strictEqual(lobby.walletOf(ids[0]), 900, 'the bet comes out of the bankroll');
+    assert.strictEqual(lobby.okey.round.pot, 200);
+    store.update(ids[2], { chips: 300 });
+    await assert.rejects(lobby.sit(ids[2], 'okey', 2), /need at least 400 Maka/, "can't join a Maka table you can't cover (4× the bet)");
+    // Can't spend what's riding on the round.
+    lobby.players.get(ids[0]).transform = { x: (CIG_ZONE.minX + CIG_ZONE.maxX) / 2, y: 0, z: (CIG_ZONE.minZ + CIG_ZONE.maxZ) / 2 };
+    lobby.players.get(ids[0]).table = null;
+    await assert.rejects(lobby.buyCigarettes(ids[0]), /Okey round is over/);
+    lobby.players.get(ids[0]).table = 'okey';
+    // Leaving mid-round: the other player takes the pot.
+    lobby.stand(ids[1]);
+    assert.strictEqual(lobby.walletOf(ids[0]), 1100);
+    assert.strictEqual(lobby.walletOf(ids[1]), 900);
+  }
+
+  // ======================= shutting down refunds open pots =======================
+  {
+    const c = { t: 8e12 };
+    const lobby = makeRoom(manager, { dartsFee: 50 }, c);
+    const ids = ['sd_a_00001', 'sd_b_00001'];
+    for (const id of ids) { join(lobby, id); await lobby.loadWallet(id); store.update(id, { chips: 1000 }); }
+    await lobby.sit(ids[0], 'okey', 0);
+    await lobby.sit(ids[1], 'okey', 1);
+    lobby.okeyAct(ids[0], 'start', { mode: 'maka', bet: 100 });
+    assert.strictEqual(lobby.walletOf(ids[0]), 900);
+    const d = join(lobby, 'sd_c_00001');
+    await lobby.loadWallet(d.id);
+    await lobby.dartsAct(d.id, 'create', { mode: '501' });
+    const dBefore = lobby.walletOf(d.id);
+    await manager.saveAll();
+    assert.deepStrictEqual(ids.map((id) => lobby.walletOf(id)), [1000, 1000], 'Okey Plus bets come back if the server stops mid-round');
+    assert.strictEqual(lobby.walletOf(d.id), dBefore + 50, 'so does a darts entry fee');
+  }
+
+  console.log('OK: rebuy cooldown (5/15/30/doubling, survives lobbies + restart, resets after 24 h), darts scoring + games + server throws, cigarettes (buy, give, light, smoke, persist), Okey Plus wallets, pots refunded on shutdown.');
+  process.exit(0);
+})().catch((err) => { console.error(err); process.exit(1); });

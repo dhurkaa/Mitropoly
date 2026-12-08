@@ -17,10 +17,13 @@ async function makeStore(file) {
   return new PlayerStore({ file }).init();
 }
 
-/** A lobby whose poker clock we control. */
+/** A lobby whose clocks (poker, rebuy cooldowns, Okey, darts) we control. */
 function makeRoom(manager, settings = {}, clock = { t: 0 }) {
   const room = manager.create(settings);
   room.poker.now = () => clock.t;
+  room.now = () => clock.t;
+  room.okey.now = () => clock.t;
+  room.darts.now = () => clock.t;
   return room;
 }
 
