@@ -9,7 +9,7 @@
 | b679a48 | Atmosphere pass (captured reflections, contact shadows, dust, lamp cones, vignette/dither), ceiling boards, bar pendants, smoked mirror; graphics levels Potato→Ultra with Settings → Graphics; auto quality ignores throttled windows; walking speed independent of frame rate |
 | 795e9ad | Wallet identity hole closed (`admit` + `Room.record`), per-connection rate limits, voice-line name check, security headers, `/ready`, no static caching in development |
 | 5c5d915 | An unreadable `players.json` is set aside instead of overwritten (SECURITY M2a) |
-| (this commit) | `CLAUDE.md`, `docs/*`, `.env.example`, GitHub Actions for `npm test`, before/after screenshots, README update |
+| a59e7ce | `CLAUDE.md`, `docs/*`, `.env.example`, GitHub Actions for `npm test`, before/after screenshots, README update |
 
 ## Verified (how)
 - `npm test`: 11 suites green, including new `test/quality.mjs` and `test/security.js`.
@@ -47,7 +47,6 @@ unchanged from baseline within noise. FPS on mid/low-end hardware: **not measure
   pages that are not in front (throttled). Diagnose before trusting those two suites; do not
   loosen them.
 - Browser suites are not in CI. No socket-level integration test.
-- A leftover `git stash` entry (a duplicate of the committed work) may exist locally; safe to drop.
 
 ## Tools: what was and wasn't used this session
 Used: Playwright MCP (driving the game, screenshots, in-page benchmarks, multi-player contexts),
