@@ -41,7 +41,7 @@ for (let i = 0; i < 50 && !serverLog.includes('running on'); i++) await sleep(10
 
 // ---------- browser ----------
 const chrome = spawn(CHROME, [
-  '--headless=new', `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${join(tmp, 'profile')}`,
+  '--headless=new', '--host-resolver-rules=MAP fonts.googleapis.com 127.0.0.1, MAP fonts.gstatic.com 127.0.0.1', `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${join(tmp, 'profile')}`,
   '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
   '--window-size=900,600', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank',
@@ -128,14 +128,14 @@ function wavFile() {
 try {
   console.log('Browser test (two players):');
   const GFX = SHOTS ? '' : 'lowgfx=1';
-  const A = await page('Ana', `${BASE}/?${GFX}`);
+  const A = await page('Ana', `${BASE}/?${GFX}&hud=classic`);
   await A(setName('Ana'));
   await A(`document.querySelector('#btn-create').click()`);
   await sleep(300);
   await A(`document.querySelector('#h-go').click()`);
   await until(A, 'Boolean(__app.code && __app.world)');
   const code = await A('__app.code');
-  const B = await page('Bo', `${BASE}/?${GFX}&room=${code}`);
+  const B = await page('Bo', `${BASE}/?${GFX}&hud=classic&room=${code}`);
   // Everything Bo's browser receives from the server, to check Ana's cards never arrive.
   await B(`(() => { window.__rx = []; __app.socket.onAny((ev, ...args) => __rx.push(JSON.stringify([ev, args]))); })()`);
   await B(setName('Bo'));

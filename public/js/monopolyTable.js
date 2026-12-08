@@ -22,6 +22,21 @@ const FACE_UP = {
   3: new THREE.Euler(0, 0, Math.PI / 2), 4: new THREE.Euler(0, 0, -Math.PI / 2),
 };
 
+/** Bill denominations and colours for the cash piles in front of each seat. */
+const BILLS = [[500, '#ffb74d'], [100, '#fff176'], [50, '#90caf9'], [20, '#a5d6a7'], [10, '#f8bbd0'], [5, '#ce93d8'], [1, '#f5f5f5']];
+
+function wrapText(g, text, maxW) {
+  const words = String(text || '').split(/\s+/);
+  const lines = [];
+  let line = '';
+  words.forEach((w) => {
+    const next = line ? `${line} ${w}` : w;
+    if (g.measureText(next).width > maxW && line) { lines.push(line); line = w; } else line = next;
+  });
+  if (line) lines.push(line);
+  return lines;
+}
+
 function dieFace(n) {
   return TX.canvasTex(128, 128, (g) => {
     g.fillStyle = '#fafafa'; g.fillRect(0, 0, 128, 128);
@@ -59,6 +74,151 @@ export class MonopolyTable {
     this.buildTable(renderer);
     this.buildChairs();
     this.buildDice();
+    this.buildCash();
+    this.cards3d = []; // Chance / Community Chest cards drawn in the air
+  }
+
+  // ---------------- cash in front of each seat ----------------
+  /** Bill piles on the rim in front of every seat: they grow and shrink with the player's cash. */
+  buildCash() {
+    const geo = new THREE.BoxGeometry(0.15, 1, 0.075);
+    geo.translate(0, 0.5, 0);
+    this.billGeo = geo;
+    this.billMats = BILLS.map(([, c]) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }));
+    this.cash = this.seats.map((seat) => {
+      const g = new THREE.Group();
+      const lx = seat.x - this.center.x;
+      const lz = seat.z - this.center.z;
+      if (Math.abs(lz) > Math.abs(lx)) g.position.set(lx, TABLE_TOP, Math.sign(lz) * 2.43);
+      else g.position.set(Math.sign(lx) * 2.43, TABLE_TOP, lz);
+      g.rotation.y = seat.yaw;
+      const piles = BILLS.map((b, i) => {
+        const m = new THREE.Mesh(geo, this.billMats[i]);
+        m.position.set((i - (BILLS.length - 1) / 2) * 0.11, 0, (i % 2) * 0.02);
+        m.rotation.y = (i % 3 - 1) * 0.06;
+        m.scale.y = 0.0001;
+        m.visible = false;
+        m.castShadow = true;
+        g.add(m);
+        return { m, h: 0, target: 0 };
+      });
+      g.visible = false;
+      this.root.add(g);
+      return { g, piles };
+    });
+  }
+
+  /** entries: [{ seat, cash }] for seated players in the game (others' piles are cleared). */
+  syncCash(entries) {
+    const bySeat = new Map(entries.map((e) => [e.seat, e]));
+    this.cash.forEach((c, seat) => {
+      const e = bySeat.get(seat);
+      c.g.visible = Boolean(e);
+      let rest = e ? Math.max(0, Math.floor(e.cash)) : 0;
+      BILLS.forEach(([v], i) => {
+        const n = Math.floor(rest / v);
+        rest -= n * v;
+        c.piles[i].target = n ? 0.004 + Math.min(40, n) * 0.0021 : 0;
+      });
+    });
+  }
+
+  updateCash(dt) {
+    const k = Math.min(1, dt * 5);
+    this.cash.forEach((c) => {
+      if (!c.g.visible) return;
+      c.piles.forEach((p) => {
+        p.h += (p.target - p.h) * k;
+        if (Math.abs(p.target - p.h) < 0.0002) p.h = p.target;
+        p.m.visible = p.h > 0.0008;
+        p.m.scale.y = Math.max(0.0001, p.h);
+      });
+    });
+  }
+
+  // ---------------- Chance / Community Chest in 3D ----------------
+  /** The card rises from the board, flips over above it facing you, hangs there, then sinks away. */
+  showCard3D({ deck, text, who }) {
+    const chance = deck === 'chance';
+    const W = 0.95, H = 0.6;
+    const face = TX.canvasTex(640, 404, (g, w, h) => {
+      const grad = g.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, chance ? '#ffd08a' : '#c4ecff');
+      grad.addColorStop(1, chance ? '#ff9f1c' : '#4fc3f7');
+      g.fillStyle = grad;
+      g.beginPath(); g.roundRect(0, 0, w, h, 34); g.fill();
+      g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 6;
+      g.beginPath(); g.roundRect(14, 14, w - 28, h - 28, 26); g.stroke();
+      g.fillStyle = '#1a1a1a';
+      g.textAlign = 'center';
+      g.font = '700 44px Fredoka, "Segoe UI", sans-serif';
+      g.fillText(chance ? '? CHANCE ?' : 'COMMUNITY CHEST', w / 2, 76);
+      g.font = '500 26px Inter, "Segoe UI", sans-serif';
+      g.fillStyle = 'rgba(0,0,0,0.6)';
+      if (who) g.fillText(`${who} drew:`, w / 2, 120);
+      g.fillStyle = '#111';
+      g.font = '600 36px Inter, "Segoe UI", sans-serif';
+      const lines = wrapText(g, text, w - 90);
+      const y0 = 150 + Math.max(0, (h - 190 - lines.length * 46) / 2);
+      lines.slice(0, 5).forEach((l, i) => g.fillText(l, w / 2, y0 + 30 + i * 46));
+    });
+    const back = TX.canvasTex(320, 202, (g, w, h) => {
+      g.fillStyle = chance ? '#ff9f1c' : '#29b6f6';
+      g.beginPath(); g.roundRect(0, 0, w, h, 18); g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.9)';
+      g.font = '700 110px Fredoka, sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(chance ? '?' : '$', w / 2, h / 2 + 6);
+    });
+    const group = new THREE.Group();
+    const mk = (map, flip) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map, transparent: true, toneMapped: false }));
+      if (flip) m.rotation.y = Math.PI;
+      group.add(m);
+      return m;
+    };
+    const f = mk(face, false);
+    const b = mk(back, true);
+    // Lying on the board where the decks are painted (Chance one side, Chest the other).
+    const start = new THREE.Vector3(chance ? 0.8 : -0.8, this.boardY + 0.02, chance ? 0.8 : -0.8);
+    group.position.copy(start);
+    group.scale.setScalar(0.4);
+    this.root.add(group);
+    this.cards3d.forEach((c) => { c.t0 = Math.min(c.t0, performance.now() - 4400); }); // a new card: the old one leaves
+    this.cards3d.push({ group, mats: [f.material, b.material], start, t0: performance.now() });
+  }
+
+  updateCards3d(now, camera) {
+    if (!this.cards3d.length) return;
+    const camWorld = camera ? camera.getWorldPosition(new THREE.Vector3()) : this.root.localToWorld(new THREE.Vector3(0, 3, 3));
+    const camLocal = this.root.worldToLocal(camWorld.clone());
+    this.cards3d = this.cards3d.filter((c) => {
+      const t = (now - c.t0) / 1000;
+      const up = Math.min(1, t / 0.6);
+      const e = 1 - (1 - up) ** 3;
+      const hover = new THREE.Vector3(0, this.boardY + 0.75, 0);
+      // Hang a little towards the viewer so it reads well from any seat.
+      const toCam = camLocal.clone().sub(hover).setY(0);
+      if (toCam.lengthSq() > 0.01) hover.addScaledVector(toCam.normalize(), 0.35);
+      const pos = c.start.clone().lerp(hover, e);
+      pos.y += Math.sin(t * 1.6) * 0.012 * up;
+      const leave = THREE.MathUtils.clamp((t - 4.4) / 0.6, 0, 1);
+      pos.y -= leave * 0.5;
+      c.group.position.copy(pos);
+      c.group.scale.setScalar(0.4 + 0.6 * e);
+      c.group.lookAt(camWorld);
+      // Face down first, flips to face you between 0.35 s and 0.95 s.
+      const flip = THREE.MathUtils.clamp((t - 0.35) / 0.6, 0, 1);
+      const ef = flip < 0.5 ? 2 * flip * flip : 1 - (-2 * flip + 2) ** 2 / 2;
+      c.group.rotateY(Math.PI * (1 - ef));
+      c.mats.forEach((m) => { m.opacity = 1 - leave; });
+      if (leave >= 1) {
+        this.root.remove(c.group);
+        c.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
+        return false;
+      }
+      return true;
+    });
   }
 
   buildTable(renderer) {
@@ -410,9 +570,11 @@ export class MonopolyTable {
     return false;
   }
 
-  update(now) {
+  update(now, dt = 1 / 60, camera = null) {
     this.updateDice(now);
     this.updateTokens(now);
+    this.updateCash(dt);
+    this.updateCards3d(now, camera);
   }
 
   /** Overhead view of the board from the side of a given seat yaw. */

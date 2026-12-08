@@ -1,6 +1,7 @@
 import * as sfx from './sfx.js';
 import { bestHand } from './pokerEval.js';
 import { validateBet, betLabel } from './betInput.js';
+import { isImmersive } from './ui.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -65,6 +66,8 @@ export class PokerHud {
 
   act(type, data) {
     sfx.play('click');
+    // Immersive HUD: the bet strip slides away as soon as you act.
+    if (isImmersive() && type !== 'rebuy') this.el.bar.classList.add('idle');
     this.emit('poker', { type, data }, (res) => { if (!res.ok) this.toast(`⚠️ ${esc(res.error)}`, 'err'); });
   }
 
@@ -130,6 +133,8 @@ export class PokerHud {
   showResults() {
     const h = this.state.hand;
     if (!h || !h.results) return;
+    // Immersive HUD: no banner; the hands are on the table and the winner's hand floats over their head.
+    if (isImmersive()) return;
     const byId = new Map(this.state.seats.filter(Boolean).map((s) => [s.id, s]));
     const lines = h.results.winners.map((w) => `<b>${esc(byId.get(w.id)?.name || 'Player')}</b> wins ${this.money(w.amount)}${w.hand ? ` with <b>${esc(w.hand)}</b>` : ''}`);
     this.el.banner.innerHTML = `<div class="pb-title">${h.results.byFold ? 'Everyone folded' : 'Showdown'}</div>${lines.join('<br>')}`;
@@ -260,7 +265,11 @@ export class PokerHud {
         <div class="status">${status}</div>
         <div class="p-timer ${myTurn ? 'mine' : ''}"><div class="bar"></div></div>
       </div>
-      <div class="p-controls">${controls}<div class="me-cash">${this.money(me.chips)}</div></div>`;
+      <div class="p-controls">${controls}<div class="me-cash">${this.money(me.chips)}</div></div>
+      <svg class="strip-timer" aria-hidden="true"><rect pathLength="100"></rect></svg>`;
+    // Immersive HUD: the strip is only there while you have something to decide.
+    bar.classList.toggle('idle', isImmersive() && !controls);
+    bar.classList.toggle('mine', Boolean(myTurn));
 
     const cards = $('.p-cards.peekable', bar);
     if (cards) cards.onpointerdown = (e) => { e.preventDefault(); this.touchPeek = true; this.onPeek(true); };
@@ -343,6 +352,20 @@ export class PokerHud {
     if (!bar) return;
     const info = this.turnInfo();
     bar.style.width = info ? `${(info.left / ACTION_MS) * 100}%` : '0%';
+    // Immersive: the clock is a thin line running around the bet strip.
+    const rect = $('.strip-timer rect', this.el.bar);
+    if (rect && isImmersive()) {
+      const w = this.el.bar.offsetWidth, hgt = this.el.bar.offsetHeight;
+      if (w && rect.dataset.size !== `${w}x${hgt}`) {
+        rect.dataset.size = `${w}x${hgt}`;
+        rect.setAttribute('x', 1); rect.setAttribute('y', 1);
+        rect.setAttribute('width', Math.max(0, w - 2)); rect.setAttribute('height', Math.max(0, hgt - 2));
+        rect.setAttribute('rx', Math.min(16, hgt / 2));
+      }
+      const frac = info && info.mine ? info.left / ACTION_MS : 0;
+      rect.style.strokeDashoffset = String(100 - frac * 100);
+      rect.classList.toggle('low', frac > 0 && frac < 0.25);
+    }
   }
 
   hotkey(code) {

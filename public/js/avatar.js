@@ -124,11 +124,13 @@ function blobs(points, material) {
   return g;
 }
 
-function nameTexture(name, color, speaking) {
+function nameTexture(name, color, speaking, sub) {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 128;
   const g = c.getContext('2d');
-  g.font = '700 54px "Segoe UI", system-ui, sans-serif';
+  // "Eris · 1,240": the money at their table rides along on the name tag.
+  if (sub) name = `${name} · ${sub}`;
+  g.font = `700 ${sub ? 46 : 54}px "Segoe UI", system-ui, sans-serif`;
   const w = Math.min(500, g.measureText(name).width + 76);
   const x = (512 - w) / 2;
   g.fillStyle = speaking ? 'rgba(46,160,67,0.95)' : 'rgba(15,18,28,0.8)';
@@ -556,6 +558,8 @@ export class Avatar {
   setName(name) { if (name !== this.name) { this.name = name; this.refreshTag(); } }
   setTagColor(color) { if (color !== this.tagColor) { this.tagColor = color; this.refreshTag(); } }
   setSpeaking(on) { if (on !== this.speaking) { this.speaking = on; this.refreshTag(); } }
+  /** Extra text after the name ("1,240"): money at the table they sit at. */
+  setTagSub(text) { const t = text || ''; if (t !== (this.tagSub || '')) { this.tagSub = t; this.refreshTag(); } }
   /** Flap the mouth for `seconds` (a voice-over line is playing). */
   talk(seconds) { this.voUntil = this.time + seconds; }
   isTalking() { return this.time < (this.voUntil || 0); }
@@ -563,7 +567,7 @@ export class Avatar {
   refreshTag() {
     if (!this.tag) return;
     const old = this.tag.material.map;
-    this.tag.material.map = nameTexture(this.name || '', this.tagColor, this.speaking);
+    this.tag.material.map = nameTexture(this.name || '', this.tagColor, this.speaking, this.tagSub);
     this.tag.material.needsUpdate = true;
     if (old) old.dispose();
   }

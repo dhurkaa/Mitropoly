@@ -12,6 +12,8 @@ import { ROOM_THEMES } from './room.js';
 import { DRINKS } from './drinks.js';
 import { scoreTableHtml } from './chalkboard.js';
 import { LinePlayer, mountRecorder, getLines, hasAnyLine, announce, announcerEnabled, setAnnouncer } from './voiceLines.js';
+import { Immersive } from './immersive.js';
+import { isImmersive } from './ui.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -70,6 +72,7 @@ const app = {
   gotDarts: false,
   gotOkey: false,
   wallet: null,
+  imm: null,
 };
 
 // ======================= MENU =======================
@@ -206,7 +209,10 @@ function enterRoom(res) {
     board: res.board, me: app.session.clientId, act, emit, onEditCharacter: openCharacterEditor, onLeave: leave, onSitAny: sitAny,
     onGift: (id) => openGift(id, true), onDarts: () => openDartsPanel(), onHouseRules: () => openHouseRules(),
   });
-  app.okey = new OkeyHud({ me: app.session.clientId, emit, toast, onRack: (rows) => app.world.okey.setMyRack(rows), onStand: () => stand() });
+  app.okey = new OkeyHud({
+    me: app.session.clientId, emit, toast, onRack: (rows) => app.world.okey.setMyRack(rows), onStand: () => stand(),
+    onRules: () => openOkeyRules(), onScores: () => openFloat('okey-scores', `<div class="fp-head"><h3>📋 Okey score sheet</h3><button class="x" data-close title="Close (Esc)">✕</button></div>${app.imm.tabOkey()}`),
+  });
   app.hud.onModal = (open) => { app.world.inputBlocked = open; if (open) app.world.unlock(); };
   app.poker = new PokerHud({
     me: app.session.clientId, currency: res.board.currency, emit, toast,
@@ -220,9 +226,15 @@ function enterRoom(res) {
     app.socket.emit('darts', { type: 'throw', data }, (r) => { if (!r.ok) toast(`⚠️ ${esc(r.error)}`, 'err'); });
   };
   app.world.onDartsTurn = () => { sfx.play('turn'); toast('🎯 Your throw! Step up to the line (<kbd>E</kbd>).', 'good'); };
+  setupImmersive();
   app.voice = new Voice({ socket: app.socket, world: app.world, myId: app.session.clientId, onState: renderVoiceButton });
   // Every frame the listener follows your head; voices follow their speakers.
-  app.world.onFrame = () => { audio.update(app.world.listenerPose()); app.voice.update(); flushHud(); renderDartMeter(); };
+  app.world.onFrame = () => {
+    audio.update(app.world.listenerPose()); app.voice.update(); flushHud(); renderDartMeter();
+    app.imm.update();
+    app.world.okey.setTimer(isImmersive() && myTable() === 'okey' ? app.okey.timerFrac() : null);
+    if (app.world.stance && isImmersive()) app.imm.hint('darts');
+  };
   setInterval(() => { renderDartsHud(); }, 500);
 
   // Emote bar
@@ -235,11 +247,11 @@ function enterRoom(res) {
   if (app.pending.poker) onPoker(app.pending.poker);
   if (app.pending.darts) onDarts(app.pending.darts);
   if (app.pending.okey) onOkey(app.pending.okey);
-  if (app.pending.chat) { app.hud.historyLoaded = true; app.pending.chat.forEach((m) => app.hud.addChat(m)); }
+  if (app.pending.chat) { app.hud.historyLoaded = true; app.loadingHistory = true; app.pending.chat.forEach((m) => app.hud.addChat(m)); app.loadingHistory = false; }
   uploadVoiceLines();
   app.world.start();
   setInterval(() => app.hud.setSpeaking(app.voice.speakingIds()), 400);
-  setTimeout(() => toast('👋 Walk up to a table and press <kbd>E</kbd> to sit. Press <kbd>1</kbd>–<kbd>6</kbd> for emotes.'), 800);
+  setTimeout(() => (isImmersive() ? app.imm.hint('room') : toast('👋 Walk up to a table and press <kbd>E</kbd> to sit. Press <kbd>1</kbd>–<kbd>6</kbd> for emotes.')), 800);
 }
 
 function myTable() {
@@ -273,6 +285,10 @@ function onRoom(room) {
   app.voice.reconcile(room.players);
   if (myTable() !== 'poker') setPeek(false);
   if (myTable() === 'poker' && tableBefore !== 'poker') askForVoiceLines();
+  if (hadRoom && myTable() !== tableBefore) {
+    if (tableBefore) app.imm.dropHint(tableBefore);
+    if (myTable()) { app.imm.dropHint('room'); app.imm.hint(myTable()); }
+  }
 }
 
 function onMonopoly(state) {
@@ -316,7 +332,7 @@ function onPoker(state) {
   app.gotPoker = true;
   if (state.events.length) app.pokerSeq = Math.max(app.pokerSeq, state.events[state.events.length - 1].seq);
   app.world.syncPoker(state, fresh);
-  app.poker.setState(state, fresh, (html) => app.hud.addFeed(html));
+  app.poker.setState(state, fresh, (html) => app.hud.addFeed(html, 'log', 'poker'));
   if (app.peeking && !app.poker.peekable()) setPeek(false);
 }
 
@@ -503,11 +519,12 @@ function onDarts(state) {
   app.darts = state;
   app.world.syncDarts(state, fresh);
   app.hud.setSideGames(null, state);
-  state.log.filter((l) => l.seq > (app.dartsLog || 0)).forEach((l) => { if (app.gotDartsLog) app.hud.addFeed(`🎯 ${esc(l.text)}`); });
+  state.log.filter((l) => l.seq > (app.dartsLog || 0)).forEach((l) => { if (app.gotDartsLog) app.hud.addFeed(`🎯 ${esc(l.text)}`, 'log', 'darts'); });
   if (state.log.length) app.dartsLog = state.log[state.log.length - 1].seq;
   app.gotDartsLog = true;
   fresh.forEach((ev) => {
-    if (ev.t === 'dart' && ev.id === app.session.clientId) {
+    // Immersive HUD: the score floats up at the board instead (world.onDartLand).
+    if (ev.t === 'dart' && ev.id === app.session.clientId && !isImmersive()) {
       const d = ev.dart;
       setTimeout(() => toast(d.where === 'board' ? `🎯 <b>${d.label === 'MISS' ? 'Off the scoring area' : d.label}</b>${d.score ? ` · ${d.score}` : ''}${d.bust ? ' · <b>BUST</b>' : ''}` : d.where === 'wall' ? '🎯 Into the wall!' : '🎯 On the floor…', d.bust ? 'err' : ''), (d.flight || 0.4) * 1000);
     }
@@ -594,9 +611,15 @@ function renderDartMeter() {
   const el = $('#dart-meter');
   const on = Boolean(w && w.stance && w.myDartsTurn());
   el.classList.toggle('hidden', !on);
+  const arc = $('#dart-arc');
+  arc.classList.toggle('hidden', !on);
   if (!on) return;
   const now = performance.now();
   const p = w.powerAt(now);
+  // Immersive: a thin arc around the crosshair fills while you wind up.
+  $('.da-fill', arc).style.strokeDashoffset = String(100 - p * 100);
+  arc.classList.toggle('winding', w.aim.pull >= 0);
+  $('.da-steady', arc).textContent = now < w.aim.steadyUntil ? 'steady…' : now >= w.aim.steadyReady ? '' : 'catching your breath';
   $('.dm-fill', el).style.height = `${p * 100}%`;
   el.classList.toggle('winding', w.aim.pull >= 0);
   const steady = now < w.aim.steadyUntil;
@@ -612,7 +635,7 @@ function onOkey(state) {
   if (state.events.length) app.okeySeq = Math.max(app.okeySeq, state.events[state.events.length - 1].seq);
   app.okeyState = state;
   app.hud.setSideGames(state, null);
-  app.okey.setState(state, fresh, myTable() === 'okey' ? (html) => app.hud.addFeed(html) : null);
+  app.okey.setState(state, fresh, myTable() === 'okey' ? (html) => app.hud.addFeed(html, 'log', 'okey') : null);
   app.world.syncOkey(state, fresh);
 }
 
@@ -630,6 +653,75 @@ function openHouseRules() {
       if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); else { toast('🏠 House rules saved.', 'good'); closeFloat(); }
     });
   };
+}
+
+// ======================= IMMERSIVE HUD =======================
+function setupImmersive() {
+  const w = app.world;
+  app.imm = new Immersive(app, { onEmote: emote, emotes: EMOTE_KEYS, onMenuAction: menuAction });
+  app.imm.onChange = () => {
+    app.hud.refreshMonopolyVisibility();
+    if (app.poker.active) app.poker.render();
+    if (app.okey.active) app.okey.render();
+    if (!isImmersive()) { app.hud.toggleFan(false); w.okey.setTimer(null); }
+    w.promptHtml = undefined; // redraw the look-at hint in the new style
+    w.updatePrompt();
+  };
+  // Lines in the feed: chat always flashes; game lines only from the table you're at.
+  app.hud.onLine = (html, kind, src) => {
+    if (!app.imm || !app.imm.on || app.loadingHistory) return;
+    if (kind.startsWith('chat')) { app.imm.flashLine(html, kind.includes('sys') ? 'sys' : 'chat'); return; }
+    const t = myTable();
+    if (src && (src === t || (src === 'darts' && inDarts()))) app.imm.flashLine(html, 'log');
+  };
+  app.hud.onCard3D = (ev, who) => w.monopoly.showCard3D({ deck: ev.deck, text: ev.text, who });
+  app.hud.onFan = (cards) => { if (cards) w.fan.show(cards); else w.fan.hide(); };
+  w.onFanPick = (space) => { w.fan.selected = app.hud.fanSelect(space); };
+  w.onOkeyAction = (a) => app.okey.action3d(a);
+  w.onActBubble = (id, text, kind) => app.imm.bubble(id, text, kind);
+  w.onDartLand = (ev, dart, at) => {
+    if (!app.imm.on || !at) return;
+    const miss = dart.where !== 'board' || dart.label === 'MISS';
+    const text = dart.where === 'wall' ? 'Wall!' : dart.where !== 'board' ? 'Floor…' : miss ? 'Miss' : `${esc(dart.label)} – ${dart.score}${dart.bust ? ' · BUST' : ''}`;
+    app.imm.floatAt(at.clone().setX(at.x - 0.08), text, { cls: miss || dart.bust ? 'bad' : dart.score >= 50 ? 'big' : '' });
+  };
+}
+
+function menuAction(m) {
+  const body = document.body.classList;
+  switch (m) {
+    case 'invite': $('#code-chip').click(); break;
+    case 'lobby': {
+      const on = !body.contains('pin-lobby') || app.hud.el.lobby.classList.contains('hidden');
+      body.toggle('pin-lobby', on);
+      app.hud.lobbyPinned = on;
+      app.hud.el.lobby.classList.toggle('hidden', !on);
+      break;
+    }
+    case 'table': body.toggle('pin-table'); break;
+    case 'voice': toggleVoice(); break;
+    case 'cam': $('#btn-cam').click(); break;
+    case 'view': toggleView(); break;
+    case 'lines': openVoicePanel(); break;
+    case 'board': openScoreboard(); break;
+    case 'character': openCharacterEditor(); break;
+    case 'settings': openSettings(); break;
+    case 'help': app.hud.showHelp(); break;
+    case 'stand': stand(); break;
+    case 'leave': $('#btn-leave').click(); break;
+    default: break;
+  }
+}
+
+function openOkeyRules() {
+  openFloat('okey-rules', `
+    <div class="fp-head"><h3>📜 Okey rules</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
+    <div class="help">
+      <p>Turns go to the right. Take the top of the pile or the tile your left neighbour just threw away, then throw one away to your right.</p>
+      <p>Finish with 14 tiles in <b>runs</b> (same colour, in a row; 12-13-1 is fine, 13-1-2 isn't) and <b>sets</b> (same number, different colours), or <b>seven pairs</b>. The okey (one above the face-up indicator, same colour, it glows) is wild; the ★ tiles count as the okey.</p>
+      <p><b>In 3D:</b> drag tiles on your rack to sort them (gaps split groups) · click the pile, or your left neighbour's tile, to draw (or drag it onto your rack) · drag a tile to your discard spot on the right to throw it, or into the middle of the table to finish. 🔢 / 👯 arrange runs or pairs. 20 seconds a turn: the line along the front of your rack runs down.</p>
+      <p><b>Classic:</b> 20 points each; a finish costs the others 2 (okey or pairs 4, pairs with the okey 8). <b>Okey Plus:</b> every round for Maka: the winner takes the bets, special finishes pay ×2 / ×4, showing the indicator earns 25% of the bet from each player.</p>
+    </div>`);
 }
 
 // ======================= FLOATING PANELS =======================
@@ -721,6 +813,10 @@ function openSettings() {
     </div>
     <label class="check-row"><input type="checkbox" id="set-ann" ${announcerEnabled() ? 'checked' : ''}> Poker announcer reads out actions for lines nobody recorded</label>
     <label class="check-row"><input type="checkbox" id="set-smoke" ${showSmoking() ? 'checked' : ''}> Show smoking (cigarettes, smoke and offers; only on your screen)</label>
+    <h4>HUD</h4>
+    <label class="check-row"><input type="checkbox" id="set-imm" ${app.imm.on ? 'checked' : ''}> Immersive HUD (the room on screen, UI only when it's needed). Off: the classic panels.</label>
+    <label class="vol"><span>HUD opacity</span><input type="range" min="0.3" max="1" step="0.05" id="set-hud-op" value="${app.imm.settings.opacity}"><b>${Math.round(app.imm.settings.opacity * 100)}%</b></label>
+    <button class="btn tiny ghost" id="set-hints">Show the first-time hints again</button>
     <h4>🎙️ My poker voice lines</h4>
     <div class="fp-rec"></div>`);
   f.el.querySelectorAll('[data-vol]').forEach((r) => {
@@ -734,6 +830,9 @@ function openSettings() {
   });
   $('#set-ann', f.el).onchange = (e) => setAnnouncer(e.target.checked);
   $('#set-smoke', f.el).onchange = (e) => { localStorage.setItem(SMOKING_KEY, e.target.checked ? 'on' : 'off'); app.world.setShowSmoking(e.target.checked); };
+  $('#set-imm', f.el).onchange = (e) => app.imm.setEnabled(e.target.checked);
+  $('#set-hud-op', f.el).oninput = (e) => { app.imm.setOpacity(e.target.value); e.target.nextElementSibling.textContent = `${Math.round(app.imm.settings.opacity * 100)}%`; };
+  $('#set-hints', f.el).onclick = () => { app.imm.resetHints(); toast('💡 Hints will show again.'); if (myTable()) app.imm.hint(myTable()); };
   const rec = mountRecorder($('.fp-rec', f.el), { onChange: sendVoiceLine });
   f.onClose = () => rec.destroy();
 }
@@ -749,7 +848,7 @@ S.on('avatarImage', ({ id, image }) => { app.images.set(id, image); app.world &&
 S.on('chat', (m) => app.hud && app.hud.addChat(m));
 S.on('chatHistory', (list) => {
   if (!app.hud) { app.pending.chat = list; return; }
-  if (!app.hud.historyLoaded) { app.hud.historyLoaded = true; list.forEach((m) => app.hud.addChat(m)); }
+  if (!app.hud.historyLoaded) { app.hud.historyLoaded = true; app.loadingHistory = true; list.forEach((m) => app.hud.addChat(m)); app.loadingHistory = false; }
 });
 S.on('playerLeft', ({ id }) => app.world && app.world.removePlayer(id));
 S.on('drinkFx', (fx) => app.world && app.world.drinkFx(fx));
@@ -831,6 +930,7 @@ async function toggleVoice() {
 }
 
 function renderVoiceButton(s) {
+  if (app.imm) app.imm.setVoice(s);
   const b = $('#btn-voice');
   b.classList.toggle('on', s.enabled && !s.muted);
   b.classList.toggle('speaking', Boolean(s.speaking));
@@ -874,8 +974,18 @@ window.addEventListener('keydown', (e) => {
   const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
   if (e.key === 'Escape' && app.hud.modalKind) { app.hud.closeModal(); return; }
   if (e.key === 'Escape' && app.float) { closeFloat(); return; }
+  if (e.key === 'Escape' && app.hud.fanOpen) { app.hud.toggleFan(false); return; }
+  if (e.key === 'Escape' && app.imm.wheel) { app.imm.closeWheel(false); return; }
+  if (e.key === 'Escape' && !typing && app.imm.on) { app.imm.toggleMenu(); return; }
+  // Hold TAB: everything (players, the table's scores, wallet, chat history). Release: gone.
+  if (e.key === 'Tab' && !typing && !app.hud.modalKind) { e.preventDefault(); app.imm.showTab(true); return; }
   if (typing || app.hud.modalKind) return;
   const seated = myTable();
+  // Hold B: emote wheel. A quick tap of B still buys at the Monopoly table.
+  if (e.code === 'KeyB') {
+    if (!e.repeat) app.imm.wheelKeyDown(() => { if (seated === 'monopoly') app.hud.hotkey('KeyB'); });
+    return;
+  }
   if (e.code === 'Space' && seated) {
     // Seated: Space never jumps (or presses a focused button). At poker it peeks.
     e.preventDefault();
@@ -909,14 +1019,25 @@ window.addEventListener('keydown', (e) => {
   if (table === 'monopoly') app.hud.hotkey(e.code);
 });
 window.addEventListener('keyup', (e) => {
-  if (e.code !== 'Space' || !app.hud) return;
+  if (!app.hud) return;
+  if (e.key === 'Tab') { app.imm.showTab(false); return; }
+  if (e.code === 'KeyB') { app.imm.wheelKeyUp(); return; }
+  if (e.code !== 'Space') return;
   if (app.peeking) setPeek(false);
   if (myTable() && document.activeElement && document.activeElement.tagName === 'BUTTON') e.preventDefault();
 });
 window.addEventListener('blur', () => { if (app.peeking) setPeek(false); });
 document.addEventListener('pointerlockchange', () => {
-  $('#crosshair').classList.toggle('hidden', !app.world || !app.world.locked());
-  $('#click-hint').classList.toggle('dim', Boolean(app.world && app.world.locked()));
+  const w = app.world;
+  const locked = Boolean(w && w.locked());
+  $('#crosshair').classList.toggle('hidden', !locked);
+  $('#click-hint').classList.toggle('dim', locked);
+  if (!w || !app.imm) return;
+  if (locked) { app.imm.closeMenu(); w.selfUnlock = false; return; }
+  // Esc while walking frees the mouse (the browser eats that key press): open the menu, like any game.
+  const ours = w.selfUnlock;
+  w.selfUnlock = false;
+  if (!ours && app.imm.on && !app.hud.modalKind && !app.float && !app.imm.wheel) app.imm.openMenu();
 });
 
 window.__app = app; // handy for debugging in the console

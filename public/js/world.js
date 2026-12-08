@@ -16,6 +16,7 @@ import { DartsArea, DARTS, STANCE, WAIT_SPOT, nearOche, worldToBoard, boardToWor
 import { createCigarette, createLighter, createPack, createAshtray, createButt, Smoke, SMOKE_SECONDS } from './smoking.js';
 import * as sfx from './sfx.js';
 import { Quality, LEVELS, trimShadowCasters, mergeStatic } from './perf.js';
+import { PropertyFan } from './propertyFan.js';
 
 const WALK = 3.2;
 const TABLE_Y = 0.82;
@@ -95,6 +96,17 @@ export class World {
     this.scene.environmentIntensity = 0.28;
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.03, 80);
     this.camera.rotation.order = 'YXZ';
+    this.scene.add(this.camera); // things held in front of you (the property fan) hang off the camera
+    this.fan = new PropertyFan(this.camera);
+    this.onFanPick = null;      // (space | -1) => void
+    this.onOkeyAction = null;   // ({ type: 'draw'|'move'|'discard'|'finish', ... }) => void
+    this.onActBubble = null;    // (playerId, text, kind) => void: a short line above someone's head
+    this.onDartLand = null;     // (event, dart, worldPos) => void
+    this.compactPrompts = false;  // immersive HUD: "E – Sit" instead of a sentence
+    this.okeyLookDown = false;    // immersive HUD: seated at Okey, look down at your rack
+    this.lookBlocked = false;     // the emote wheel is open: the mouse picks instead of looking
+    this.tagMoney = { monopoly: new Map(), poker: new Map() };
+    this.okeyDrag = null;
 
     this.room = buildRoom(this.scene, { low });
     this.monopoly = new MonopolyTable(this.scene, board, TABLES.monopoly, this.renderer);
@@ -195,7 +207,7 @@ export class World {
       if (e.button === 0 && this.aim.pull >= 0) this.release();
     });
     window.addEventListener('mousemove', (e) => {
-      if (this.locked() || this.dragging) {
+      if ((this.locked() || this.dragging) && !this.lookBlocked) {
         const k = this.locked() ? 0.0022 : 0.004;
         this.me.yaw -= e.movementX * k;
         this.me.pitch = THREE.MathUtils.clamp(this.me.pitch - e.movementY * k, -1.45, 1.45);
@@ -205,6 +217,19 @@ export class World {
       this.mouseClient = { x: e.clientX, y: e.clientY };
       this.mouseOverCanvas = e.target === c;
     });
+    // Seated: click your property cards (Monopoly) or grab your Okey tiles straight off the 3D rack.
+    c.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || this.locked() || this.inputBlocked) return;
+      const seat = this.mySeat();
+      if (!seat) return;
+      if (seat.table === 'monopoly' && this.fan.open) {
+        if (this.onFanPick) this.onFanPick(this.fan.pick(this.mouse));
+        return;
+      }
+      if (seat.table === 'okey' && this.okeyLookDown) this.okeyDown(e);
+    });
+    window.addEventListener('pointermove', (e) => { if (this.okeyDrag || (this.okeyLookDown && this.mySeat()?.table === 'okey')) this.okeyMove(e); });
+    window.addEventListener('pointerup', (e) => { if (this.okeyDrag) this.okeyUp(e); });
     c.addEventListener('wheel', (e) => {
       if (!this.mySeat()) return;
       this.camera.fov = THREE.MathUtils.clamp(this.camera.fov + Math.sign(e.deltaY) * 4, 28, 80);
@@ -220,7 +245,7 @@ export class World {
   }
 
   locked() { return document.pointerLockElement === this.canvas; }
-  unlock() { if (this.locked()) document.exitPointerLock(); }
+  unlock() { if (this.locked()) { this.selfUnlock = true; document.exitPointerLock(); } }
 
   /** Graphics level from the Quality manager (perf.js): resolution, shadows, bloom. */
   applyQuality(Q) {
@@ -296,7 +321,7 @@ export class World {
           // Just sat down: face the table.
           const s = this.seatPose(p.table, p.seat);
           this.me.yaw = s.yaw;
-          this.me.pitch = -0.55;
+          this.me.pitch = p.table === 'okey' && this.okeyLookDown ? -0.8 : -0.55;
           this.unlock();
           this.camera.fov = 62;
           this.camera.updateProjectionMatrix();
@@ -313,6 +338,103 @@ export class World {
         e.lastSeat = p.seat ?? e.lastSeat;
       }
     });
+    this.applyTagMoney();
+  }
+
+  /** Name tags read "Eris · 1,240" at the Monopoly and poker tables; cash piles sit in front of Monopoly seats. */
+  applyTagMoney() {
+    const fmt = (n) => Number(n).toLocaleString('en-US');
+    this.players.forEach((e, id) => {
+      const m = e.table && this.tagMoney[e.table];
+      e.avatar.setTagSub(m && m.has(id) ? fmt(m.get(id)) : '');
+    });
+    const g = this.monopoly.game;
+    const entries = [];
+    if (g) {
+      g.players.forEach((gp) => {
+        const e = this.players.get(gp.id);
+        if (e && e.table === 'monopoly' && !gp.bankrupt) entries.push({ seat: e.seat, cash: gp.cash });
+      });
+    }
+    this.monopoly.syncCash(entries);
+  }
+
+  // ---------------- Okey in 3D (immersive HUD) ----------------
+  okeyRay(e) {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    return this.raycaster.ray;
+  }
+
+  okeyLeftSeat() {
+    const s = this.okey.state;
+    const r = s && s.round;
+    const me = this.okey.mySeat;
+    if (!r || me < 0) return -1;
+    const list = r.active && r.active.length ? r.active : [0, 1, 2, 3];
+    for (let k = 1; k <= 4; k++) { const seat = (me - k + 8) % 4; if (list.includes(seat)) return seat; }
+    return -1;
+  }
+
+  okeyDown(e) {
+    const ray = this.okeyRay(e);
+    const hit = this.raycaster.intersectObjects(this.okey.myTileMeshes(), false)[0];
+    const local = this.okey.pointOnTable(ray);
+    let src = null;
+    if (hit) src = { kind: 'rack', id: hit.object.userData.id };
+    else {
+      const zone = this.okey.zoneAt(local, this.okeyLeftSeat());
+      if (zone === 'middle') src = { kind: 'pile' };
+      else if (zone === 'left') src = { kind: 'left' };
+    }
+    if (!src) return;
+    e.preventDefault();
+    this.okeyDrag = { ...src, x0: e.clientX, y0: e.clientY, moved: false };
+  }
+
+  okeyMove(e) {
+    const d = this.okeyDrag;
+    const ray = this.okeyRay(e);
+    if (!d) {
+      // Hovering: a hand cursor over things you can pick up.
+      const over = this.raycaster.intersectObjects(this.okey.myTileMeshes(), false).length > 0
+        || ['middle', 'left'].includes(this.okey.zoneAt(this.okey.pointOnTable(ray), this.okeyLeftSeat()));
+      this.canvas.style.cursor = over ? 'grab' : '';
+      return;
+    }
+    if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 5) return;
+    d.moved = true;
+    this.canvas.style.cursor = 'grabbing';
+    const local = this.okey.pointOnTable(ray);
+    if (d.kind === 'rack') {
+      this.okey.draggingId = d.id;
+      this.okey.dragTile(d.id, local);
+    }
+    this.okey.markSlot(this.okey.slotAt(local));
+  }
+
+  okeyUp(e) {
+    const d = this.okeyDrag;
+    this.okeyDrag = null;
+    this.canvas.style.cursor = '';
+    this.okey.markSlot(null);
+    const local = this.okey.pointOnTable(this.okeyRay(e));
+    const slot = this.okey.slotAt(local);
+    const act = (a) => { if (this.onOkeyAction) this.onOkeyAction(a); };
+    if (d.kind === 'rack') {
+      this.okey.draggingId = null;
+      if (d.moved) {
+        const zone = this.okey.zoneAt(local, this.okeyLeftSeat());
+        if (slot) act({ type: 'move', id: d.id, slot });
+        else if (zone === 'middle') act({ type: 'finish', id: d.id });
+        else if (zone === 'discard' || (local && Math.hypot(local.x, local.z) < 0.4)) act({ type: 'discard', id: d.id });
+      }
+      this.okey.render(false); // back onto the rack (or wherever the server puts it)
+      return;
+    }
+    // From the pile or your left: a click draws; a drag onto your rack draws into that slot.
+    act({ type: 'draw', from: d.kind, slot: d.moved ? slot : null });
   }
 
   removePlayer(id) {
@@ -1162,6 +1284,7 @@ export class World {
         if (e) e.avatar.play('dartThrow', ACTIONS.dartThrow);
         sfx.play('whoosh', { at: d.from || center, ref: 1.2, gain: 0.7 });
         this.darts.throwDart(d, d.from, (dart, at) => {
+          if (this.onDartLand) this.onDartLand(ev, dart, at);
           if (dart.where === 'board') sfx.play('thunk', { at, ref: 1.5 });
           else if (dart.where === 'wall') sfx.play('thunk', { at, ref: 1.5, surface: 'wall' });
         }, colorOf(ev.id));
@@ -1377,6 +1500,8 @@ export class World {
   syncMonopoly(state, fresh, animate) {
     if (state) state.players.forEach((gp) => { const e = this.players.get(gp.id); if (e) e.avatar.setTagColor(gp.color); });
     const end = this.monopoly.sync(state, fresh, animate, (id) => this.avatarOf(id));
+    this.tagMoney.monopoly = new Map(state ? state.players.filter((gp) => !gp.bankrupt).map((gp) => [gp.id, gp.cash]) : []);
+    this.applyTagMoney();
     const seat = this.mySeat();
     if (animate && this.autoCam && seat && seat.table === 'monopoly' && fresh.some((e) => e.t === 'dice')) {
       if (!this.isOverview(performance.now())) sfx.play('swoosh');
@@ -1404,6 +1529,8 @@ export class World {
 
   syncPoker(state, fresh) {
     this.poker.sync(state, this.localId, fresh);
+    this.tagMoney.poker = new Map(state.seats.filter(Boolean).map((s) => [s.id, s.chips]));
+    this.applyTagMoney();
     const center = { x: this.poker.center.x, y: TABLE_Y, z: this.poker.center.z };
     const seatOf = (id) => state.seats.find((s) => s && s.id === id);
     fresh.forEach((ev) => {
@@ -1425,6 +1552,8 @@ export class World {
           const n = s.name;
           const text = { Check: `${n} checks`, Call: `${n} calls`, Raise: `${n} raises to ${ev.bet}`, Bet: `${n} bets ${ev.bet}`, 'All-in': `${n} is all in!`, Fold: `${n} folds` }[ev.action];
           this.speakLine(s.id, LINE_OF[ev.action], text, ev.action === 'All-in' ? pickLine(LINES.allIn) : null);
+          const amount = ['Raise', 'Bet', 'Call', 'All-in'].includes(ev.action) && ev.bet ? ` ${ev.bet}` : '';
+          if (this.onActBubble) this.onActBubble(s.id, `${ev.action}${amount}`, ev.action === 'Fold' ? 'fold' : '');
         }
       }
       if (ev.t === 'win') {
@@ -1432,6 +1561,7 @@ export class World {
         ev.winners.forEach((w, i) => {
           const s = seatOf(w.id);
           if (s) setTimeout(() => this.speakLine(w.id, 'win', i === 0 ? `${s.name} wins ${w.amount}` : null, pickLine(LINES.winPot)), 400 + i * 900);
+          if (this.onActBubble) setTimeout(() => this.onActBubble(w.id, `🏆 ${w.hand ? `${w.hand} · ` : ''}+${w.amount}`, 'win'), 500 + i * 300);
           this.playEmote(w.id, ev.showdown ? 'cheer' : 'clap');
         });
       }
@@ -1499,7 +1629,7 @@ export class World {
     this.updateRemotes(dt);
     this.updateAvatars(dt);
     this.room.update(dt, t);
-    this.monopoly.update(now);
+    this.monopoly.update(now, dt, this.camera);
     this.poker.update(now, dt);
     this.updateBartender(dt);
     this.updateCamera(dt, now);
@@ -1509,6 +1639,7 @@ export class World {
     this.updateSmoking(dt, now);
     this.updateButts(dt, now);
     this.chalk.update(now);
+    this.fan.update(dt, this.mouseOverCanvas && !this.locked() ? this.mouse : null);
     this.updatePrompt();
     this.updateHover();
     if (this.onFrame) this.onFrame(dt);
@@ -1736,23 +1867,27 @@ export class World {
     });
     this.nearSeat = best;
     this.nearBar = !best && this.inBarZone(me.x, me.z);
-    if (best) { this.setPrompt(`Press <kbd>E</kbd> to sit at the ${TABLE_NAMES[best.table]} table`); return; }
+    const C = this.compactPrompts;
+    if (best) { this.setPrompt(C ? `<kbd>E</kbd> – Sit <span class="ph">${TABLE_NAMES[best.table]}</span>` : `Press <kbd>E</kbd> to sit at the ${TABLE_NAMES[best.table]} table`); return; }
     this.nearMachine = false;
     this.nearOche = !this.stance && nearOche(me.x, me.z, 2.2);
     if (this.stance) {
-      this.setPrompt(this.myDartsTurn() ? '🎯 Hold <kbd>left mouse</kbd> to wind up, release to throw · hold <kbd>right mouse</kbd> to steady · <kbd>WASD</kbd> steps back' : '🎯 Waiting… <kbd>WASD</kbd> steps back from the line');
+      if (C) this.setPrompt(this.myDartsTurn() ? '<kbd>LMB</kbd> hold – Throw · <kbd>RMB</kbd> – Steady' : '<span class="ph">Waiting…</span> <kbd>WASD</kbd> – Step back');
+      else this.setPrompt(this.myDartsTurn() ? '🎯 Hold <kbd>left mouse</kbd> to wind up, release to throw · hold <kbd>right mouse</kbd> to steady · <kbd>WASD</kbd> steps back' : '🎯 Waiting… <kbd>WASD</kbd> steps back from the line');
       return;
     }
     if (this.nearOche) {
       const g = this.dartsState && this.dartsState.game;
-      this.setPrompt(g && g.state === 'playing' && g.turn === this.localId ? '🎯 Your throw! Press <kbd>E</kbd> to step up to the line' : '🎯 Press <kbd>E</kbd> to play darts');
+      if (C) this.setPrompt(g && g.state === 'playing' && g.turn === this.localId ? '<kbd>E</kbd> – Throw <span class="ph">your turn</span>' : '<kbd>E</kbd> – Darts');
+      else this.setPrompt(g && g.state === 'playing' && g.turn === this.localId ? '🎯 Your throw! Press <kbd>E</kbd> to step up to the line' : '🎯 Press <kbd>E</kbd> to play darts');
       return;
     }
     this.nearMachine = this.inZone(this.machine.zone, me.x, me.z);
-    if (this.nearMachine) { this.setPrompt('🚬 Press <kbd>E</kbd> to buy cigarettes'); return; }
+    if (this.nearMachine) { this.setPrompt(C ? '<kbd>E</kbd> – Cigarettes' : '🚬 Press <kbd>E</kbd> to buy cigarettes'); return; }
     if (this.nearBar) {
       const d = this.mine() && this.mine().drink;
-      this.setPrompt(d ? `🍹 <kbd>G</kbd> sip your ${DRINKS[d.type].name.toLowerCase()} · <kbd>X</kbd> put it down on the bar` : '🍸 Press <kbd>E</kbd> for a drink');
+      if (C) this.setPrompt(d ? '<kbd>G</kbd> – Sip · <kbd>X</kbd> – Put down' : '<kbd>E</kbd> – Drink');
+      else this.setPrompt(d ? `🍹 <kbd>G</kbd> sip your ${DRINKS[d.type].name.toLowerCase()} · <kbd>X</kbd> put it down on the bar` : '🍸 Press <kbd>E</kbd> for a drink');
       return;
     }
     this.setPrompt(null);
@@ -1766,7 +1901,7 @@ export class World {
 
   updateHover() {
     const seat = this.mySeat();
-    if (!seat || seat.table !== 'monopoly' || this.locked() || this.dragging || !this.mouseOverCanvas) {
+    if (!seat || seat.table !== 'monopoly' || this.locked() || this.dragging || !this.mouseOverCanvas || this.fan.open) {
       this.monopoly.highlight.visible = false;
       this.onHover(-1);
       return;

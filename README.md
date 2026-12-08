@@ -73,18 +73,38 @@ Alternatively, `ICE_SERVERS` accepts a full JSON array of RTCIceServer objects.
 
 ## Controls
 
+### The screen (immersive HUD)
+
+The screen shows the room, not panels. By default there's only a small dot in the middle, a short hint when you look at something you can use (**E – Sit**, **E – Drink**, **E – Darts**), and toasts that fade after a few seconds. Buttons appear only when you have a decision to make, and slide away again.
+
+- **Esc**: the menu (lobby code and invite link, voice, settings, help, stand up, leave). The game keeps running behind it.
+- Hold **TAB**: everything at once (who's in the lobby, your table's players and scores, your wallet and cigarettes, the chat history). Let go and it's gone.
+- **Enter**: one chat line. New messages show faintly above it for 6 seconds.
+- Hold **B**: the emote wheel. Move the mouse to pick, let go to play it (**1–6** still work).
+- A small mic shows in the corner only while you talk or while you're muted.
+- Money is in the room: cash piles in front of each Monopoly seat, chip stacks at poker, and the amount on everyone's name tag ("Eris · 1,240").
+- **Monopoly:** on your turn a small pill shows what you can do (Roll **R**, Buy **B**, Auction, End turn **E**). **P** fans your property cards out in front of you: click one to build, sell or mortgage. **T** trades. Chance and Community Chest cards flip over above the board. Rent decisions (**Y** collect / **N** let it slide) and trade offers slide in from the right; auctions get a slim strip at the top.
+- **Poker:** everything is on the table. On your turn a slim bet strip appears, with the clock as a thin line running around it. Players' actions pop up over their heads ("Raise 60"); at showdown the winning hand floats over the winner.
+- **Okey:** you look down at your rack and play on it in 3D: drag tiles to sort them, click the pile (or your left neighbour's tile) to draw, drag a tile to your discard spot on the right to throw it, or into the middle to finish. A glowing line along your rack is your clock; the indicator glows. A small icon row has Arrange runs / pairs, the rules sheet and the score sheet.
+- **Darts:** at the line, a thin power arc fills around the crosshair while you wind up, and each dart's score floats up at the board.
+- The first time you sit at each table you get a short hint; dismiss it and it won't come back.
+
+Prefer panels? **⚙️ Settings → Immersive HUD** off brings back the classic layout below. There's also a HUD opacity slider.
+
+### All keys
+
 | Where | Control |
 | --- | --- |
 | Walking | Click the view to look around. **WASD** move, **Shift** run, **Space** jump, **Esc** free the mouse, **E** sit at a nearby chair |
 | At a table | Hold **right mouse** and drag to look around, **scroll** to zoom, **V** overhead view, **Q** stand up |
-| Monopoly | **R** roll, **B** buy, **E** end turn. Hover a space to see its card |
+| Monopoly | **R** roll, **B** buy (a quick tap), **E** end turn, **P** property cards, **T** trade, **Y** / **N** collect rent or let it slide. Hover a space to see its card |
 | Poker | **F** fold, **C** check or call (while it's your turn). Type an amount in the bet box and press **Enter** to bet or raise. Min, ½ Pot, Pot and Max fill in the box |
 | Peeking | Hold **Space** to look at your cards. On a touch screen, press and hold the cards |
 | The bar | Walk up to the counter and press **E** to order. **G** sip, **X** put it down (on the bar) or throw it away |
 | Cigarettes | **E** at the machine (or the bar) to buy a pack. **C** light up, **C** again for a drag, **C C** quickly to finish it (put it out or flick it). **F** offers the player you're looking at a cigarette, a pack or a light |
 | Darts | **E** at the throw line opens the darts panel. At the line: aim with the mouse, hold **left mouse** to wind up, release to throw, hold **right mouse** to steady your hand. **WASD** steps back |
 | Okey | Drag tiles to sort your rack. Click the pile (or drag your left neighbour's tile onto the rack) to draw. Drag a tile to **Discard**, or your last tile onto 🏁 to finish. **Arrange runs** / **Arrange pairs** sort for you |
-| Anywhere | **1–6** emotes, **M** mute, **Enter** chat, **⚙️** volume and voice lines. The 🎥 button turns the dice camera on or off |
+| Anywhere | Hold **B** (or **1–6**) emotes, hold **TAB** for players and scores, **Esc** menu, **M** mute, **Enter** chat, **⚙️** volume, voice lines and HUD. The 🎥 button (classic HUD) or the Esc menu turns the dice camera on or off |
 
 If the game runs slowly on a weak laptop, add `?lowgfx=1` to the URL. This turns off shadows and antialiasing.
 
@@ -233,6 +253,9 @@ public/
   js/voiceLines.js  Voice-line recorder, playback, announcer
   js/boardLayout.js Board texture painting + space geometry
   js/hud.js         Game UI (actions, auction, trades, properties, tooltips)
+  js/immersive.js   The immersive HUD: Esc menu, hold-TAB overlay, emote wheel, fading chat, hints, labels over the room
+  js/propertyFan.js Your Monopoly property cards, fanned out in 3D in front of the camera
+  js/ui.js          Small shared HUD helpers (fade in / out)
   js/voice.js       Proximity voice (WebRTC mesh + Web Audio HRTF panners)
   js/audio.js       Shared audio system: one AudioContext, sfx / voice-over / voice channels, listener
   js/sfx.js         All synthesized sounds: footsteps, chairs, dice, chips, fireplace, character voices

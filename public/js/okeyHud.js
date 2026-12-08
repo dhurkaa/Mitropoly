@@ -1,6 +1,7 @@
 import R from '/shared/okeyRules.js';
 import * as sfx from './sfx.js';
 import { TILE_COLORS } from './okeyTable.js';
+import { isImmersive, fade } from './ui.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -23,7 +24,9 @@ export function tileHtml(id, { cls = '', drag = false, okey = null } = {}) {
  * Only your own rack ever reaches this browser.
  */
 export class OkeyHud {
-  constructor({ me, emit, toast, onRack, onStand }) {
+  constructor({ me, emit, toast, onRack, onStand, onRules, onScores }) {
+    this.onRules = onRules || (() => {});
+    this.onScores = onScores || (() => {});
     this.me = me;
     this.emit = emit;
     this.toast = toast;
@@ -37,7 +40,7 @@ export class OkeyHud {
     this.lastLogSeq = 0;
     this.received = performance.now();
     this.setup = { mode: 'classic', bet: 50 };
-    this.el = { panel: $('#okey-panel'), bar: $('#okey-bar') };
+    this.el = { panel: $('#okey-panel'), bar: $('#okey-bar'), tools: $('#okey-tools') };
     this.drag = null;
     window.addEventListener('pointermove', (e) => this.onMove(e));
     window.addEventListener('pointerup', (e) => this.onUp(e));
@@ -52,7 +55,38 @@ export class OkeyHud {
     this.active = on;
     this.el.panel.classList.toggle('hidden', !on);
     this.el.bar.classList.toggle('hidden', !on);
+    if (!on) fade(this.el.tools, false);
     if (on) this.render();
+  }
+
+  /** Immersive HUD (3D rack): move one of your tiles to [row, col] (swaps with what's there). */
+  moveTile(id, [row, col]) {
+    const from = this.find(id);
+    if (!from || !this.rows) return;
+    if (from[0] === row && from[1] === col) return;
+    const other = this.rows[row][col];
+    this.rows[row][col] = id;
+    this.rows[from[0]][from[1]] = other;
+    sfx.play('clack');
+    this.saveRack();
+    this.render();
+  }
+
+  /** What the 3D table asks for: draw / move / discard / finish. */
+  action3d(a) {
+    if (a.type === 'move') this.moveTile(a.id, a.slot);
+    else if (a.type === 'draw') {
+      if (!this.myTurn() || this.round().step !== 'draw') { this.toast(this.myTurn() ? 'You already took a tile: throw one away.' : "It's not your turn.", 'err'); return; }
+      this.drawFrom(a.from, a.slot || null);
+    } else if (a.type === 'discard') this.discard(a.id);
+    else if (a.type === 'finish') this.finish(a.id);
+  }
+
+  /** 0..1 of your turn left, or null when it isn't your turn. */
+  timerFrac() {
+    const r = this.round();
+    if (!this.active || !r || !this.myTurn()) return null;
+    return Math.max(0, r.remaining - (performance.now() - this.received)) / TURN_MS;
   }
 
   setState(state, fresh, addFeed) {
@@ -285,6 +319,9 @@ export class OkeyHud {
     const start = $('#ok-start', this.el.panel);
     if (start) start.onclick = () => this.act('start', this.setup);
     $('#ok-stand', this.el.panel).onclick = () => this.onStand();
+    // Immersive HUD: the panel only comes up as a small card when there's a game to set up.
+    this.el.panel.classList.toggle('setup-mode', canSetUp);
+    this.renderTools(s);
 
     // ---- rack bar ----
     const bar = this.el.bar;
@@ -348,6 +385,44 @@ export class OkeyHud {
       };
     });
     this.tick();
+  }
+
+  /** Immersive HUD: a small icon row at the edge of the rack, plus what to do right now. */
+  renderTools(s) {
+    const el = this.el.tools;
+    if (!isImmersive() || !this.active) { fade(el, false); return; }
+    const r = s.round;
+    const playing = s.phase === 'playing';
+    const mine = r && r.rack;
+    let status = '';
+    if (!r) status = s.phase === 'idle' || s.phase === 'over' ? '' : 'Waiting…';
+    else if (!mine) status = r.result ? this.resultText(r.result, s) : playing ? 'Watching this round. You play from the next one.' : '';
+    else if (!playing) status = r.result ? this.resultText(r.result, s) : '';
+    else if (this.myTurn()) status = r.step === 'draw' ? "<b>Your turn:</b> click the pile, or your left neighbour's tile" : '<b>Throw a tile:</b> drag it to your discard spot (right) · into the middle to finish';
+    else status = `Waiting for <b>${esc(s.seats[r.turn] ? s.seats[r.turn].name : '')}</b>…`;
+    const key = JSON.stringify([status, Boolean(mine), Boolean(r && r.canShow), this.myTurn()]);
+    if (key !== this.toolsKey) {
+      this.toolsKey = key;
+      el.innerHTML = `<div class="ot-status ${this.myTurn() ? 'mine' : ''}">${status}</div>
+        <div class="ot-btns">
+          ${mine ? '<button class="ot-btn" data-t="runs" title="Arrange runs">🔢</button><button class="ot-btn" data-t="pairs" title="Arrange pairs">👯</button>' : ''}
+          ${r && r.canShow ? '<button class="ot-btn lit" data-t="show" title="Show the indicator">👁</button>' : ''}
+          <button class="ot-btn" data-t="rules" title="Rules sheet">📜</button>
+          <button class="ot-btn" data-t="scores" title="Score sheet">📋</button>
+          <button class="ot-btn" data-t="stand" title="Stand up (Q)">🚶</button>
+        </div>`;
+      el.querySelectorAll('[data-t]').forEach((b) => {
+        b.onclick = () => {
+          const t = b.dataset.t;
+          if (t === 'runs' || t === 'pairs') this.arrange(t);
+          if (t === 'show') this.act('show');
+          if (t === 'rules') this.onRules();
+          if (t === 'scores') this.onScores();
+          if (t === 'stand') this.onStand();
+        };
+      });
+    }
+    fade(el, Boolean(status || mine || (r && r.canShow)) || s.phase !== 'idle');
   }
 
   resultText(res, s) {

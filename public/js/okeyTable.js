@@ -69,6 +69,7 @@ export class OkeyTable {
     this.myRows = null;
     this.mySeat = -1;
     this.tilt = [0, 0, 0, 0];  // winning rack tilting toward the table
+    this.draggingId = null;   // a tile of yours being dragged in 3D
     this.dirs = [0, 1, 2, 3].map((k) => { const a = Math.PI / 2 - (k * Math.PI) / 2; return new THREE.Vector3(Math.round(Math.cos(a)), 0, Math.round(Math.sin(a))); });
     this.seats = this.dirs.map((d) => ({ x: center.x + d.x * 1.0, z: center.z + d.z * 1.0, yaw: Math.atan2(d.x, d.z) }));
     this.geo = new RoundedBoxGeometry(TW, TH, TD, 2, 0.003);
@@ -169,6 +170,96 @@ export class OkeyTable {
     this.turnRing.rotation.x = -Math.PI / 2;
     this.turnRing.visible = false;
     r.add(this.turnRing);
+    // Your turn timer: a thin glowing line along the front of your rack (moved to your rack in render).
+    this.timerLine = new THREE.Mesh(new THREE.BoxGeometry(ROW * (TW + 0.002) + 0.03, 0.003, 0.004), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.9, 0.5), toneMapped: false, transparent: true, opacity: 0.95 }));
+    this.timerLine.visible = false;
+    // The okey of the round: a soft glow around the indicator tile.
+    this.glow = new THREE.Mesh(new THREE.PlaneGeometry(TW * 1.9, TH * 1.6), new THREE.MeshBasicMaterial({
+      map: TX.canvasTex(64, 64, (g, w, h) => {
+        const grad = g.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2);
+        grad.addColorStop(0, 'rgba(255,215,90,1)'); grad.addColorStop(0.55, 'rgba(255,190,60,0.55)'); grad.addColorStop(1, 'rgba(255,170,40,0)');
+        g.fillStyle = grad; g.fillRect(0, 0, w, h);
+      }),
+      color: new THREE.Color(1.6, 1.4, 0.8), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+    }));
+    this.glow.visible = false;
+    r.add(this.glow);
+    this.hoverMark = new THREE.Mesh(new THREE.PlaneGeometry(TW + 0.004, TH + 0.004), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.8, 1.5, 0.4), transparent: true, opacity: 0.45, depthWrite: false, toneMapped: false }));
+    this.hoverMark.visible = false;
+    r.add(this.hoverMark);
+  }
+
+  // ---------------- clicking and dragging tiles in 3D ----------------
+  /** Meshes of the tiles on your own rack (for raycasting). */
+  myTileMeshes() {
+    if (this.mySeat < 0) return [];
+    const holder = this.racks[this.mySeat].holder;
+    return [...this.tiles.values()].filter((m) => m.parent === holder);
+  }
+
+  /** Where a ray meets the table / rack height, in table (root) coordinates. */
+  pointOnTable(ray, y = OKEY_TOP + 0.03) {
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(this.root.position.y + y));
+    const hit = new THREE.Vector3();
+    if (!ray.intersectPlane(plane, hit)) return null;
+    return this.root.worldToLocal(hit);
+  }
+
+  /** The rack slot [row, col] under a table point, or null when it isn't over your rack. */
+  slotAt(local) {
+    if (this.mySeat < 0 || !local) return null;
+    const rack = this.racks[this.mySeat].g;
+    const p = rack.worldToLocal(this.root.localToWorld(local.clone()));
+    const span = (ROW * (TW + 0.002)) / 2 + 0.03;
+    if (Math.abs(p.x) > span || p.z < -0.09 || p.z > 0.1) return null;
+    const col = THREE.MathUtils.clamp(Math.round(p.x / (TW + 0.002) + (ROW - 1) / 2), 0, ROW - 1);
+    return [p.z < -0.007 ? 0 : 1, col];
+  }
+
+  /** 'pile' | 'left' | 'discard' | 'finish' | null for a point on the table (root coordinates). */
+  zoneAt(local, leftSeat) {
+    if (!local || this.mySeat < 0) return null;
+    const flat = (v) => Math.hypot(local.x - v.x, local.z - v.z);
+    if (flat(this.discardSpot(this.mySeat)) < 0.1) return 'discard';
+    if (leftSeat >= 0 && leftSeat !== this.mySeat && flat(this.discardSpot(leftSeat)) < 0.1) return 'left';
+    if (Math.hypot(local.x, local.z) < 0.17) return 'middle';
+    return null;
+  }
+
+  /** Highlight a slot of your rack (or hide the mark with null). */
+  markSlot(slot) {
+    if (!slot || this.mySeat < 0) { this.hoverMark.visible = false; return; }
+    const spot = this.tileOnRack(this.mySeat, slot[0], slot[1], true);
+    const local = spot.pos.clone().add(new THREE.Vector3(0, 0, TD / 2 + 0.001).applyQuaternion(spot.quat));
+    this.hoverMark.position.copy(this.root.worldToLocal(spot.parent.localToWorld(local)));
+    const rootQ = this.root.getWorldQuaternion(new THREE.Quaternion()).invert();
+    this.hoverMark.quaternion.copy(rootQ.multiply(spot.parent.getWorldQuaternion(new THREE.Quaternion())).multiply(spot.quat));
+    this.hoverMark.visible = true;
+  }
+
+  /** Lift a tile you're dragging so it follows the pointer over the table. */
+  dragTile(id, local) {
+    const m = this.tiles.get(id);
+    if (!m || !local) return;
+    if (m.parent !== this.root) this.root.attach(m);
+    this.tweens = this.tweens.filter((t) => t.obj !== m);
+    m.position.set(local.x, OKEY_TOP + 0.06, local.z);
+    const k = Math.max(0, this.mySeat);
+    m.quaternion.setFromEuler(new THREE.Euler(-1.1, this.seats[k].yaw, 0, 'YXZ'));
+  }
+
+  /** Turn timer along the front of your rack: frac 0..1, or null to hide it. */
+  setTimer(frac) {
+    const on = frac !== null && frac !== undefined && this.mySeat >= 0;
+    if (on && this.timerLine.parent !== this.racks[this.mySeat].g) {
+      this.racks[this.mySeat].g.add(this.timerLine);
+      this.timerLine.position.set(0, 0.024, 0.058);
+    }
+    this.timerLine.visible = on;
+    if (on) {
+      this.timerLine.scale.x = Math.max(0.001, frac);
+      this.timerLine.material.color.setRGB(frac < 0.25 ? 2.6 : 2.4, frac < 0.25 ? 0.7 : 1.9, frac < 0.25 ? 0.4 : 0.5);
+    }
   }
 
   collider() {
@@ -327,6 +418,7 @@ export class OkeyTable {
           rows.forEach((list, row) => list.forEach((id, i) => {
             if (id === null || id === undefined || !onRack.has(id)) return;
             const m = use(id);
+            if (id === this.draggingId) return; // following the pointer
             const spot = this.tileOnRack(k, row, i, true);
             if (!m.parent) {
               const from = source.get('mine') === 'left' ? null : this.pileWorld();
@@ -412,6 +504,14 @@ export class OkeyTable {
     if (this.turnRing.visible) {
       const sc = 1 + Math.sin(now * 0.006) * 0.08;
       this.turnRing.scale.set(sc, sc, sc);
+    }
+    const r = this.state && this.state.round;
+    const ind = r && this.tiles.get(r.indicator);
+    this.glow.visible = Boolean(ind && ind.parent === this.root);
+    if (this.glow.visible) {
+      this.glow.quaternion.copy(ind.quaternion);
+      this.glow.position.copy(ind.position).add(new THREE.Vector3(0, 0, -TD / 2 + 0.0015).applyQuaternion(ind.quaternion));
+      this.glow.material.opacity = 0.6 + Math.sin(now * 0.004) * 0.25;
     }
   }
 

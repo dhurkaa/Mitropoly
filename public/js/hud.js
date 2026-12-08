@@ -1,4 +1,5 @@
 import * as sfx from './sfx.js';
+import { isImmersive, fade } from './ui.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -42,7 +43,14 @@ export class Hud {
       modalBox: $('#modal .modal-box'),
       view: $('#btn-view'),
       hint: $('#click-hint'),
+      decisions: $('#decision-cards'),
+      fanActions: $('#fan-actions'),
     };
+    this.onLine = null;    // (html, kind, src) => void: every feed line (the immersive HUD flashes some)
+    this.onCard3D = null;  // (event, name) => void: Chance / Community Chest drawn in 3D
+    this.onFan = null;     // (cards | null) => void: your property cards fanned out in 3D
+    this.fanOpen = false;
+    this.fanSel = -1;
 
     this.el.chatInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -81,7 +89,8 @@ export class Hud {
   }
 
   // ---------------- feed (log + chat) ----------------
-  addFeed(html, kind = 'log') {
+  addFeed(html, kind = 'log', src = null) {
+    if (this.onLine) this.onLine(html, kind, src);
     const line = document.createElement('div');
     line.className = `feed-line ${kind}`;
     line.innerHTML = html;
@@ -205,6 +214,7 @@ export class Hud {
     this.el.auction.classList.toggle('hidden', !show || !this.game || !this.game.auction);
     this.el.trades.classList.toggle('hidden', !show);
     if (show) this.renderActions();
+    else { if (this.fanOpen) this.toggleFan(false); this.renderDecisions(); }
   }
 
   setSpeaking(set) {
@@ -218,7 +228,7 @@ export class Hud {
     this.game = game;
     this.gameReceived = performance.now();
     if (game.auction) this.auctionReceived = performance.now();
-    game.log.filter((l) => l.seq > this.lastLogSeq).forEach((l) => this.addFeed(`🎲 ${esc(l.text)}`));
+    game.log.filter((l) => l.seq > this.lastLogSeq).forEach((l) => this.addFeed(`🎲 ${esc(l.text)}`, 'log', 'monopoly'));
     if (game.log.length) this.lastLogSeq = Math.max(this.lastLogSeq, game.log[game.log.length - 1].seq);
     const here = this.atMonopoly();
     if (!initial && here) {
@@ -232,6 +242,7 @@ export class Hud {
     this.renderAuction();
     this.renderTrades();
     if (this.modalKind === 'manage') this.renderManage();
+    if (this.fanOpen) this.refreshFan();
     if (this.modalKind === 'assets') this.renderAssets(this.assetsOf);
     if (game.phase === 'over' && game.winner) this.showWinner();
   }
@@ -262,6 +273,7 @@ export class Hud {
   }
 
   showCard(ev) {
+    if (isImmersive() && this.onCard3D) { this.onCard3D(ev, this.nameOf(ev.pid)); return; }
     const chance = ev.deck === 'chance';
     const el = this.el.card;
     el.className = `card-pop ${chance ? 'chance' : 'chest'}`;
@@ -324,13 +336,15 @@ export class Hud {
     const bar = this.el.actions;
     if (!g) {
       const atM = this.room ? this.room.players.filter((p) => p.table === 'monopoly' && p.connected).length : 0;
-      bar.innerHTML = `<div class="status">🎲 You're at the Monopoly table. ${atM < 2 ? 'Waiting for at least one more player to sit down…' : `${atM} players seated.`}</div>
-        <div class="btns"><button class="btn primary" data-a="startMonopoly" ${atM < 2 ? 'disabled' : ''}>▶ Start Monopoly</button><button class="btn ghost" data-a="stand">🚶 Stand up</button></div>`;
+      bar.innerHTML = `<div class="status">🎲 ${isImmersive() ? '' : "You're at the Monopoly table. "}${atM < 2 ? 'Waiting for at least one more player to sit down…' : `${atM} players seated.`}</div>
+        <div class="btns"><button class="btn primary" data-a="startMonopoly" ${atM < 2 ? 'disabled' : ''}>▶ Start Monopoly</button><button class="btn ghost" data-a="stand">🚶 Stand up <kbd>Q</kbd></button></div>`;
       bar.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => this.handle(b.dataset.a); });
+      bar.classList.remove('idle');
+      this.renderDecisions();
       return;
     }
     const meP = this.gp(this.me);
-    if (!meP) { bar.innerHTML = '<div class="status">Spectating</div>'; return; }
+    if (!meP) { bar.innerHTML = '<div class="status">Spectating</div>'; bar.classList.add('idle'); this.renderDecisions(); return; }
     const myTurn = g.current === this.me;
     const cur = this.gp(g.current);
     const buttons = [];
@@ -391,18 +405,44 @@ export class Hud {
       buttons.push(['manage', '🏠 Properties'], ['trade', '🤝 Trade']);
     }
 
+    // Immersive HUD: a compact pill with only what you can do right now, and only when there's something to do.
+    const imm = isImmersive();
+    const decision = g.phase === 'over' || (!meP.bankrupt && (Boolean(this.myDebt()) || (myTurn && ['roll', 'buy', 'end'].includes(g.phase) && !g.debts.length)));
+    const shown = imm ? buttons.filter(([a]) => !['manage', 'trade'].includes(a) || this.myDebt()) : buttons;
+    const KEYS = { roll: 'R', buy: 'B', endTurn: 'E', collectRent: 'Y', waiveRent: 'N', manage: 'P', trade: 'T' };
     bar.innerHTML = `
       <div class="status">${status}</div>
       ${g.phase === 'rent' && g.rent ? '<div class="rent-timer"><div class="bar"></div></div>' : ''}
       <div class="me-cash">${this.dot(this.me)}${this.money(meP.cash)}</div>
-      <div class="btns">${buttons.map(([a, label, cls = '', disabled]) => `<button class="btn ${cls}" data-a="${a}" ${disabled ? 'disabled' : ''}>${label}</button>`).join('')}</div>`;
+      <div class="btns">${shown.map(([a, label, cls = '', disabled]) => `<button class="btn ${cls}" data-a="${a}" ${disabled ? 'disabled' : ''}>${label}${KEYS[a] ? ` <kbd>${KEYS[a]}</kbd>` : ''}</button>`).join('')}</div>`;
     bar.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => this.handle(b.dataset.a); });
+    bar.classList.toggle('idle', imm && !decision);
+    this.renderDecisions();
+  }
+
+  /** Immersive HUD: the rent decision slides in from the right as a small card (Y / N), then leaves. */
+  renderDecisions() {
+    const el = this.el.decisions;
+    const g = this.game;
+    const r = g && g.rent;
+    const want = Boolean(isImmersive() && this.atMonopoly() && g && g.phase === 'rent' && r && r.owner === this.me);
+    const key = want ? `${r.space}:${r.payer}:${r.amount}` : null;
+    if (key === this.decisionKey) return;
+    this.decisionKey = key;
+    if (!want) { const c = el.querySelector('.d-card'); if (c) { c.classList.add('out'); setTimeout(() => c.remove(), 350); } return; }
+    el.innerHTML = `<div class="d-card">
+      <div class="d-head">💰 <b>${esc(this.nameOf(r.payer))}</b> landed on <span class="chip-color" style="background:${this.groupColor(r.space)}"></span><b>${esc(this.label(r.space))}</b></div>
+      <div class="d-sub">Rent <b>${this.money(r.amount)}</b> · doing nothing collects</div>
+      <div class="d-btns"><button class="btn small primary" data-a="collectRent">Collect <kbd>Y</kbd></button><button class="btn small" data-a="waiveRent">Let it slide <kbd>N</kbd></button></div>
+      <div class="rent-timer"><div class="bar"></div></div></div>`;
+    el.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => this.handle(b.dataset.a); });
+    this.tickRent();
   }
 
   handle(a) {
     sfx.play('click');
     switch (a) {
-      case 'manage': return this.openManage();
+      case 'manage': return isImmersive() ? this.toggleFan() : this.openManage();
       case 'collectRent': return this.act('rent', { collect: true });
       case 'waiveRent': return this.act('rent', { collect: false });
       case 'trade': return this.openTrade();
@@ -418,11 +458,85 @@ export class Hud {
   /** Keyboard shortcuts for the primary action. */
   hotkey(code) {
     if (!this.game || this.modalKind) return false;
-    const btn = (name) => this.el.actions.querySelector(`[data-a="${name}"]:not([disabled])`);
-    const map = { KeyR: 'roll', KeyE: 'endTurn', KeyB: 'buy' };
+    const btn = (name) => this.el.actions.querySelector(`[data-a="${name}"]:not([disabled])`) || this.el.decisions.querySelector(`[data-a="${name}"]:not([disabled])`);
+    const map = { KeyR: 'roll', KeyE: 'endTurn', KeyB: 'buy', KeyY: 'collectRent', KeyN: 'waiveRent' };
     const b = map[code] && btn(map[code]);
     if (b) { b.click(); return true; }
+    const meP = this.gp(this.me);
+    if (code === 'KeyP' && meP) { this.handle('manage'); return true; }
+    if (code === 'KeyT' && meP && !meP.bankrupt && this.game.phase !== 'over') { this.handle('trade'); return true; }
     return false;
+  }
+
+  // ---------------- property cards in 3D (P) ----------------
+  toggleFan(on = !this.fanOpen) {
+    if (on && !this.gp(this.me)) return;
+    if (on) {
+      const owned = this.game.props.some((x) => x && x.owner === this.me);
+      if (!owned) { this.toast("🏠 You don't own any properties yet."); return; }
+    }
+    this.fanOpen = on;
+    this.fanSel = -1;
+    if (on) this.refreshFan(); else if (this.onFan) this.onFan(null);
+    this.renderFanActions();
+  }
+
+  refreshFan() {
+    const g = this.game;
+    if (!g || !this.atMonopoly() || !this.gp(this.me)) { this.toggleFan(false); return; }
+    const owned = g.props.map((x, i) => (x && x.owner === this.me ? i : -1)).filter((i) => i >= 0);
+    if (!owned.length) { this.toggleFan(false); return; }
+    const order = Object.keys(this.board.groups);
+    owned.sort((a, b) => order.indexOf(this.space(a).group) - order.indexOf(this.space(b).group) || a - b);
+    const cards = owned.map((i) => {
+      const s = this.space(i);
+      const p = g.props[i];
+      const rent = this.rentNow(i);
+      const info = this.board.groups[s.group] || {};
+      const lines = s.type === 'street'
+        ? [`House ${this.money(info.houseCost)}`, `Mortgage ${this.money(s.price / 2)}`]
+        : [s.type === 'station' ? 'Station' : 'Utility', `Mortgage ${this.money(s.price / 2)}`];
+      return { space: i, name: s.name, color: this.groupColor(i), kind: s.type === 'street' ? 'TITLE DEED' : s.type.toUpperCase(), rent: typeof rent === 'number' ? this.money(rent) : rent, houses: p.houses, mortgaged: p.mortgaged, lines };
+    });
+    if (this.onFan) this.onFan(cards);
+    this.renderFanActions();
+  }
+
+  /** A card was clicked (or -1: clicked beside the cards). */
+  fanSelect(i) {
+    this.fanSel = i === this.fanSel ? -1 : i;
+    sfx.play('card');
+    this.renderFanActions();
+    return this.fanSel;
+  }
+
+  /** What you can do with the picked card: build, sell, mortgage, unmortgage. */
+  renderFanActions() {
+    const el = this.el.fanActions;
+    const g = this.game;
+    if (!this.fanOpen || !g) { fade(el, false); return; }
+    const i = this.fanSel;
+    const meP = this.gp(this.me);
+    if (i < 0 || !g.props[i] || g.props[i].owner !== this.me) {
+      el.innerHTML = `<div class="fa-hint">Click a card · cash <b>${this.money(meP ? meP.cash : 0)}</b> · <kbd>P</kbd> or <kbd>Esc</kbd> to put them away</div>`;
+      fade(el, true);
+      return;
+    }
+    const s = this.space(i);
+    const p = g.props[i];
+    const info = this.board.groups[s.group] || {};
+    const full = this.board.groupMembers[s.group].every((k) => g.props[k].owner === this.me);
+    const canBuild = s.type === 'street' && full && !p.mortgaged && p.houses < 5;
+    el.innerHTML = `<div class="fa-name"><span class="chip-color" style="background:${this.groupColor(i)}"></span><b>${esc(s.name)}</b> <span class="muted small">cash ${this.money(meP.cash)}</span></div>
+      <div class="fa-btns">
+        ${s.type === 'street' ? `<button class="btn tiny" data-m="build" ${canBuild ? '' : 'disabled'} title="${full ? '' : 'You need the whole colour set'}">+${p.houses === 4 ? 'Hotel' : 'House'} (−${this.money(info.houseCost)})</button>
+        <button class="btn tiny ghost" data-m="sell" ${p.houses ? '' : 'disabled'}>Sell (+${this.money(info.houseCost / 2)})</button>` : ''}
+        ${p.mortgaged
+          ? `<button class="btn tiny" data-m="unmortgage">Unmortgage (−${this.money(Math.ceil(s.price * 0.55))})</button>`
+          : `<button class="btn tiny ghost" data-m="mortgage" ${p.houses ? 'disabled' : ''}>Mortgage (+${this.money(s.price / 2)})</button>`}
+      </div>`;
+    el.querySelectorAll('[data-m]').forEach((b) => { b.onclick = () => this.act(b.dataset.m, { space: i }); });
+    fade(el, true);
   }
 
   // ---------------- auction ----------------
@@ -474,10 +588,11 @@ export class Hud {
   /** The owner's 8 seconds (counted from when the token has landed). */
   tickRent() {
     const g = this.game;
-    const bar = $('.rent-timer .bar', this.el.actions);
-    if (!g || !g.rent || !bar) return;
+    if (!g || !g.rent) return;
     const left = Math.max(0, g.rent.remaining - (performance.now() - this.gameReceived));
-    bar.style.width = `${Math.min(100, (left / (g.rent.total || 8000)) * 100)}%`;
+    [$('.rent-timer .bar', this.el.actions), $('.rent-timer .bar', this.el.decisions)].forEach((bar) => {
+      if (bar) bar.style.width = `${Math.min(100, (left / (g.rent.total || 8000)) * 100)}%`;
+    });
   }
 
   tickAuction() {
@@ -739,6 +854,7 @@ export class Hud {
   }
 
   resetGame() {
+    if (this.fanOpen) this.toggleFan(false);
     this.game = null;
     this.winnerShown = false;
     this.lastLogSeq = 0;
@@ -755,12 +871,14 @@ export class Hud {
         <h4>Walking around</h4>
         <p>Click the 3D view to look around. <kbd>W A S D</kbd> move · <kbd>Shift</kbd> run · <kbd>Space</kbd> jump · <kbd>Esc</kbd> free the mouse.</p>
         <p>Walk up to a chair and press <kbd>E</kbd> to sit. <kbd>Q</kbd> stands you up again.</p>
+        <h4>The screen</h4>
+        <p>The HUD stays out of the way: a dot in the middle, a short hint when you look at something you can use (<kbd>E</kbd> – Sit), and buttons only when you have a decision to make. <kbd>Esc</kbd> opens the menu (invite code, voice, settings, stand up, leave); the game keeps running behind it. Hold <kbd>TAB</kbd> for everything: players, your table's scores and money, your wallet and the chat history. <kbd>Enter</kbd> opens the chat line. Prefer the old panels? ⚙️ Settings → Immersive HUD off (and a HUD opacity slider).</p>
         <h4>Emotes</h4>
-        <p><kbd>1</kbd> wave · <kbd>2</kbd> dance · <kbd>3</kbd> laugh · <kbd>4</kbd> facepalm · <kbd>5</kbd> cheer · <kbd>6</kbd> clap. Characters also react by themselves when they buy, pay big rent, go to jail or win a pot.</p>
+        <p>Hold <kbd>B</kbd> for the emote wheel: move the mouse to pick, let go to play it. Or <kbd>1</kbd> wave · <kbd>2</kbd> dance · <kbd>3</kbd> laugh · <kbd>4</kbd> facepalm · <kbd>5</kbd> cheer · <kbd>6</kbd> clap. Characters also react by themselves when they buy, pay big rent, go to jail or win a pot.</p>
         <h4>At a table</h4>
         <p>Hold <kbd>right mouse</kbd> and drag to look around · <kbd>scroll</kbd> to zoom · <kbd>V</kbd> overhead view.</p>
         <p>When anyone rolls the dice, the camera swings over the board so you can watch where the token lands (switch off with 🎥 at the top).</p>
-        <p>Monopoly: <kbd>R</kbd> roll · <kbd>B</kbd> buy · <kbd>E</kbd> end turn. Hover a space to see its card.</p>
+        <p>Monopoly: <kbd>R</kbd> roll · <kbd>B</kbd> buy (a quick tap) · <kbd>E</kbd> end turn · <kbd>P</kbd> your property cards (fanned out in front of you: click one to build, sell or mortgage) · <kbd>T</kbd> trade · <kbd>Y</kbd> / <kbd>N</kbd> collect rent or let it slide. Hover a space to see its card. Everyone's cash sits in front of their seat and on their name tag.</p>
         <p>Poker: <kbd>F</kbd> fold · <kbd>C</kbd> check / call. Type an amount in the box and press <kbd>Enter</kbd> to bet or raise (Min / ½ Pot / Pot / Max fill it in). Your cards stay face down: hold <kbd>Space</kbd> to peek. Your chips are saved and follow you to any poker table.</p>
         <p>The chalkboard next to the poker table keeps score for this lobby (also under 📋 Scoreboard). Record your own “Check / Call / Raise / All-in / Fold / Win” lines under 🎙️ My voice lines or ⚙️.</p>
         <h4>The bar &amp; cigarettes</h4>

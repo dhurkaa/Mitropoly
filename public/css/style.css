@@ -536,3 +536,213 @@ kbd { background: rgba(255,255,255,.1); border: 1px solid var(--line); border-bo
 .smoke-choice { width: 300px; }
 .smoke-choice .gift-time { animation-name: giftTime; }
 .feed-line.sys { color: #ffe9a8; font-style: italic; }
+
+/* =====================================================================
+   Immersive HUD (default): the room on screen, UI only when it's needed.
+   Everything here is scoped to body.immersive; switch it off in ⚙️ Settings
+   for the classic panels.
+   ===================================================================== */
+:root { --hud-op: 1; }
+#hud { opacity: var(--hud-op); }
+.fx { transition: opacity .25s ease, transform .25s ease; }
+.fx.fx-off { opacity: 0 !important; pointer-events: none !important; }
+
+/* things that are always hidden in immersive mode (TAB and the Esc menu have them) */
+body.immersive #topbar,
+body.immersive #wallet,
+body.immersive #click-hint,
+body.immersive #emote-bar,
+body.immersive #darts-hud,
+body.immersive #poker-banner,
+body.immersive #card-pop { display: none !important; }
+body.immersive:not(.pin-lobby) #lobby-panel { display: none !important; }
+body.immersive:not(.pin-table) #players-panel,
+body.immersive:not(.pin-table) #poker-panel { display: none !important; }
+body.immersive:not(.pin-table) #okey-panel:not(.setup-mode) { display: none !important; }
+body.immersive:not(.pin-table) #okey-panel.setup-mode .prow,
+body.immersive:not(.pin-table) #okey-panel.setup-mode #ok-stand { display: none; }
+body.immersive #okey-bar { display: none !important; }
+body.immersive #lobby-panel, body.immersive #players-panel, body.immersive #poker-panel, body.immersive #okey-panel { top: 14px; max-height: calc(100vh - 120px); }
+body.immersive #okey-panel.setup-mode { top: 50%; transform: translateY(-50%); width: 280px; }
+
+/* crosshair: a tiny dot */
+body.immersive #crosshair { width: 4px; height: 4px; margin: -2px 0 0 -2px; background: rgba(255,255,255,.8); box-shadow: 0 0 0 1px rgba(0,0,0,.4); }
+
+/* interaction hint under the crosshair: "E – Sit" */
+body.immersive #sit-prompt { top: calc(50% + 26px); padding: 5px 11px; font-size: 13px; font-weight: 600; border-radius: 999px; background: rgba(10,12,20,.55); border-color: rgba(255,255,255,.14); box-shadow: none; backdrop-filter: blur(6px); animation: hintIn .2s ease; white-space: nowrap; }
+body.immersive #sit-prompt kbd { font-size: 11px; padding: 0 5px; }
+body.immersive #sit-prompt .ph { color: var(--muted); font-weight: 500; }
+@keyframes hintIn { from { opacity: 0; transform: translateX(-50%) translateY(4px); } }
+
+/* toasts: small, top edge, fade after 2–3 s */
+body.immersive #toast { top: 14px; }
+body.immersive .toast-item { padding: 7px 13px; font-size: 13px; background: rgba(16,20,34,.72); backdrop-filter: blur(8px); border-radius: 999px; }
+
+/* chat: hidden; Enter opens one input line; new lines float above it and fade */
+body.immersive #chat { background: none; border: none; box-shadow: none; backdrop-filter: none; height: auto; width: min(420px, 60vw); pointer-events: none !important; }
+body.immersive #chat #feed { display: none; }
+body.immersive #chat-input { opacity: 0; pointer-events: none; transform: translateY(6px); transition: opacity .2s, transform .2s; background: rgba(10,12,20,.75); margin: 0; }
+body.immersive.typing #chat-input { opacity: 1; pointer-events: auto; transform: none; }
+#chat-lines { display: none; }
+body.immersive #chat-lines { display: flex; position: absolute; left: 14px; bottom: 58px; width: min(420px, 60vw); flex-direction: column; gap: 3px; pointer-events: none !important; }
+.cl-line { font-size: 13px; color: rgba(255,255,255,.88); text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 8px rgba(0,0,0,.6); animation: clIn .25s ease; transition: opacity .6s, transform .6s; }
+.cl-line.log { color: rgba(220,225,240,.62); font-size: 12px; }
+.cl-line.sys { color: #ffe9a8; font-style: italic; }
+.cl-line.out { opacity: 0; transform: translateY(-4px); }
+body.immersive.typing .cl-line { opacity: 1; }
+@keyframes clIn { from { opacity: 0; transform: translateY(5px); } }
+
+/* mic: only while talking or muted */
+#mic-ind { position: absolute; left: 14px; top: 14px; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 17px; background: rgba(47,191,113,.35); border: 1px solid rgba(47,191,113,.7); pointer-events: none !important; }
+#mic-ind.muted { background: rgba(229,72,77,.3); border-color: rgba(229,72,77,.7); }
+body:not(.immersive) #mic-ind { display: none !important; }
+
+/* first-time hints */
+#first-hint { position: absolute; left: 14px; top: 60px; max-width: 360px; display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 14px; background: rgba(16,20,34,.82); border: 1px solid rgba(255,201,64,.45); backdrop-filter: blur(10px); font-size: 13px; line-height: 1.55; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+#first-hint .fh-text { flex: 1; }
+#first-hint .btn { flex: none; }
+
+/* labels floating over the 3D room */
+#anchors { position: absolute; inset: 0; pointer-events: none !important; overflow: hidden; }
+.anchor { position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: none; transition: opacity .35s; will-change: transform; }
+.anchor.out { opacity: 0; }
+.anchor.bubble { padding: 4px 10px; border-radius: 12px; background: rgba(255,255,255,.92); color: #151515; font-weight: 700; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.35); animation: bubbleIn .25s cubic-bezier(.2,1.5,.4,1); }
+.anchor.bubble.fold { background: rgba(40,44,60,.85); color: #c9cede; }
+.anchor.bubble.win { background: linear-gradient(180deg, #ffe082, #ffc940); color: #2a1d00; font-size: 15px; padding: 6px 13px; }
+.anchor.pot { padding: 2px 9px; border-radius: 999px; background: rgba(10,12,20,.6); color: #b9f6ca; font-family: var(--display); font-size: 14px; border: 1px solid rgba(185,246,202,.25); }
+.anchor.float { font-family: var(--display); font-size: 22px; color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.9); animation: floatUp 1.8s ease-out forwards; }
+.anchor.float.bad { color: #ff8a80; }
+.anchor.float.big { color: var(--gold); font-size: 28px; }
+@keyframes bubbleIn { from { opacity: 0; margin-top: 8px; } }
+@keyframes floatUp { 0% { opacity: 0; margin-top: 10px; } 15% { opacity: 1; margin-top: 0; } 75% { opacity: 1; } 100% { opacity: 0; margin-top: -26px; } }
+
+/* ---------- Esc menu (left edge; the game keeps running) ---------- */
+#esc-menu { position: absolute; left: 14px; top: 14px; bottom: 14px; width: 290px; display: flex; flex-direction: column; gap: 12px; padding: 18px; z-index: 15;
+  background: rgba(14,17,30,.9); border: 1px solid var(--line); border-radius: 18px; backdrop-filter: blur(14px); box-shadow: 0 20px 60px rgba(0,0,0,.5); overflow: auto; }
+#esc-menu:not(.fx-off) { animation: menuIn .25s ease; }
+#esc-menu.fx-off { transform: translateX(-16px); }
+@keyframes menuIn { from { opacity: 0; transform: translateX(-16px); } }
+.em-title { font-family: var(--display); font-size: 21px; }
+.em-code { margin-top: 6px; width: 100%; text-align: left; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.05); cursor: pointer; }
+.em-code b { color: var(--gold); letter-spacing: 2px; font-family: var(--display); }
+.em-list { display: flex; flex-direction: column; gap: 4px; }
+.em-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 10px; border: 1px solid transparent; background: rgba(255,255,255,.04); cursor: pointer; font-weight: 600; text-align: left; }
+.em-item:hover { background: rgba(255,255,255,.1); border-color: var(--line); }
+.em-item.primary { background: linear-gradient(180deg, #ffd45e, #f2b31b); color: #1d1600; }
+.em-item.primary kbd { background: rgba(0,0,0,.12); }
+.em-item.on { border-color: rgba(47,191,113,.6); }
+.em-item.danger { color: #ffb3b5; margin-top: 6px; }
+.em-foot { margin: auto 0 0; font-size: 12px; color: var(--muted); }
+
+/* ---------- hold TAB: everything ---------- */
+#tab-overlay { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(1180px, calc(100vw - 40px)); max-height: calc(100vh - 60px); overflow: auto; z-index: 14; padding: 18px;
+  background: rgba(12,15,26,.9); border: 1px solid var(--line); border-radius: 20px; backdrop-filter: blur(14px); box-shadow: 0 30px 80px rgba(0,0,0,.55); pointer-events: none !important; }
+#tab-overlay.fx-off { transform: translate(-50%, -48%); }
+.tb-grid { display: grid; grid-template-columns: 1fr 1.5fr 1fr; gap: 16px; }
+.tb-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.tb-col section h4 { margin: 0 0 8px; font-family: var(--display); font-weight: 600; font-size: 16px; }
+.tb-col section h4 .muted { font-family: var(--font); font-size: 12px; font-weight: 500; }
+.tb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.tb-list li { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 8px; background: rgba(255,255,255,.04); }
+.tb-list li.off { opacity: .45; }
+.tb-list .pname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-stats { display: flex; flex-direction: column; gap: 5px; }
+.tb-stats div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 9px; border-radius: 8px; background: rgba(255,255,255,.04); }
+.tb-stats b { font-family: var(--display); color: #b9f6ca; }
+.tb-feed { max-height: 52vh; overflow: hidden; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.tb-okey { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--muted); }
+.tb-foot { margin-top: 12px; text-align: center; font-size: 12px; color: var(--muted); }
+#tab-overlay .score-table { margin-top: 0; }
+#tab-overlay .score-table tr.turn td { background: rgba(255,201,64,.1); }
+#tab-overlay .score-table tr.out td { opacity: .45; }
+@media (max-width: 1000px) { .tb-grid { grid-template-columns: 1fr 1fr; } .tb-col:last-child { grid-column: 1 / -1; } }
+
+/* ---------- emote wheel (hold B) ---------- */
+#emote-wheel { position: absolute; left: 50%; top: 50%; width: 300px; height: 300px; margin: -150px 0 0 -150px; border-radius: 50%; z-index: 13; pointer-events: none !important;
+  background: radial-gradient(circle, rgba(12,15,26,.35) 0 22%, rgba(12,15,26,.78) 23% 70%, rgba(12,15,26,0) 71%); }
+#emote-wheel.fx-off { transform: scale(.85); }
+.ew-item { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px; border-radius: 14px; transition: transform .12s, background .12s; }
+.ew-item span { font-size: 30px; line-height: 1; }
+.ew-item small { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.ew-item small kbd { font-size: 9px; padding: 0 3px; }
+.ew-item.on { background: rgba(255,201,64,.22); transform: translate(-50%, -50%) scale(1.18); }
+.ew-item.on small { color: var(--text); }
+.ew-center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; font-size: 12px; color: var(--muted); }
+
+/* ---------- Monopoly: the action pill, only on your turn ---------- */
+body.immersive #action-bar { bottom: 18px; min-width: 0; max-width: min(760px, calc(100vw - 40px)); left: 50%; right: auto; transform: translateX(-50%); padding: 7px 8px 7px 16px; border-radius: 999px;
+  grid-template-columns: auto auto; grid-template-areas: 'status btns'; align-items: center; gap: 6px 14px; transition: opacity .25s, transform .25s; background: rgba(16,20,34,.8); }
+body.immersive #action-bar.idle { opacity: 0; transform: translateX(-50%) translateY(18px); pointer-events: none !important; }
+body.immersive #action-bar .me-cash, body.immersive #action-bar .rent-timer { display: none; }
+body.immersive #action-bar .status { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 360px; }
+body.immersive #action-bar .btns { flex-wrap: nowrap; gap: 6px; }
+body.immersive #action-bar .btn { padding: 7px 13px; border-radius: 999px; font-size: 13px; }
+#action-bar .btn kbd, #decision-cards .btn kbd, #poker-bar .btn kbd { font-size: 10px; padding: 0 4px; margin-left: 2px; }
+.btn.primary kbd { background: rgba(0,0,0,.12); border-color: rgba(0,0,0,.2); }
+
+/* auction: a slim strip at the top, only during an auction */
+body.immersive #auction-panel { top: 12px; width: min(720px, calc(100vw - 40px)); padding: 6px 12px; display: grid; grid-template-columns: auto auto 1fr auto; grid-template-areas: 'head name bid ctl' 'timer timer timer timer' 'status status status status'; align-items: center; gap: 4px 12px; text-align: left; border-radius: 16px; }
+body.immersive #auction-panel .auc-head { grid-area: head; margin: 0; padding: 3px 9px; border-radius: 8px; font-size: 12px; }
+body.immersive #auction-panel .auc-name { grid-area: name; font-size: 16px; }
+body.immersive #auction-panel > .muted.small { display: none; }
+body.immersive #auction-panel .auc-bid { grid-area: bid; margin: 0; font-size: 13px; }
+body.immersive #auction-panel .auc-timer { grid-area: timer; margin: 0; height: 3px; }
+body.immersive #auction-panel .auc-controls { grid-area: ctl; flex-direction: row; gap: 6px; }
+body.immersive #auction-panel .auc-controls input { width: 80px; }
+body.immersive #auction-panel .auc-status { grid-area: status; margin: 0; }
+
+/* rent decision and trade offers: small cards that slide in from the right */
+#decision-cards { position: absolute; right: 14px; top: 38%; display: flex; flex-direction: column; gap: 8px; z-index: 8; }
+.d-card { width: 300px; padding: 12px 14px; border-radius: 14px; background: rgba(16,20,34,.9); border: 1px solid rgba(255,201,64,.55); box-shadow: 0 10px 30px rgba(0,0,0,.45); animation: slideFromRight .3s cubic-bezier(.2,1.2,.4,1); transition: opacity .3s, transform .3s; }
+.d-card.out { opacity: 0; transform: translateX(30px); }
+.d-head { font-size: 14px; }
+.d-sub { font-size: 12.5px; color: var(--muted); margin: 4px 0 8px; }
+.d-btns { display: flex; gap: 8px; margin-bottom: 8px; }
+@keyframes slideFromRight { from { opacity: 0; transform: translateX(40px); } }
+body.immersive #trade-offers { left: auto; right: 14px; transform: none; top: 56%; bottom: auto; width: 320px; }
+body.immersive .trade-offer { animation: slideFromRight .3s cubic-bezier(.2,1.2,.4,1); background: rgba(16,20,34,.9); }
+
+/* property cards in 3D: what you can do with the one you picked */
+#fan-actions { position: absolute; left: 50%; bottom: 46%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 14px;
+  background: rgba(16,20,34,.85); border: 1px solid var(--line); backdrop-filter: blur(10px); z-index: 9; }
+#fan-actions.fx-off { transform: translateX(-50%) translateY(10px); }
+.fa-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.fa-hint { font-size: 12.5px; color: var(--muted); }
+
+/* ---------- Poker: the bet strip, only on your turn ---------- */
+body.immersive #poker-bar { bottom: 18px; min-width: 0; max-width: calc(100vw - 40px); left: 50%; right: auto; transform: translateX(-50%); grid-template-columns: auto auto; gap: 12px; padding: 9px 14px; border-radius: 18px;
+  background: rgba(16,20,34,.82); animation: none; transition: opacity .25s, transform .3s; }
+body.immersive #poker-bar.idle { opacity: 0; transform: translateX(-50%) translateY(24px); pointer-events: none !important; }
+body.immersive #poker-bar .p-cards, body.immersive #poker-bar .p-board, body.immersive #poker-bar .p-pot, body.immersive #poker-bar .me-cash, body.immersive #poker-bar .p-timer { display: none; }
+body.immersive #poker-bar .p-mid { min-width: 0; align-items: flex-start; }
+body.immersive #poker-bar .status { font-size: 13px; white-space: nowrap; }
+body.immersive #poker-bar .p-controls { grid-column: auto; justify-content: flex-start; flex-wrap: nowrap; }
+.strip-timer { display: none; }
+body.immersive .strip-timer { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.strip-timer rect { fill: none; stroke: var(--gold); stroke-width: 2.5; stroke-dasharray: 100; stroke-dashoffset: 100; filter: drop-shadow(0 0 4px rgba(255,201,64,.8)); transition: stroke-dashoffset .2s linear; }
+.strip-timer rect.low { stroke: #ff6b6b; filter: drop-shadow(0 0 5px rgba(255,80,80,.9)); }
+
+/* ---------- Okey: icon row at the edge of the rack ---------- */
+#okey-tools { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 14px; border-radius: 999px; background: rgba(16,20,34,.72); border: 1px solid var(--line); backdrop-filter: blur(8px); z-index: 4; }
+#okey-tools.fx-off { transform: translateX(-50%) translateY(12px); }
+.ot-status { font-size: 13px; white-space: nowrap; }
+.ot-status.mine { color: var(--gold); }
+.ot-status.mine b { color: #fff; }
+.ot-btns { display: flex; gap: 4px; }
+.ot-btn { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: rgba(255,255,255,.06); cursor: pointer; font-size: 16px; transition: transform .12s, background .12s; }
+.ot-btn:hover { background: rgba(255,255,255,.16); transform: translateY(-2px); }
+.ot-btn.lit { border-color: var(--gold); box-shadow: 0 0 12px rgba(255,201,64,.6); }
+body:not(.immersive) #okey-tools { display: none !important; }
+
+/* ---------- Darts: a thin power arc around the crosshair ---------- */
+#dart-arc { position: absolute; left: 50%; top: 50%; width: 84px; height: 84px; margin: -42px 0 0 -42px; pointer-events: none !important; }
+#dart-arc svg { width: 100%; height: 100%; transform: rotate(-90deg) scaleY(-1); }
+#dart-arc path { fill: none; stroke-width: 2.6; stroke-linecap: round; }
+#dart-arc .da-track { stroke: rgba(255,255,255,.18); }
+#dart-arc .da-fill { stroke: var(--gold); stroke-dasharray: 100; stroke-dashoffset: 100; filter: drop-shadow(0 0 3px rgba(255,201,64,.8)); }
+#dart-arc .da-steady { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 8px; font-size: 11px; color: rgba(255,255,255,.75); white-space: nowrap; text-shadow: 0 1px 3px #000; }
+body.immersive #dart-meter { display: none !important; }
+body:not(.immersive) #dart-arc { display: none !important; }
+
+/* panels pinned from the Esc menu fade in too */
+body.immersive.pin-lobby #lobby-panel, body.immersive.pin-table .panel { animation: fadeIn .25s ease; }
