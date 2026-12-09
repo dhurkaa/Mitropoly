@@ -9,7 +9,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
  * anything with text inputs (trade) is built once per open so typing isn't clobbered.
  */
 export class Hud {
-  constructor({ board, me, act, emit, onEditCharacter, onLeave, onSitAny, onGift, onDarts, onHouseRules }) {
+  constructor({ board, me, act, emit, onEditCharacter, onLeave, onSitAny, onGift, onDarts, onHouseRules, onChangeBoard }) {
     this.board = board;
     this.me = me;
     this.act = act;
@@ -20,6 +20,7 @@ export class Hud {
     this.onGift = onGift || (() => {});
     this.onDarts = onDarts || (() => {});
     this.onHouseRules = onHouseRules || (() => {});
+    this.onChangeBoard = onChangeBoard || (() => {});
     this.room = null;
     this.game = null;
     this.speaking = new Set();
@@ -144,7 +145,7 @@ export class Hud {
       <div class="tables">
         <div class="tcard m">
           <div class="tt">🎲 Monopoly <span class="muted small">${atM}/8 seated</span></div>
-          <div class="muted small">${room.monopolyStarted ? 'Game in progress' : `Start money ${this.money(S.startingCash)} · GO +${S.goSalary || 200}`}</div>
+          <div class="muted small">${room.monopolyStarted ? 'Game in progress' : `Start money ${this.money(S.startingCash)} · GO +${S.goSalary || this.board.goSalary || 200}`} · board: ${esc(this.board.name || this.board.title)} <button class="linkish" data-board-pick>change</button></div>
           ${me && me.table === 'monopoly'
             ? (room.monopolyStarted ? '' : `<button class="btn small primary" id="lp-start" ${atM < 2 ? 'disabled' : ''}>▶ Start Monopoly${atM < 2 ? ' (need 2)' : ` (${atM})`}</button>`)
             : (room.monopolyStarted ? '' : '<button class="btn small" data-sit="monopoly">Take a seat</button>')}
@@ -181,6 +182,7 @@ export class Hud {
     this.el.lobby.querySelectorAll('[data-darts]').forEach((b) => { b.onclick = () => this.onDarts(); });
     const rules = $('#btn-rules', this.el.lobby);
     if (rules) rules.onclick = () => this.onHouseRules();
+    this.el.lobby.querySelectorAll('[data-board-pick]').forEach((b) => { b.onclick = () => this.onChangeBoard(); });
     this.el.lobby.querySelectorAll('[data-kick]').forEach((b) => {
       b.onclick = () => this.confirm(`Remove ${esc(this.nameOf(b.dataset.kick))}?`, 'They will be removed from the lobby.', () => this.emit('kick', { id: b.dataset.kick }, (res) => !res.ok && this.toast(esc(res.error), 'err')));
     });
@@ -337,7 +339,7 @@ export class Hud {
     if (!g) {
       const atM = this.room ? this.room.players.filter((p) => p.table === 'monopoly' && p.connected).length : 0;
       bar.innerHTML = `<div class="status">🎲 ${isImmersive() ? '' : "You're at the Monopoly table. "}${atM < 2 ? 'Waiting for at least one more player to sit down…' : `${atM} players seated.`}</div>
-        <div class="btns"><button class="btn primary" data-a="startMonopoly" ${atM < 2 ? 'disabled' : ''}>▶ Start Monopoly</button><button class="btn ghost" data-a="stand">🚶 Stand up <kbd>Q</kbd></button></div>`;
+        <div class="btns"><button class="btn primary" data-a="startMonopoly" ${atM < 2 ? 'disabled' : ''}>▶ Start Monopoly</button><button class="btn ghost" data-a="board" title="Change board">🎨 ${esc(this.board.name || 'Board')}</button><button class="btn ghost" data-a="stand">🚶 Stand up <kbd>Q</kbd></button></div>`;
       bar.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => this.handle(b.dataset.a); });
       bar.classList.remove('idle');
       this.renderDecisions();
@@ -448,6 +450,7 @@ export class Hud {
       case 'trade': return this.openTrade();
       case 'restart': return this.emit('resetMonopoly', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
       case 'startMonopoly': return this.emit('startMonopoly', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
+      case 'board': return this.onChangeBoard();
       case 'stand': return this.emit('stand', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
       case 'bankrupt':
         return this.confirm('Declare bankruptcy?', 'You will be out of the game and your assets go to your creditor.', () => this.act('bankrupt'));
@@ -494,8 +497,8 @@ export class Hud {
       const rent = this.rentNow(i);
       const info = this.board.groups[s.group] || {};
       const lines = s.type === 'street'
-        ? [`House ${this.money(info.houseCost)}`, `Mortgage ${this.money(s.price / 2)}`]
-        : [s.type === 'station' ? 'Station' : 'Utility', `Mortgage ${this.money(s.price / 2)}`];
+        ? [`House ${this.money(info.houseCost)}`, `Mortgage ${this.money(Math.floor(s.price / 2))}`]
+        : [s.type === 'station' ? 'Station' : 'Utility', `Mortgage ${this.money(Math.floor(s.price / 2))}`];
       return { space: i, name: s.name, color: this.groupColor(i), kind: s.type === 'street' ? 'TITLE DEED' : s.type.toUpperCase(), rent: typeof rent === 'number' ? this.money(rent) : rent, houses: p.houses, mortgaged: p.mortgaged, lines };
     });
     if (this.onFan) this.onFan(cards);
@@ -530,10 +533,10 @@ export class Hud {
     el.innerHTML = `<div class="fa-name"><span class="chip-color" style="background:${this.groupColor(i)}"></span><b>${esc(s.name)}</b> <span class="muted small">cash ${this.money(meP.cash)}</span></div>
       <div class="fa-btns">
         ${s.type === 'street' ? `<button class="btn tiny" data-m="build" ${canBuild ? '' : 'disabled'} title="${full ? '' : 'You need the whole colour set'}">+${p.houses === 4 ? 'Hotel' : 'House'} (−${this.money(info.houseCost)})</button>
-        <button class="btn tiny ghost" data-m="sell" ${p.houses ? '' : 'disabled'}>Sell (+${this.money(info.houseCost / 2)})</button>` : ''}
+        <button class="btn tiny ghost" data-m="sell" ${p.houses ? '' : 'disabled'}>Sell (+${this.money(Math.floor(info.houseCost / 2))})</button>` : ''}
         ${p.mortgaged
           ? `<button class="btn tiny" data-m="unmortgage">Unmortgage (−${this.money(Math.ceil(s.price * 0.55))})</button>`
-          : `<button class="btn tiny ghost" data-m="mortgage" ${p.houses ? 'disabled' : ''}>Mortgage (+${this.money(s.price / 2)})</button>`}
+          : `<button class="btn tiny ghost" data-m="mortgage" ${p.houses ? 'disabled' : ''}>Mortgage (+${this.money(Math.floor(s.price / 2))})</button>`}
       </div>`;
     el.querySelectorAll('[data-m]').forEach((b) => { b.onclick = () => this.act(b.dataset.m, { space: i }); });
     fade(el, true);
@@ -718,10 +721,10 @@ export class Hud {
             <div class="m-rent muted small">Rent: ${typeof this.rentNow(i) === 'number' ? this.money(this.rentNow(i)) : this.rentNow(i)}</div>
             <div class="m-btns">
               ${s.type === 'street' ? `<button class="btn tiny" data-m="build" data-i="${i}" ${canBuild ? '' : 'disabled'}>+${p.houses === 4 ? 'Hotel' : 'House'}</button>
-              <button class="btn tiny ghost" data-m="sell" data-i="${i}" ${p.houses ? '' : 'disabled'}>Sell (+${this.money(info.houseCost / 2)})</button>` : ''}
+              <button class="btn tiny ghost" data-m="sell" data-i="${i}" ${p.houses ? '' : 'disabled'}>Sell (+${this.money(Math.floor(info.houseCost / 2))})</button>` : ''}
               ${p.mortgaged
                 ? `<button class="btn tiny" data-m="unmortgage" data-i="${i}">Unmortgage (−${this.money(Math.ceil(s.price * 0.55))})</button>`
-                : `<button class="btn tiny ghost" data-m="mortgage" data-i="${i}" ${p.houses ? 'disabled' : ''}>Mortgage (+${this.money(s.price / 2)})</button>`}
+                : `<button class="btn tiny ghost" data-m="mortgage" data-i="${i}" ${p.houses ? 'disabled' : ''}>Mortgage (+${this.money(Math.floor(s.price / 2))})</button>`}
             </div>
           </div>`;
         }).join('')}
@@ -789,13 +792,13 @@ export class Hud {
         <tr><td>With colour set</td><td>${C(s.rent[0] * 2)}</td></tr>
         ${[1, 2, 3, 4].map((h) => `<tr><td>With ${h} house${h > 1 ? 's' : ''}</td><td>${C(s.rent[h])}</td></tr>`).join('')}
         <tr><td>With hotel</td><td>${C(s.rent[5])}</td></tr>
-      </table><div class="pc-foot">Houses ${C(hc)} each · Hotel ${C(hc)} + 4 houses<br>Mortgage ${C(s.price / 2)}</div>`;
+      </table><div class="pc-foot">Houses ${C(hc)} each · Hotel ${C(hc)} + 4 houses<br>Mortgage ${C(Math.floor(s.price / 2))}</div>`;
     } else if (s.type === 'station') {
-      body = `<table>${[1, 2, 3, 4].map((n) => `<tr><td>${n} station${n > 1 ? 's' : ''} owned</td><td>${C(this.board.stationRent[n])}</td></tr>`).join('')}</table><div class="pc-foot">Mortgage ${C(s.price / 2)}</div>`;
+      body = `<table>${[1, 2, 3, 4].map((n) => `<tr><td>${n} station${n > 1 ? 's' : ''} owned</td><td>${C(this.board.stationRent[n])}</td></tr>`).join('')}</table><div class="pc-foot">Mortgage ${C(Math.floor(s.price / 2))}</div>`;
     } else if (s.type === 'utility') {
-      body = '<p>One utility owned: rent is 4× the dice roll.<br>Both owned: 10× the dice roll.</p><div class="pc-foot">Mortgage ' + C(s.price / 2) + '</div>';
+      body = `<p>One utility owned: rent is ${this.board.utilityMult[1]}× the dice roll.<br>Both owned: ${this.board.utilityMult[2]}× the dice roll.</p><div class="pc-foot">Mortgage ${C(Math.floor(s.price / 2))}</div>`;
     } else {
-      const text = { go: `Collect ${C(200)} every time you pass.`, chance: 'Draw a Chance card.', chest: 'Draw a Community Chest card.', tax: `Pay ${C(s.amount)} to the bank.`, jail: `Just visiting — or pay ${C(this.board.jailFine)}, use a card or roll doubles to get out.`, parking: 'Nothing happens. Take a break.', gotojail: 'Go directly to Jail. Do not pass GO.' }[s.type];
+      const text = { go: `Collect ${C(this.board.goSalary ?? 200)} every time you pass.`, chance: 'Draw a Chance card.', chest: 'Draw a Community Chest card.', tax: `Pay ${C(s.amount)} to the bank.`, jail: `Just visiting — or pay ${C(this.board.jailFine)}, use a card or roll doubles to get out.`, parking: 'Nothing happens. Take a break.', gotojail: 'Go directly to Jail. Do not pass GO.' }[s.type];
       body = `<p>${text}</p>`;
     }
     let status = '';
@@ -806,6 +809,7 @@ export class Hud {
     }
     const here = g ? g.players.filter((x) => !x.bankrupt && x.pos === i) : [];
     return `<div class="pc-head" style="--c:${this.groupColor(i)}"><span>${s.price ? C(s.price) : ''}</span><b>${esc(s.name)}</b></div>
+      ${this.board.photos && this.board.photos[i] && /^data:image\/(png|jpeg|webp);base64,/.test(this.board.photos[i]) ? `<img class="pc-photo" src="${this.board.photos[i]}" alt="">` : ''}
       <div class="pc-body">${body}${status}${here.length ? `<div class="pc-here">${here.map((x) => `${this.dot(x.id)}${esc(x.name)}${x.inJail ? ' (in jail)' : ''}`).join(' ')}</div>` : ''}</div>`;
   }
 

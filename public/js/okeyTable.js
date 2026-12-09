@@ -248,6 +248,28 @@ export class OkeyTable {
     m.quaternion.setFromEuler(new THREE.Euler(-1.1, this.seats[k].yaw, 0, 'YXZ'));
   }
 
+  /**
+   * The tile you're dragging is drawn over everything else (your hands included): it gets its own
+   * copies of the materials with the depth test off while it's lifted.
+   */
+  liftTile(id, on) {
+    const m = this.tiles.get(id);
+    if (!m) return;
+    if (on && !m.userData.lifted) {
+      m.userData.lifted = m.material;
+      m.material = m.material.map((x) => { const c = x.clone(); c.depthTest = false; return c; });
+      m.renderOrder = 20;
+    } else if (!on && m.userData.lifted) {
+      m.material.forEach((x, i) => { if (i !== 4) x.dispose(); });
+      // The face may have been re-painted meanwhile: keep the current face texture.
+      const face = m.material[4].map;
+      m.material = m.userData.lifted;
+      if (face) m.material[4].map = face;
+      m.userData.lifted = null;
+      m.renderOrder = 0;
+    }
+  }
+
   /** Turn timer along the front of your rack: frac 0..1, or null to hide it. */
   setTimer(frac) {
     const on = frac !== null && frac !== undefined && this.mySeat >= 0;
@@ -517,11 +539,11 @@ export class OkeyTable {
 
   setFelt(color) { this.feltMat.color.set(color).multiplyScalar(1.6); }
 
-  /** Overhead view from behind your rack. */
+  /** Top-down view (V): the whole table, your rack at the bottom; tiles can still be dragged. */
   tableCamera(seatYaw) {
     const fwd = new THREE.Vector3(-Math.sin(seatYaw), 0, -Math.cos(seatYaw));
-    const pos = this.center.clone().setY(OKEY_TOP + 1.45).addScaledVector(fwd, 0.1);
-    const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.48, seatYaw, 0, 'YXZ'));
+    const pos = this.center.clone().setY(OKEY_TOP + 1.3).addScaledVector(fwd, -0.3);
+    const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.3, seatYaw, 0, 'YXZ'));
     return { pos, quat };
   }
 }

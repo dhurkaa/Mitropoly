@@ -225,10 +225,13 @@ export class Smoke {
     this.max = max;
     this.visible = true;
     this.wind = new THREE.Vector3(0.025, 0, 0.012);
+    this.particles = true;
   }
 
   emit(pos, { vel = new THREE.Vector3(0, 0.12, 0), size = 0.02, life = 3, opacity = 0.35, grow = 0.09, color = '#d8d8d8', ash = false, spark = false, star = false, force = false } = {}) {
     if ((!this.visible && !force) || this.list.length >= this.max) return;
+    // Settings → Graphics → smoke particles off: puffs of smoke aren't drawn (sparks and stars are).
+    if (this.particles === false && !spark && !star && !ash) return;
     let s = this.pool.pop();
     if (!s) {
       s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTexture(), transparent: true, depthWrite: false }));

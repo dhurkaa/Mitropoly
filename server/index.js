@@ -5,10 +5,11 @@ const fs = require('fs');
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
-const B = require('./game/board');
 const { RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES } = require('./rooms');
 const { PlayerStore } = require('./store');
 const { limiter } = require('./rateLimit');
+const BOARDS = require('./game/boards');
+const { BoardStore, BoardError } = require('./boardStore');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = path.join(__dirname, '..');
@@ -43,16 +44,6 @@ function iceServers() {
   return servers;
 }
 
-const BOARD = {
-  title: B.GAME_TITLE,
-  currency: B.CURRENCY,
-  spaces: B.SPACES,
-  groups: B.GROUPS,
-  groupMembers: B.GROUP_MEMBERS,
-  stationRent: B.STATION_RENT,
-  utilityMult: B.UTILITY_MULT,
-  jailFine: B.JAIL_FINE,
-};
 
 /**
  * Rule files shared with the browser (dart scoring, Okey hand checks): the same CommonJS file
@@ -60,7 +51,33 @@ const BOARD = {
  */
 const SHARED = { 'dartsBoard.js': 'game/dartsBoard.js', 'okeyRules.js': 'game/okeyRules.js', 'roomSpots.js': 'game/roomSpots.js' };
 const sharedCache = new Map();
+/**
+ * Bundles of server files that require each other (CommonJS), served as one ES module with a
+ * tiny require: the board editor checks boards with exactly the code the server uses.
+ */
+const BUNDLES = { 'boards.js': { entry: './boards', files: { './board': 'game/board.js', './cards': 'game/cards.js', './boards': 'game/boards.js' } } };
 app.get('/shared/:file', (req, res) => {
+  const bundle = BUNDLES[req.params.file];
+  if (bundle) {
+    const key = `bundle:${req.params.file}`;
+    if (!sharedCache.has(key)) {
+      const defs = Object.entries(bundle.files).map(([name, rel]) => `${JSON.stringify(name)}: (module, exports, require) => {
+${fs.readFileSync(path.join(__dirname, rel), 'utf8')}
+}`).join(',\n');
+      sharedCache.set(key, `const __defs = {
+${defs}
+};
+const __mods = {};
+function require(name) {
+  if (!__mods[name]) { const module = { exports: {} }; __mods[name] = module; __defs[name](module, module.exports, require); }
+  return __mods[name].exports;
+}
+export default require(${JSON.stringify(bundle.entry)});
+`);
+    }
+    res.type('application/javascript').set('Cache-Control', 'no-cache').send(sharedCache.get(key));
+    return;
+  }
   const rel = SHARED[req.params.file];
   if (!rel) { res.status(404).end(); return; }
   if (!sharedCache.has(rel)) {
@@ -93,9 +110,11 @@ app.use((err, _req, res, _next) => {
 });
 
 const server = http.createServer(app);
-const io = new Server(server, { maxHttpBufferSize: 512 * 1024, pingInterval: 10000, pingTimeout: 8000 });
+// 3 MB: a custom Monopoly board may carry up to 2 MB of pictures (every other event checks its own size).
+const io = new Server(server, { maxHttpBufferSize: 3 * 1024 * 1024, pingInterval: 10000, pingTimeout: 8000 });
 const store = new PlayerStore({ databaseUrl: process.env.DATABASE_URL, file: process.env.DATA_FILE });
 const rooms = new RoomManager(io, store);
+const boards = new BoardStore(store);
 
 // ---------- Socket helpers ----------
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -179,7 +198,7 @@ function enterRoom(socket, room, payload) {
   // Current positions of everyone already walking around.
   room.players.forEach((o) => { if (o.transform && o.id !== clientId) socket.emit('move', { id: o.id, ...o.transform }); });
 
-  return { code: room.code, you: clientId, board: BOARD };
+  return { code: room.code, you: clientId, board: room.boardView() };
 }
 
 /** Take a socket out of its lobby as if it had disconnected. */
@@ -338,6 +357,73 @@ io.on('connection', (socket) => {
     room.okeyAct(player.id, type, payload.data || {});
   }));
 
+  // ---- custom Monopoly boards (the editor works from the main menu too, before any lobby) ----
+  /**
+   * Who is asking: their player ID, checked against its saved key (a brand-new ID gets a record,
+   * so from now on its boards answer to that key only).
+   */
+  const boardOwner = async (payload) => {
+    const { clientId, secret } = payload || {};
+    await admit(payload);
+    if (!socket.data.boardOwner || socket.data.boardOwner !== clientId) {
+      await store.ensure(clientId, secret, sanitizeName(payload.name), 1000);
+      socket.data.boardOwner = clientId;
+    }
+    return clientId;
+  };
+  const loadBoard = async (from) => {
+    if (from && from.template) {
+      const spec = BOARDS.template(String(from.template));
+      if (!spec) throw new Error('No such template');
+      return { spec, source: `template:${from.template}`, owner: null, code: null };
+    }
+    const r = await boards.get(from && from.code);
+    if (!r) throw new Error('No board with that code');
+    return { spec: BOARDS.clone(r.spec), source: r.code, owner: r.owner, code: r.code };
+  };
+  socket.on('boards', safe(async (payload = {}) => {
+    throttle(socket, 'boards');
+    const owner = await boardOwner(payload);
+    const op = String(payload.op || '');
+    try {
+      if (op === 'list') {
+        return { mine: await boards.list(owner), templates: Object.entries(BOARDS.TEMPLATES).map(([id, t]) => ({ id, name: t.name })), limits: BOARDS.LIMITS, icons: BOARDS.ICONS };
+      }
+      if (op === 'get') {
+        const b = await loadBoard(payload);
+        return { spec: b.spec, code: b.code, mine: b.owner === owner, source: b.source };
+      }
+      if (op === 'save') {
+        const { board, errors } = BOARDS.check(payload.spec);
+        if (errors.length) return { saved: false, errors };
+        if (payload.code) { await boards.update(String(payload.code).toUpperCase(), owner, board); return { saved: true, code: String(payload.code).toUpperCase(), spec: board }; }
+        return { saved: true, code: await boards.create(owner, board), spec: board };
+      }
+      if (op === 'delete') { await boards.remove(String(payload.code || '').toUpperCase(), owner); return {}; }
+      if (op === 'copy') {
+        // Duplicate one of yours, import someone's by share code, or start from a template.
+        const b = await loadBoard(payload);
+        const spec = b.spec;
+        if (payload.rename !== false) spec.name = BOARDS.cleanText(`${b.code && b.owner !== owner ? '' : 'Copy of '}${spec.name}`, BOARDS.LIMITS.name).slice(0, BOARDS.LIMITS.name);
+        const { board, errors } = BOARDS.check(spec);
+        if (errors.length) throw new Error(`That board isn't valid: ${errors[0].msg}`);
+        return { code: await boards.create(owner, board), spec: board };
+      }
+      throw new Error('Unknown board action');
+    } catch (err) {
+      if (err instanceof BoardError) throw new Error(err.message);
+      throw err;
+    }
+  }));
+
+  /** Put a board on this lobby's Monopoly table (template or share code), before the game starts. */
+  socket.on('tableBoard', safe(async (payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'boards');
+    const b = await loadBoard(payload);
+    room.setTableBoard(player.id, b.source, b.spec);
+  }));
+
   socket.on('houseRules', safe((payload = {}) => {
     const { room, player } = ctx(socket);
     room.setHouseRules(player.id, payload);
@@ -448,7 +534,7 @@ io.on('connection', (socket) => {
   });
 });
 
-store.init().then(() => {
+store.init().then(() => boards.init()).then(() => {
   ready = true;
   server.listen(PORT, () => console.log(`MAK PUB running on http://localhost:${PORT}`));
 });

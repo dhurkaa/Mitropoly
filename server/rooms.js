@@ -9,6 +9,7 @@ const SPOTS = require('./game/roomSpots');
 const { SessionBoard } = require('./session');
 const { publicStats } = require('./store');
 const B = require('./game/board');
+const BOARDS = require('./game/boards');
 
 const MAX_PLAYERS = 8 + 8 + 4; // every table full
 const MONOPOLY_SEATS = 8;
@@ -19,7 +20,7 @@ const MAX_IMAGE_CHARS = 200 * 1024;
 const MONOPOLY_AROUND = [0, 1, 6, 7, 4, 5, 2, 3]; // turn order goes around the table
 const EMOTES = ['wave', 'dance', 'laugh', 'facepalm', 'cheer', 'clap'];
 const BLINDS = [[5, 10], [10, 20], [25, 50], [50, 100]];
-const GO_OPTIONS = [100, 200, 300, 400];
+const GO_OPTIONS = [0, 100, 200, 300, 400]; // 0: the board's own GO salary
 const THEMES = ['classic', 'night', 'casino'];
 const DRINKS = ['beer', 'wine', 'cocktail', 'rakia', 'coffee', 'soda'];
 const DRINK_SIPS = 8;
@@ -122,7 +123,9 @@ function sanitizeSettings(s = {}) {
     smallBlind: blinds[0],
     bigBlind: blinds[1],
     blindsLevel: BLINDS.indexOf(blinds),
-    goSalary: GO_OPTIONS.includes(Number(s.goSalary)) ? Number(s.goSalary) : B.GO_SALARY,
+    goSalary: GO_OPTIONS.includes(Number(s.goSalary)) ? Number(s.goSalary) : 0,
+    // Who may change the Monopoly board before a game: the host, or anyone seated at the table.
+    boardPicker: s.boardPicker === 'seated' ? 'seated' : 'host',
     theme: THEMES.includes(s.theme) ? s.theme : 'classic',
     rebuyWaits: sanitizeWaits(s.rebuyWaits),
     cigPrice: int(s.cigPrice, 0, 10000, 50),
@@ -150,6 +153,9 @@ class Room {
     this.seatedElsewhere = seatedElsewhere;
     this.settings = sanitizeSettings(settings);
     this.players = new Map();
+    // The board on the Monopoly table: { source: 'template:mitropoly' | 'BRD-XXXX', spec, compiled }.
+    // A game copies it when it starts, so later edits or changes never reach a running game.
+    this.board = { source: 'template:mitropoly', spec: BOARDS.mitropoly(), compiled: BOARDS.DEFAULT, by: null };
     this.hostId = null;
     this.monopoly = null;
     this.poker = new PokerGame({ buyIn: this.settings.buyIn, smallBlind: this.settings.smallBlind, bigBlind: this.settings.bigBlind, currency: B.CURRENCY });
@@ -818,6 +824,7 @@ class Room {
     this.settings.rebuyWaits = next.rebuyWaits;
     this.settings.cigPrice = next.cigPrice;
     this.settings.dartsFee = next.dartsFee;
+    if (rules.boardPicker !== undefined) this.settings.boardPicker = next.boardPicker;
     this.broadcastRoom();
     this.broadcastPoker();
   }
@@ -858,14 +865,45 @@ class Room {
       .filter((o) => o.table === 'monopoly' && o.connected)
       .sort((a, b) => MONOPOLY_AROUND.indexOf(a.seat) - MONOPOLY_AROUND.indexOf(b.seat));
     if (list.length < 2) throw new Error('Need at least 2 players at the Monopoly table');
+    // Checked once more on the way in, then compiled afresh from its own copy: the game owns it.
+    const { board, errors } = BOARDS.check(BOARDS.clone(this.board.spec));
+    if (errors.length) throw new Error(`This board can't be played: ${errors[0].msg}`);
+    const compiled = BOARDS.compile(board);
     this.monopoly = new Game(list.map((o) => ({ id: o.id, name: o.name, seat: o.seat })), {
+      board: compiled,
       startingCash: this.settings.startingCash,
-      goSalary: this.settings.goSalary,
+      goSalary: this.settings.goSalary || undefined,
       isConnected: (pid) => { const o = this.players.get(pid); return Boolean(o && o.connected); },
       rentGraceMs: 2500, // the 8 seconds start once the token has landed on screen
     });
     this.broadcastRoom();
     this.broadcastMonopoly();
+  }
+
+  /** The board players see now: the running game's own copy, or the one on the table. */
+  boardView() {
+    const g = this.monopoly;
+    const client = g && g.B ? g.B.client : this.board.compiled.client;
+    return { ...client, source: g ? 'game' : this.board.source, by: g ? null : this.board.by, locked: Boolean(g) };
+  }
+
+  broadcastBoard() { this.io.to(this.channel).emit('board', this.boardView()); }
+
+  /**
+   * Put a board on the Monopoly table (before a game starts). spec: an already loaded and checked
+   * board; source: 'template:<id>' or its share code.
+   */
+  setTableBoard(id, source, spec) {
+    const p = this.players.get(id);
+    if (!p) throw new Error('Not in this lobby');
+    if (this.monopoly) throw new Error('A game is running on this board: it is locked until the game ends');
+    if (this.settings.boardPicker === 'host' ? id !== this.hostId : p.table !== 'monopoly') {
+      throw new Error(this.settings.boardPicker === 'host' ? 'Only the host can change the board' : 'Sit at the Monopoly table to change the board');
+    }
+    const { board, errors } = BOARDS.check(spec);
+    if (errors.length) throw new Error(`That board isn't finished: ${errors[0].msg}`);
+    this.board = { source, spec: board, compiled: BOARDS.compile(board), by: p.name };
+    this.broadcastBoard();
   }
 
   resetMonopoly(id) {
@@ -875,6 +913,7 @@ class Room {
     if (!p || (p.table !== 'monopoly' && id !== this.hostId)) throw new Error('Only players at the table can do that');
     this.monopoly = null;
     this.io.to(this.channel).emit('monopolyReset');
+    this.broadcastBoard(); // the table's board again (the finished game had its own copy)
     this.broadcastRoom();
     this.broadcastMonopoly();
   }

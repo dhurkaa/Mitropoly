@@ -299,7 +299,7 @@ export class Atmosphere {
     const old = this.env;
     this.env = env;
     this.envSize = size;
-    this.scene.environment = env;
+    if (this.scene.environment !== null || !old) this.scene.environment = env; // reflections may be switched off
     if (old) old.dispose();
     this.fx.visible = true;
     shown.forEach((o) => { o.visible = true; });

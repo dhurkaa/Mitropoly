@@ -18,6 +18,7 @@ const RULES = {
   avatar: [6, 0.5],      // every change is re-sent to the whole lobby (the shirt picture is up to 200 KB)
   voiceLine: [14, 0.5],  // 7 lines uploaded on join, then the odd re-record
   lobby: [6, 0.1],       // create / join
+  boards: [20, 1],       // the board editor: list, open, save, delete, import (saves carry pictures)
 };
 
 function limiter(now = () => Date.now(), rules = RULES) {

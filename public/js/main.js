@@ -2,6 +2,7 @@ import { World } from './world.js';
 import { AvatarStage } from './preview.js';
 import { Hud } from './hud.js';
 import { PokerHud, cornerFaceUp, setCornerFaceUp } from './pokerHud.js';
+import { openBoardEditor } from './boardEditor.js';
 import { OkeyHud } from './okeyHud.js';
 import { Voice } from './voice.js';
 import { EMOTES } from './avatar.js';
@@ -106,6 +107,84 @@ const join = (code) => {
   app.socket.emit('join', joinPayload({ code }), (res) => (res.ok ? enterRoom(res) : menuError(res.error)));
 };
 $('#btn-join').onclick = () => join($('#join-code').value.trim().toUpperCase());
+$('#btn-boards').onclick = () => { sfx.unlockAudio(); openBoards(); };
+
+// ======================= PERFORMANCE OVERLAY (F3) =======================
+/** FPS counter (Settings) or the full overlay (F3): fps, frame time, draw calls, memory, network. */
+let perfShownAt = 0;
+function renderPerfOverlay(force) {
+  const el = $('#perf-overlay');
+  const w = app.world;
+  const on = app.perfFull || w.gfx.fps;
+  el.classList.toggle('hidden', !on);
+  if (!on || !w.stats) return;
+  const now = performance.now();
+  if (!force && now - perfShownAt < 500) return;
+  perfShownAt = now;
+  const s = w.stats;
+  if (!app.perfFull) { el.textContent = `${s.fps} fps`; return; }
+  const r = w.renderer;
+  const mem = performance.memory ? `${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB` : 'n/a';
+  const q = w.quality;
+  el.innerHTML = `<b>${s.fps}</b> fps · ${s.avgMs.toFixed(1)} ms<br>${s.calls} draw calls · ${(s.tris / 1000).toFixed(0)}k triangles
+    <br>${r.info.memory.textures} textures · ${r.info.memory.geometries} geometries · JS ${mem}
+    <br>${s.netPerSec} network msgs/s · ${LEVELS[q.level].label}${q.mode === 'auto' ? ' (auto)' : ''} · ${Math.round((w.gfx.resolution === 'auto' ? q.scale : Number(w.gfx.resolution)) * 100)}% · ${w.players.size} players`;
+}
+
+// ======================= MONOPOLY BOARDS =======================
+const boardAuth = () => ({ clientId: app.session.clientId, secret: app.session.secret, name: app.profile.name });
+/** The board editor: from the main menu, or from the Monopoly table ("Put on the table" then works). */
+function openBoards(start) {
+  const inLobby = Boolean(app.world && app.code);
+  if (inLobby) { app.world.inputBlocked = true; app.world.unlock(); }
+  openBoardEditor({
+    socket: app.socket,
+    auth: boardAuth,
+    start: start || (app.board && app.board.source && /^BRD-/.test(app.board.source) ? { code: app.board.source } : { template: 'mitropoly' }),
+    onUse: inLobby ? (from) => app.socket.emit('tableBoard', from, (res) => { if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); else toast('🎲 The board is on the table.', 'good'); }) : null,
+    onClose: () => { if (app.world) app.world.inputBlocked = false; },
+  });
+}
+
+/** At the Monopoly table before a game: pick the board from templates, your boards or a share code. */
+function openBoardPick() {
+  openFloat('board-pick', `
+    <div class="fp-head"><h3>🎨 Monopoly board</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
+    <div class="bp-body"><p class="muted small">Loading…</p></div>`, { wide: true });
+  app.socket.emit('boards', { op: 'list', ...boardAuth() }, (res) => {
+    if (!app.float || app.float.kind !== 'board-pick') return;
+    app.boardList = res.ok ? res : { mine: [], templates: [] };
+    renderBoardPick();
+  });
+}
+function renderBoardPick() {
+  const f = app.float;
+  if (!f || f.kind !== 'board-pick' || !app.boardList) return;
+  const cur = app.board && app.board.source;
+  const S = app.room.settings;
+  const me = app.room.players.find((p) => p.id === app.session.clientId);
+  const may = !app.room.monopolyStarted && (S.boardPicker === 'seated' ? me && me.table === 'monopoly' : app.room.hostId === app.session.clientId);
+  const item = (src, name, sub) => `<li class="${cur === src ? 'on' : ''}"><span><b>${esc(name)}</b> <span class="muted small">${esc(sub)}</span></span>
+    ${cur === src ? '<span class="muted small">on the table</span>' : `<button class="btn tiny" data-pick="${esc(src)}" ${may ? '' : 'disabled'}>Use</button>`}</li>`;
+  $('.bp-body', f.el).innerHTML = `
+    <p class="muted small">On the table now: <b>${esc(app.board.name || app.board.title)}</b>${app.board.by ? ` (picked by ${esc(app.board.by)})` : ''}.
+      ${app.room.monopolyStarted ? 'A game is running: the board is locked until it ends.' : may ? 'Everyone in the lobby sees the change at once.' : S.boardPicker === 'seated' ? 'Sit at the Monopoly table to change it.' : 'Only the host can change it (House rules).'}</p>
+    <h4>Templates</h4><ul class="bp-list">${app.boardList.templates.map((t) => item(`template:${t.id}`, t.name, 'template')).join('')}</ul>
+    <h4>My boards</h4><ul class="bp-list">${app.boardList.mine.map((b) => item(b.code, b.name, b.code)).join('') || '<li class="muted small">None yet: make one in the board editor.</li>'}</ul>
+    <div class="bp-code"><input id="bp-code" placeholder="Share code: BRD-XXXX" maxlength="8" aria-label="Share code" spellcheck="false"><button class="btn tiny" id="bp-code-go" ${may ? '' : 'disabled'}>Use this code</button></div>
+    <div class="modal-btns"><button class="btn ghost" id="bp-edit">🎨 Open the board editor</button></div>`;
+  f.el.querySelectorAll('[data-pick]').forEach((b) => {
+    b.onclick = () => {
+      const src = b.dataset.pick;
+      app.socket.emit('tableBoard', src.startsWith('template:') ? { template: src.slice(9) } : { code: src }, (res) => { if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); });
+    };
+  });
+  $('#bp-code-go', f.el).onclick = () => {
+    const code = $('#bp-code', f.el).value.trim().toUpperCase();
+    app.socket.emit('tableBoard', { code }, (res) => { if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); });
+  };
+  $('#bp-edit', f.el).onclick = () => { closeFloat(); openBoards(); };
+}
 $('#join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btn-join').click(); });
 $('#btn-rejoin').onclick = () => join(lastRoom);
 
@@ -123,8 +202,9 @@ function openHostSetup() {
       <div class="host-card m">
         <div class="hc-title">🎲 Monopoly</div>
         <label class="field"><span>Starting money</span><select id="h-cash">${opt([1000, 1500, 2000, 3000, 5000], saved.startingCash || 1500, (v) => `${v} Maka${v === 1500 ? ' (classic)' : ''}`)}</select></label>
-        <label class="field"><span>Passing GO pays</span><select id="h-go-salary">${opt([100, 200, 300, 400], saved.goSalary || 200, (v) => `${v} Maka${v === 200 ? ' (classic)' : ''}`)}</select></label>
-        <p class="muted small">Classic rules, auctions, trades, up to 8 players.</p>
+        <label class="field"><span>Passing GO pays</span><select id="h-go-salary">${opt([0, 100, 200, 300, 400], saved.goSalary ?? 0, (v) => (v ? `${v}` : "The board's own (200 on MITROPOLY)"))}</select></label>
+        <label class="field"><span>Who picks the board</span><select id="h-board-pick">${opt(['host', 'seated'], saved.boardPicker || 'host', (v) => (v === 'host' ? 'The host' : 'Anyone at the table'))}</select></label>
+        <p class="muted small">Classic rules, auctions, trades, up to 8 players. Play on MITROPOLY or any board from the 🎨 board editor.</p>
       </div>
       <div class="host-card p">
         <div class="hc-title">♠ Texas Hold'em</div>
@@ -148,6 +228,7 @@ function openHostSetup() {
       buyIn: Number($('#h-buyin').value),
       blindsLevel: Number($('#h-blinds').value),
       goSalary: Number($('#h-go-salary').value),
+      boardPicker: $('#h-board-pick').value,
       theme: $('#h-theme').value,
       rebuyWaits: $('#h-waits').value.split(/[\s,;]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0),
       dartsFee: Number($('#h-darts').value),
@@ -185,9 +266,26 @@ function sitAny(table) {
 function stand() { emit('stand', null, (res) => !res.ok && toast(`⚠️ ${esc(res.error)}`, 'err')); }
 function emote(name) { app.socket.emit('emote', name); }
 
+/**
+ * The Monopoly board changed (picked at the table, or the game's own board on joining): names,
+ * prices and the currency in the HUD, and the 3D board on the table.
+ */
+function applyBoard(board, { quiet = false } = {}) {
+  const prev = app.board;
+  app.board = board;
+  if (app.hud) {
+    app.hud.board = board;
+    if (app.room) app.hud.setRoom(app.room); // the lobby panel names the board
+    if (!app.hud.game && app.hud.el.actions) app.hud.renderActions(); // and so does the Start pill
+  }
+  if (app.world) { app.world.board = board; app.world.monopoly.setBoard(board); }
+  if (!quiet && prev && board.by && board.source !== prev.source && app.hud) toast(`🎨 ${esc(board.by)} put <b>${esc(board.name)}</b> on the Monopoly table`, 'good');
+  if (app.float && app.float.kind === 'board-pick') renderBoardPick();
+}
+
 function enterRoom(res) {
   app.code = res.code;
-  app.board = res.board;
+  if (app.world) { applyBoard(res.board, { quiet: true }); } else app.board = res.board;
   localStorage.setItem(LAST_ROOM_KEY, res.code);
   const keep = new URLSearchParams(location.search);
   keep.set('room', res.code);
@@ -209,7 +307,7 @@ function enterRoom(res) {
   app.world.setLocal(app.session.clientId);
   app.hud = new Hud({
     board: res.board, me: app.session.clientId, act, emit, onEditCharacter: openCharacterEditor, onLeave: leave, onSitAny: sitAny,
-    onGift: (id) => openGift(id, true), onDarts: () => openDartsPanel(), onHouseRules: () => openHouseRules(),
+    onGift: (id) => openGift(id, true), onDarts: () => openDartsPanel(), onHouseRules: () => openHouseRules(), onChangeBoard: () => openBoardPick(),
   });
   app.okey = new OkeyHud({
     me: app.session.clientId, emit, toast, onRack: (rows) => app.world.okey.setMyRack(rows), onStand: () => stand(),
@@ -217,7 +315,7 @@ function enterRoom(res) {
   });
   app.hud.onModal = (open) => { app.world.inputBlocked = open; if (open) app.world.unlock(); };
   app.poker = new PokerHud({
-    me: app.session.clientId, currency: res.board.currency, emit, toast,
+    me: app.session.clientId, currency: 'Maka', emit, toast, // poker chips are the Maka wallet, whatever the board says
     onPeek: (on) => setPeek(on), onVoiceLines: () => openVoicePanel(), onScoreboard: () => openScoreboard(),
   });
   app.world.lines = app.lines;
@@ -231,7 +329,10 @@ function enterRoom(res) {
   setupImmersive();
   app.voice = new Voice({ socket: app.socket, world: app.world, myId: app.session.clientId, onState: renderVoiceButton });
   // Every frame the listener follows your head; voices follow their speakers.
+  app.socket.onAny(() => { if (app.world.stats) app.world.stats.net += 1; });
+  if (app.socket.onAnyOutgoing) app.socket.onAnyOutgoing(() => { if (app.world.stats) app.world.stats.net += 1; });
   app.world.onFrame = () => {
+    renderPerfOverlay();
     audio.update(app.world.listenerPose()); app.voice.update(); flushHud(); renderDartMeter();
     app.imm.update();
     app.world.okey.setTimer(isImmersive() && myTable() === 'okey' ? app.okey.timerFrac() : null);
@@ -368,7 +469,7 @@ function openDrinkMenu() {
     <p class="muted small">Drinks are on the house. One at a time.</p>
     <div class="drink-grid">${Object.entries(DRINKS).map(([k, d]) => `<button class="drink-btn" data-drink="${k}"><span class="de">${d.emoji}</span><b>${d.name}</b><span class="muted small">${d.note}</span></button>`).join('')}</div>
     <p class="muted small"><kbd>G</kbd> sip · <kbd>X</kbd> put it down or throw it away · take it to a table and it waits in front of your seat</p>
-    <div class="shop-row"><div><b>🚬 Cigarettes</b><div class="muted small">Pack of 20 from the bartender</div></div><button class="btn" id="bar-cigs">${app.room.settings.cigPrice ?? 50} ${esc(app.board.currency)}</button></div>`);
+    <div class="shop-row"><div><b>🚬 Cigarettes</b><div class="muted small">Pack of 20 from the bartender</div></div><button class="btn" id="bar-cigs">${app.room.settings.cigPrice ?? 50} Maka</button></div>`);
   app.float.el.querySelectorAll('[data-drink]').forEach((b) => { b.onclick = () => { closeFloat(); drink('get', b.dataset.drink); }; });
   $('#bar-cigs', app.float.el).onclick = () => openShop('bar');
 }
@@ -383,7 +484,7 @@ function renderWallet() {
   el.classList.toggle('hidden', !show);
   if (!show) return;
   const cigs = (w.cigarettes || 0) + (w.packs || 0) * 20;
-  el.innerHTML = `👛 <b>${Number(w.maka).toLocaleString('en-US')}</b> ${esc(app.board.currency)} <span class="muted">·</span> <span class="${cigs ? '' : 'muted'}">🚬 ${cigs} left</span>`;
+  el.innerHTML = `👛 <b>${Number(w.maka).toLocaleString('en-US')}</b> Maka <span class="muted">·</span> <span class="${cigs ? '' : 'muted'}">🚬 ${cigs} left</span>`;
 }
 
 // ======================= CIGARETTES =======================
@@ -405,7 +506,7 @@ function smokeKey() {
     return;
   }
   const w = app.wallet;
-  if (w && !(w.cigarettes || w.packs)) { toast(`🚬 Out of cigarettes – buy a pack at the machine (${app.room.settings.cigPrice ?? 50} ${esc(app.board.currency)})`, 'err'); return; }
+  if (w && !(w.cigarettes || w.packs)) { toast(`🚬 Out of cigarettes – buy a pack at the machine (${app.room.settings.cigPrice ?? 50} Maka)`, 'err'); return; }
   app.socket.emit('smoke', { op: 'light' }, (res) => { if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); });
 }
 
@@ -449,13 +550,13 @@ function openShop(where) {
   const w = app.wallet || {};
   const f = openFloat('shop', `
     <div class="fp-head"><h3>🚬 ${where === 'bar' ? 'From the bartender' : 'Cigarette machine'}</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
-    <div class="shop-row"><div><b>Pack of 20</b><div class="muted small">MAKA Filters · a lighter comes free</div></div><button class="btn primary" id="shop-buy">${price} ${esc(app.board.currency)}</button></div>
-    <p class="muted small">You have 👛 ${w.maka ?? '…'} ${esc(app.board.currency)} · 🚬 ${(w.cigarettes || 0) + (w.packs || 0) * 20}. Paid from your saved bankroll.</p>
+    <div class="shop-row"><div><b>Pack of 20</b><div class="muted small">MAKA Filters · a lighter comes free</div></div><button class="btn primary" id="shop-buy">${price} Maka</button></div>
+    <p class="muted small">You have 👛 ${w.maka ?? '…'} Maka · 🚬 ${(w.cigarettes || 0) + (w.packs || 0) * 20}. Paid from your saved bankroll.</p>
     <p class="muted small"><kbd>C</kbd> light up / take a drag · <kbd>C</kbd><kbd>C</kbd> put it out · <kbd>F</kbd> offer one to the player you're looking at</p>`);
   $('#shop-buy', f.el).onclick = () => {
     app.socket.emit('cigs', null, (res) => {
       if (!res.ok) { toast(`⚠️ ${esc(res.error)}`, 'err'); return; }
-      toast(`🚬 A fresh pack of 20 (−${res.price} ${esc(app.board.currency)}). Press <kbd>C</kbd> to light up.`, 'good');
+      toast(`🚬 A fresh pack of 20 (−${res.price} Maka). Press <kbd>C</kbd> to light up.`, 'good');
       closeFloat();
     });
   };
@@ -603,7 +704,7 @@ function renderDartsPanel() {
       <label class="field hidden" data-for="21" data-h2h><span>Tiebreaker</span><select id="dg-tiebreak">
         <option value="closest">Closest to the bull (one dart each)</option><option value="firstBull">First to hit the bull</option></select></label>
       <p class="muted small" id="dg-rules"></p>
-      ${fee ? `<p class="muted small" id="dg-fee">Entry fee: <b>${fee} ${esc(app.board.currency)}</b> each, from your bankroll. The winner takes the pot.</p>` : ''}
+      ${fee ? `<p class="muted small" id="dg-fee">Entry fee: <b>${fee} Maka</b> each, from your bankroll. The winner takes the pot.</p>` : ''}
       <div class="modal-btns"><button class="btn primary" id="dg-create">🎯 Create game</button></div>`;
     const RULES = {
       x01: 'Count down to exactly 0. Double in: nothing counts until you hit a double. Double out: finish on a double or the bull.',
@@ -650,7 +751,7 @@ function renderDartsPanel() {
     : DS.scoreHtml(g, me)}
     ${teams}
     <div class="modal-btns">
-      ${!joined && g.state === 'lobby' && !full ? `<button class="btn primary" id="dg-join">Join${g.fee ? ` (${g.fee} ${esc(app.board.currency)})` : ''}</button>` : ''}
+      ${!joined && g.state === 'lobby' && !full ? `<button class="btn primary" id="dg-join">Join${g.fee ? ` (${g.fee} Maka)` : ''}</button>` : ''}
       ${joined && g.state === 'lobby' && g.creator === me ? `<button class="btn primary" id="dg-start">▶ Start (${g.players.length} player${g.players.length === 1 ? '' : 's'})</button>` : ''}
       ${joined ? `<button class="btn ghost" id="dg-leave">Leave${g.state === 'playing' && g.fee ? ' (fee stays in the pot)' : ''}</button>` : ''}
     </div>
@@ -717,9 +818,10 @@ function openHouseRules() {
     <label class="field"><span>Poker rebuy waits (minutes, then doubling, max 24 h)</span><input id="hr-waits" value="${esc((S.rebuyWaits || [5, 15, 30]).join(', '))}"></label>
     <label class="field"><span>Pack of cigarettes (Maka)</span><input id="hr-cig" type="number" min="0" max="10000" value="${S.cigPrice ?? 50}"></label>
     <label class="field"><span>Darts entry fee (Maka, 0 = off)</span><input id="hr-darts" type="number" min="0" max="10000" value="${S.dartsFee || 0}"></label>
+    <label class="field"><span>Who can change the Monopoly board</span><select id="hr-board">${['host', 'seated'].map((v) => `<option value="${v}" ${S.boardPicker === v ? 'selected' : ''}>${v === 'host' ? 'The host only' : 'Anyone seated at the table'}</option>`).join('')}</select></label>
     <div class="modal-btns"><button class="btn primary" id="hr-save">Save</button></div>`);
   $('#hr-save', f.el).onclick = () => {
-    emit('houseRules', { rebuyWaits: $('#hr-waits', f.el).value, cigPrice: Number($('#hr-cig', f.el).value), dartsFee: Number($('#hr-darts', f.el).value) }, (res) => {
+    emit('houseRules', { rebuyWaits: $('#hr-waits', f.el).value, cigPrice: Number($('#hr-cig', f.el).value), dartsFee: Number($('#hr-darts', f.el).value), boardPicker: $('#hr-board', f.el).value }, (res) => {
       if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); else { toast('🏠 House rules saved.', 'good'); closeFloat(); }
     });
   };
@@ -886,7 +988,12 @@ function openSettings() {
     <label class="check-row"><input type="checkbox" id="set-smoke" ${showSmoking() ? 'checked' : ''}> Show smoking (cigarettes, smoke and offers; only on your screen)</label>
     <h4>Graphics</h4>
     <label class="vol"><span>Quality</span><select id="set-gfx">${gfxOptions()}</select><b></b></label>
-    <p class="muted small">Auto watches the frame rate and picks a level for this computer<span id="set-gfx-now"></span>. Ultra is only ever picked by hand.</p>
+    <p class="muted small">Auto watches the first 10 seconds, picks a level for this computer, and lowers the render resolution for a moment when things get busy<span id="set-gfx-now"></span>. Ultra is only ever picked by hand.</p>
+    <div class="gfx-grid">
+      ${[['shadows', 'Shadows'], ['bloom', 'Glow (bloom)'], ['reflections', 'Reflections'], ['smoke', 'Smoke particles'], ['fps', 'FPS counter (F3: details)']].map(([k, l]) => `<label class="check-row"><input type="checkbox" data-gfx="${k}" ${app.world.gfx[k] ? 'checked' : ''}> ${l}</label>`).join('')}
+    </div>
+    <label class="vol"><span>Character detail</span><select data-gfx-sel="characters">${[['high', 'High (full detail nearby)'], ['low', 'Low (simpler characters)']].map(([v, l]) => `<option value="${v}" ${app.world.gfx.characters === v ? 'selected' : ''}>${l}</option>`).join('')}</select><b></b></label>
+    <label class="vol"><span>Render resolution</span><select data-gfx-sel="resolution">${[['auto', 'Auto (70–100%)'], ['1', '100%'], ['0.9', '90%'], ['0.8', '80%'], ['0.7', '70%']].map(([v, l]) => `<option value="${v}" ${String(app.world.gfx.resolution) === v ? 'selected' : ''}>${l}</option>`).join('')}</select><b></b></label>
     <h4>Poker</h4>
     <label class="check-row"><input type="checkbox" id="set-corner-up" ${cornerFaceUp() ? 'checked' : ''}> Always show my cards face up in the corner (no need to hold <kbd>SPACE</kbd>; only on your screen)</label>
     <h4>HUD</h4>
@@ -905,7 +1012,9 @@ function openSettings() {
     };
   });
   const q = app.world.quality;
-  const showGfx = () => { const el = $('#set-gfx-now', f.el); if (el) el.textContent = q.mode === 'auto' ? ` (right now: ${LEVELS[q.level].label})` : ''; };
+  const showGfx = () => { const el = $('#set-gfx-now', f.el); if (el) el.textContent = q.mode === 'auto' ? ` (right now: ${LEVELS[q.level].label}${q.scale < 1 ? `, ${Math.round(q.scale * 100)}%` : ''})` : ''; };
+  f.el.querySelectorAll('[data-gfx]').forEach((c) => { c.onchange = () => { app.world.setGfx(c.dataset.gfx, c.checked); renderPerfOverlay(true); }; });
+  f.el.querySelectorAll('[data-gfx-sel]').forEach((c) => { c.onchange = () => app.world.setGfx(c.dataset.gfxSel, c.value); });
   $('#set-gfx', f.el).onchange = (e) => { q.setMode(e.target.value); showGfx(); };
   q.onChange = showGfx;
   showGfx();
@@ -928,6 +1037,7 @@ function gfxOptions() {
 
 const S = app.socket;
 S.on('room', onRoom);
+S.on('board', (b) => applyBoard(b));
 S.on('monopoly', onMonopoly);
 S.on('poker', onPoker);
 S.on('move', (t) => app.world && app.world.applyMove(t.id, t));
@@ -1068,6 +1178,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !typing && app.imm.on) { app.imm.toggleMenu(); return; }
   // Hold TAB: everything (players, the table's scores, wallet, chat history). Release: gone.
   if (e.key === 'Tab' && !typing && !app.hud.modalKind) { e.preventDefault(); app.imm.showTab(true); return; }
+  if (e.code === 'F3') { e.preventDefault(); app.perfFull = !app.perfFull; renderPerfOverlay(true); return; }
   if (typing || app.hud.modalKind) return;
   const seated = myTable();
   // Hold B: emote wheel. A quick tap of B still buys at the Monopoly table.

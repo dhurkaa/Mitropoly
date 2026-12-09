@@ -16,7 +16,7 @@ import { OkeyTable } from './okeyTable.js';
 import { DartsArea, DARTS, STANCE, WAIT_SPOT, nearOche, worldToBoard, boardToWorld, createDart } from './dartsArea.js';
 import { createCigarette, createLighter, createPack, createAshtray, createButt, Smoke, SMOKE_SECONDS } from './smoking.js';
 import * as sfx from './sfx.js';
-import { Quality, LEVELS, trimShadowCasters, mergeStatic } from './perf.js';
+import { Quality, LEVELS, trimShadowCasters, mergeStatic, loadGfx, saveGfx } from './perf.js';
 import { PropertyFan } from './propertyFan.js';
 
 const WALK = 3.2;
@@ -54,6 +54,31 @@ const SPAWN = { z: 4.6, rx: 1.6, rz: 0.6 }; // ring players appear on, in front 
 const SIT_RANGE = 1.4;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
+/** Rolling numbers for the debug overlay (F3): fps, frame time, the last frame's draw calls. */
+class FrameStats {
+  constructor() { this.t0 = performance.now(); this.n = 0; this.ms = 0; this.fps = 0; this.avgMs = 0; this.calls = 0; this.tris = 0; this.net = 0; this.netPerSec = 0; }
+  frame(ms, info) {
+    this.n += 1;
+    this.ms += ms;
+    this.calls = info.render.calls;
+    this.tris = info.render.triangles;
+    const now = performance.now();
+    if (now - this.t0 >= 1000) {
+      const s = (now - this.t0) / 1000;
+      this.fps = Math.round(this.n / s);
+      this.avgMs = this.ms / this.n;
+      this.netPerSec = Math.round(this.net / s);
+      this.t0 = now; this.n = 0; this.ms = 0; this.net = 0;
+    }
+  }
+}
+/** Okey seat view: about 55° down, from a little above and behind where your head would be. */
+const OKEY_PITCH = -0.96;
+const OKEY_EYE = { back: -0.25, up: 1.32 }; // back < 0: in front of the seat, over the near edge
+const FADE_TO = 0.25; // what something in the way of the table fades to
+/** Avatar actions that bring a first-person hand up at the Okey table: 0 left hand, 1 right. */
+const OKEY_GESTURES = { reach: 1, flick: 1, slam: 1, sipSeated: 1, puffSeated: 0, light: 0, give: 1, take: 1, lightOther: 0, stub: 0, grind: 0 };
+
 export class World {
   constructor(canvas, { board, low = false, onHover, onLocalMove, onPrompt }) {
     this.canvas = canvas;
@@ -78,6 +103,10 @@ export class World {
 
     // Renderer
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+    // Per-feature switches from Settings → Graphics, on top of the level (perf.js).
+    this.gfx = loadGfx();
+    // The debug overlay (F3) counts every pass of a frame, so the counters are reset by hand.
+    this.renderer.info.autoReset = false;
     this.quality = new Quality(this);
     if (low) { this.quality.mode = 'low'; this.quality.level = 'low'; }
     const Q = LEVELS[this.quality.level];
@@ -151,6 +180,14 @@ export class World {
     this.flights = [];  // flicked butts in the air
     this.onFlickNote = null; // (text) => void: "BULLSEYE?!"
     this.fpHand = this.buildFpHand();
+    // At the Okey table your own arms are hidden; these two hands rest just below the screen and
+    // come up at the sides for a moment when you draw, place or throw a tile, drink or smoke.
+    this.okeyHands = [this.buildFpHand(), this.buildFpHand()];
+    this.okeyHands.forEach((h, i) => { h.scale.x = i === 0 ? -1 : 1; h.renderOrder = 0; });
+    this.okeyGesture = null; // { t0, side: 0 left | 1 right }
+    // Things between your eyes and the table (heads, hoods, arms, drinks, smoke) fade out of the way.
+    this.fades = new Map(); // owner Object3D -> { k, mats: [[mesh, original, faded]] }
+    this.fadeFrame = 0;
 
     // Sound: table props report their own contacts; the fireplace crackles on its own.
     this.monopoly.onSound = (name, at, opts) => sfx.play(name, { ...opts, at, ref: 1.2 });
@@ -211,6 +248,7 @@ export class World {
     this.applyShadowSize(Q.shadowSize);
 
     this.bindInput();
+    this.applyQuality(Q); // the Settings → Graphics switches on top of the level
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -276,16 +314,19 @@ export class World {
 
   /** Graphics level from the Quality manager (perf.js): resolution, shadows, bloom. */
   applyQuality(Q) {
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, Q.ratio));
-    if (this.renderer.shadowMap.enabled !== Q.shadows) {
-      this.renderer.shadowMap.enabled = Q.shadows;
+    this.Q = Q;
+    const shadows = Q.shadows && this.gfx.shadows;
+    if (this.renderer.shadowMap.enabled !== shadows) {
+      this.renderer.shadowMap.enabled = shadows;
       // Materials pick the change up once (a short hitch, only when the level changes).
       this.scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
     }
     this.applyShadowSize(Q.shadowSize);
     this.renderer.shadowMap.needsUpdate = true;
-    this.useBloom = Q.bloom;
+    this.useBloom = Q.bloom && this.gfx.bloom;
     this.atmo.applyQuality(Q);
+    this.applyReflections();
+    this.smoke.particles = this.gfx.smoke;
     [this.composer.renderTarget1, this.composer.renderTarget2].forEach((t) => { if (t.samples !== Q.msaa) { t.samples = Q.msaa; t.dispose(); } });
     this.resize();
   }
@@ -309,10 +350,35 @@ export class World {
     });
   }
 
+  /** Change one graphics switch (Settings → Graphics) and apply it. */
+  setGfx(key, value) {
+    this.gfx[key] = value;
+    saveGfx(this.gfx);
+    if (key === 'resolution') this.quality.setScale(value === 'auto' ? this.quality.scale : Number(value));
+    this.applyQuality(LEVELS[this.quality.level]);
+  }
+
+  /** Reflections off: no captured environment (plain fill light only). */
+  applyReflections() {
+    if (!this.atmo) return;
+    this.scene.environment = this.gfx.reflections ? this.atmo.env : null;
+  }
+
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
+    // Render scale: the level's pixel ratio × the dynamic (or fixed) resolution from Settings.
+    const Q = this.Q || LEVELS[this.quality.level];
+    const fixed = this.gfx && this.gfx.resolution !== 'auto' ? Number(this.gfx.resolution) : null;
+    const scale = fixed || this.quality.scale || 1;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, Q.ratio) * scale);
     this.renderer.setSize(w, h, false);
-    if (this.composer) { this.composer.setPixelRatio(this.renderer.getPixelRatio()); this.composer.setSize(w, h); }
+    if (this.composer) {
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setSize(w, h);
+      // Bloom at half resolution: it's a blur anyway, and it's the most expensive pass.
+      const pr = this.renderer.getPixelRatio();
+      this.bloom.setSize(Math.round((w * pr) / 2), Math.round((h * pr) / 2));
+    }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -330,6 +396,11 @@ export class World {
       let e = this.players.get(p.id);
       if (!e) {
         const avatar = new Avatar(p.avatar, { name: p.name });
+        if (p.id === this.localId) {
+          // Your Okey hands come up at the side of the screen when your character uses a hand.
+          const play = avatar.play.bind(avatar);
+          avatar.play = (name, dur) => { play(name, dur); if (OKEY_GESTURES[name] !== undefined) this.okeyHandGesture(OKEY_GESTURES[name]); };
+        }
         this.scene.add(avatar.group);
         this.attachSounds(avatar);
         const sp = this.spawnPoint();
@@ -353,13 +424,14 @@ export class World {
       e.connected = p.connected;
       e.avatar.setName(p.name);
       e.avatar.setConfig(p.avatar);
+      e.avatar.seatKind = p.table || null;
       e.avatar.group.visible = p.connected || Boolean(p.table);
       if (p.id === this.localId) {
         if (p.table && !wasSeated) {
           // Just sat down: face the table.
           const s = this.seatPose(p.table, p.seat);
           this.me.yaw = s.yaw;
-          this.me.pitch = p.table === 'okey' && this.okeyLookDown ? -0.8 : -0.55;
+          this.me.pitch = p.table === 'okey' ? OKEY_PITCH : -0.55;
           this.unlock();
           this.camera.fov = 62;
           this.camera.updateProjectionMatrix();
@@ -446,6 +518,7 @@ export class World {
     this.canvas.style.cursor = 'grabbing';
     const local = this.okey.pointOnTable(ray);
     if (d.kind === 'rack') {
+      if (this.okey.draggingId !== d.id) this.okey.liftTile(d.id, true);
       this.okey.draggingId = d.id;
       this.okey.dragTile(d.id, local);
     }
@@ -461,10 +534,11 @@ export class World {
     const slot = this.okey.slotAt(local);
     const act = (a) => { if (this.onOkeyAction) this.onOkeyAction(a); };
     if (d.kind === 'rack') {
+      if (this.okey.draggingId !== null) this.okey.liftTile(this.okey.draggingId, false);
       this.okey.draggingId = null;
       if (d.moved) {
         const zone = this.okey.zoneAt(local, this.okeyLeftSeat());
-        if (slot) act({ type: 'move', id: d.id, slot });
+        if (slot) { act({ type: 'move', id: d.id, slot }); this.okeyHandGesture(1); }
         else if (zone === 'middle') act({ type: 'finish', id: d.id });
         else if (zone === 'discard' || (local && Math.hypot(local.x, local.z) < 0.4)) act({ type: 'discard', id: d.id });
       }
@@ -1631,6 +1705,183 @@ export class World {
     return this.tableView;
   }
 
+
+  // ---------------- keeping the table in view ----------------
+  /** Your Okey hands come up at one side for a moment (draw, place, throw, drink, smoke). */
+  okeyHandGesture(side = 1) {
+    const seat = this.mySeat();
+    if (!seat || seat.table !== 'okey') return;
+    this.okeyGesture = { t0: performance.now(), side };
+  }
+
+  updateOkeyHands(now) {
+    const seat = this.mySeat();
+    const on = seat && seat.table === 'okey' && !this.isOverview(now);
+    const g = this.okeyGesture;
+    const dur = 420;
+    const u = g ? (now - g.t0) / dur : 1;
+    if (g && u >= 1) this.okeyGesture = null;
+    const cam = this.camera;
+    const skin = (this.mine() && this.mine().avatar.cfg.skin) || '#e8b08f';
+    this.okeyHands.forEach((h, i) => {
+      // Up and down again in ~0.4 s; only the gesturing hand comes up, at the screen edge.
+      const lift = on && g && g.side === i ? Math.sin(Math.min(1, u) * Math.PI) : 0;
+      h.visible = Boolean(on && lift > 0.01);
+      if (!h.visible) return;
+      if (!h.parent) this.scene.add(h);
+      h.userData.skin.color.set(skin);
+      const sx = i === 0 ? -1 : 1;
+      const rest = new THREE.Vector3(sx * 0.34, -0.4, -0.45);
+      const up = new THREE.Vector3(sx * 0.31, -0.19, -0.45);
+      h.position.copy(rest.lerp(up, lift).applyQuaternion(cam.quaternion)).add(cam.position);
+      h.quaternion.copy(cam.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.5, -sx * 0.35, sx * (0.25 + lift * 0.3))));
+      h.userData.middle.rotation.x = 1.1 - lift * 0.5; // a little grab
+    });
+  }
+
+  /**
+   * Points of the table that must stay visible from your seat, in world space. `grid`: in the Okey
+   * top-down view, also points all over the table top (nothing may lean over any of it).
+   */
+  keepVisible(seat, grid = true) {
+    const pts = [];
+    if (seat.table === 'okey') {
+      const o = this.okey;
+      const k = seat.seat;
+      const rack = o.rackWorld(k);
+      const right = o.right(k);
+      [-0.36, 0, 0.36].forEach((a) => pts.push(rack.clone().addScaledVector(right, a)));
+      pts.push(o.pileWorld());
+      const r = o.state && o.state.round;
+      const ind = r && o.tiles.get(r.indicator);
+      if (ind) pts.push(ind.getWorldPosition(new THREE.Vector3()));
+      pts.push(o.root.localToWorld(o.discardSpot(k)));
+      const left = this.okeyLeftSeat();
+      if (left >= 0 && left !== k) pts.push(o.root.localToWorld(o.discardSpot(left)));
+      if (grid && this.isOverview(performance.now())) {
+        // Top-down: the table top stays clear of drinks and smoke too (heads: see updateFades).
+        for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) pts.push(o.root.localToWorld(new THREE.Vector3(i * 0.31, 0.8, j * 0.31)));
+      }
+    } else if (seat.table === 'poker') {
+      pts.push(this.poker.cardsWorld(seat.seat), new THREE.Vector3(TABLES.poker.x, TABLE_Y + 0.05, TABLES.poker.z));
+    } else if (seat.table === 'monopoly') {
+      const c = new THREE.Vector3(TABLES.monopoly.x, MONO_TOP + 0.05, TABLES.monopoly.z);
+      pts.push(c, c.clone().add(new THREE.Vector3(0.8, 0, 0)), c.clone().add(new THREE.Vector3(-0.8, 0, 0)), c.clone().add(new THREE.Vector3(0, 0, 0.8)), c.clone().add(new THREE.Vector3(0, 0, -0.8)));
+    }
+    return pts;
+  }
+
+  /**
+   * Seated: anything between your eyes and the important parts of the table (another player's
+   * head, nose, hood or arms, a drink, smoke) fades to 25% while it's in the way, then back.
+   * A few rays every other frame; only on your screen.
+   */
+  updateFades(dt) {
+    const seat = this.mySeat();
+    const hits = new Set();
+    // Every 3rd frame is plenty for a fade that takes a few frames anyway.
+    if (seat && (this.fadeFrame++ % 3) === 0) {
+      const owners = [];
+      this.players.forEach((e, id) => {
+        if (id === this.localId || !e.avatar.group.visible) return;
+        if (e.avatar.group.position.distanceToSquared(this.camera.position) > 16) return;
+        e.avatar.group.userData.avatar = true;
+        owners.push(e.avatar.group);
+        if (e.drink && e.drink.view && e.drink.view.group) owners.push(e.drink.view.group);
+      });
+      const mine = this.mine();
+      if (mine && mine.drink && mine.drink.view && mine.drink.view.group) owners.push(mine.drink.view.group);
+      const eye = this.camera.position;
+      // Cheap first test: only rays that pass through an owner's bounding sphere look closer.
+      const boxes = owners.map((o) => new THREE.Box3().setFromObject(o));
+      const spheres = boxes.map((b) => b.getBoundingSphere(new THREE.Sphere()));
+      if (seat.table === 'okey' && this.isOverview(performance.now())) {
+        // Looking straight down, a neighbour's head, nose or hood over any part of the table is in
+        // the way: compare their outline on screen with the table's.
+        const rect = (pts) => { const r = { x0: 1, y0: 1, x1: -1, y1: -1 }; pts.forEach((p) => { const v = p.clone().project(this.camera); r.x0 = Math.min(r.x0, v.x); r.x1 = Math.max(r.x1, v.x); r.y0 = Math.min(r.y0, v.y); r.y1 = Math.max(r.y1, v.y); }); return r; };
+        const o = this.okey;
+        const table = rect([[-0.6, -0.6], [0.6, -0.6], [0.6, 0.6], [-0.6, 0.6]].map(([x, z]) => o.root.localToWorld(new THREE.Vector3(x, 0.8, z))));
+        owners.forEach((ow, i) => {
+          if (!this.players.has(ow.userData.playerId) && !ow.userData.avatar) return;
+          const b = boxes[i];
+          const r = rect([0, 1, 2, 3, 4, 5, 6, 7].map((k) => new THREE.Vector3(k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z)));
+          if (r.x1 > table.x0 + 0.02 && r.x0 < table.x1 - 0.02 && r.y1 > table.y0 + 0.02 && r.y0 < table.y1 - 0.02) hits.add(ow);
+        });
+      }
+      this.raycaster.camera = this.camera;
+      this.keepVisible(seat).forEach((pt) => {
+        const dir = pt.clone().sub(eye);
+        const far = dir.length() - 0.04;
+        if (far <= 0) return;
+        this.raycaster.set(eye, dir.normalize());
+        this.raycaster.far = far;
+        const ray = this.raycaster.ray;
+        owners.forEach((o, i) => {
+          if (hits.has(o) || !ray.intersectsSphere(spheres[i])) return;
+          if (this.raycaster.intersectObject(o, true).length) hits.add(o);
+        });
+      });
+      this.raycaster.far = Infinity;
+      this.fadeHits = hits;
+    }
+    const want = this.fadeHits || new Set();
+    if (!seat) this.fadeHits = null;
+    this.fadeSmoke(seat);
+    want.forEach((o) => { if (!this.fades.has(o)) this.fades.set(o, { k: 1, mats: null }); });
+    this.fades.forEach((f, o) => {
+      const target = seat && want.has(o) ? FADE_TO : 1;
+      f.k += (target - f.k) * Math.min(1, dt * 8);
+      if (Math.abs(f.k - target) < 0.01) f.k = target;
+      if (!f.mats) {
+        // Swap in see-through copies of the materials (the originals may be shared).
+        f.mats = [];
+        o.traverse((m) => {
+          if (!m.isMesh) return;
+          const orig = m.material;
+          const faded = [].concat(orig).map((x) => { const c = x.clone(); c.transparent = true; c.depthWrite = false; return c; });
+          f.mats.push([m, orig, Array.isArray(orig) ? faded : faded[0]]);
+          m.material = Array.isArray(orig) ? faded : faded[0];
+        });
+      }
+      f.mats.forEach(([, orig, faded]) => [].concat(faded).forEach((x, i) => { x.opacity = [].concat(orig)[i].opacity * f.k; }));
+      if (f.k === 1) {
+        f.mats.forEach(([m, orig, faded]) => { m.material = orig; [].concat(faded).forEach((x) => x.dispose()); });
+        this.fades.delete(o);
+      }
+    });
+  }
+
+  /**
+   * Smoke puffs come and go every frame, so they're checked every frame: a puff over a spot that
+   * must stay visible (or, looking down at the Okey table, over the table) is drawn at 25%.
+   */
+  fadeSmoke(seat) {
+    const list = this.smoke.list;
+    if (!seat || !list.length) return;
+    const cam = this.camera;
+    const pts = this.keepVisible(seat, false).map((p) => ({ v: p.clone().project(cam), d: p.distanceTo(cam.position) }));
+    let rect = null;
+    if (seat.table === 'okey' && this.isOverview(performance.now())) {
+      rect = { x0: 1, y0: 1, x1: -1, y1: -1 };
+      [[-0.6, -0.6], [0.6, -0.6], [0.6, 0.6], [-0.6, 0.6]].forEach(([x, z]) => {
+        const v = this.okey.root.localToWorld(new THREE.Vector3(x, 0.8, z)).project(cam);
+        rect.x0 = Math.min(rect.x0, v.x); rect.x1 = Math.max(rect.x1, v.x); rect.y0 = Math.min(rect.y0, v.y); rect.y1 = Math.max(rect.y1, v.y);
+      });
+    }
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+    list.forEach((p) => {
+      const pos = p.s.position;
+      const d = pos.distanceTo(cam.position);
+      const v = pos.clone().project(cam);
+      if (v.z > 1) { p.faded = false; return; }
+      const r = (p.s.scale.x / 2) / (d * tanHalf); // its radius on screen (NDC, vertical)
+      const over = (rect && v.x > rect.x0 - r && v.x < rect.x1 + r && v.y > rect.y0 - r && v.y < rect.y1 + r)
+        || pts.some((q) => q.d > d && Math.abs(q.v.x - v.x) < r / cam.aspect * 1.2 + 0.02 && Math.abs(q.v.y - v.y) < r * 1.2 + 0.02);
+      p.faded = over;
+      if (over) p.s.material.opacity *= FADE_TO;
+    });
+  }
+
   // ---------------- loop ----------------
   /**
    * Compile every shader and upload every texture up front, so looking around (or the first
@@ -1654,9 +1905,13 @@ export class World {
 
   start() {
     this.warmUp();
+    this.stats = new FrameStats();
     let last = performance.now();
     const loop = () => {
       requestAnimationFrame(loop);
+      // Tests with several players in one machine pause the pages they aren't looking at.
+      if (this.paused) { this.clock.getDelta(); return; }
+      this.frameNo = (this.frameNo || 0) + 1;
       const t0 = performance.now();
       // Animation never takes a step longer than 50 ms; walking gets the real time (in sub-steps),
       // so a slow computer shows fewer frames but you still cross the room at the same speed.
@@ -1664,7 +1919,9 @@ export class World {
       const dt = Math.min(0.05, real);
       this.update(dt, real);
       if (this.renderer.shadowMap.enabled && this.quality.shadowFrame()) this.renderer.shadowMap.needsUpdate = true;
+      this.renderer.info.reset();
       if (this.useBloom) this.composer.render(); else this.renderer.render(this.scene, this.camera);
+      this.stats.frame(t0 - last, this.renderer.info);
       this.quality.sample(t0 - last);
       last = t0;
     };
@@ -1690,6 +1947,8 @@ export class World {
     this.updateSmoking(dt, now);
     this.updateButts(dt, now);
     this.chalk.update(now);
+    this.updateOkeyHands(now);
+    this.updateFades(dt);
     this.fan.update(dt, this.mouseOverCanvas && !this.locked() ? this.mouse : null);
     this.updatePrompt();
     this.updateHover();
@@ -1697,8 +1956,10 @@ export class World {
   }
 
   /**
-   * Characters you can see animate every frame; ones behind you or far away every 4th frame
-   * (with the time they missed), which keeps big lobbies smooth.
+   * Characters: level of detail by distance (full within 6 m, simpler to 15 m, simplest beyond;
+   * one rebuild a frame at most, with a little slack so nobody flickers between two levels), and
+   * animation at full rate nearby, every other frame past 8 m, not at all off screen.
+   * Settings → character detail "low" moves everyone one level down.
    */
   updateAvatars(dt) {
     const cam = this.camera;
@@ -1706,20 +1967,35 @@ export class World {
     this.projScreen.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreen);
     this.avFrame = (this.avFrame || 0) + 1;
-    const step = (av, k) => {
-      av.skipDt = (av.skipDt || 0) + dt;
-      if (k && this.avFrame % 4 !== k % 4) return;
-      av.update(Math.min(0.12, av.skipDt));
-      av.skipDt = 0;
-    };
-    let k = 0;
+    const lowDetail = this.gfx && this.gfx.characters === 'low';
+    let rebuilt = false;
     this.players.forEach((e, id) => {
       const av = e.avatar;
-      k++;
-      if (id === this.localId || av.action) { step(av, 0); return; }
+      av.skipDt = (av.skipDt || 0) + dt;
       this.avSphere.center.copy(av.group.position).setY(av.group.position.y + 1);
-      const near = this.avSphere.center.distanceToSquared(cam.position) < 196;
-      step(av, near && this.frustum.intersectsSphere(this.avSphere) ? 0 : k);
+      const d = Math.sqrt(this.avSphere.center.distanceToSquared(cam.position));
+      const seen = this.frustum.intersectsSphere(this.avSphere);
+      if (id !== this.localId && !rebuilt) {
+        const cur = av.lod || 0;
+        const near = lowDetail ? 3 : 6;
+        const far = lowDetail ? 9 : 15;
+        // Half a metre of slack each way, so standing on a boundary doesn't flip back and forth.
+        let want = cur;
+        if (cur === 0 && d > near + 0.5) want = d > far + 0.5 ? 2 : 1;
+        else if (cur === 1 && d < near - 0.5) want = 0;
+        else if (cur === 1 && d > far + 0.5) want = 2;
+        else if (cur === 2 && d < far - 0.5) want = d < near - 0.5 ? 0 : 1;
+        if (lowDetail) want = Math.max(1, want);
+        if (want !== cur && av.setLod(want)) { rebuilt = true; this.renderer.shadowMap.needsUpdate = true; }
+      }
+      let run = true;
+      if (id !== this.localId && !av.action) {
+        if (!seen) run = false;                          // off screen: frozen
+        else if (d > 8) run = (this.avFrame + e.avatar.group.id) % 2 === 0; // far: half rate
+      }
+      if (!run) { av.skipDt = Math.min(av.skipDt, 0.25); return; }
+      av.update(Math.min(0.12, av.skipDt));
+      av.skipDt = 0;
     });
   }
 
@@ -1781,6 +2057,12 @@ export class World {
       }
     } else if (seat) {
       const s = this.seatPose(seat.table, seat.seat);
+      if (seat.table === 'okey' && !this.dragging && !this.locked()) {
+        // Let go of the right mouse button: the view eases back to the seat view.
+        const k = Math.min(1, dt * 5);
+        me.yaw += wrap(s.yaw - me.yaw) * k;
+        me.pitch += (OKEY_PITCH - me.pitch) * k;
+      }
       me.x = s.x; me.z = s.z; me.y = 0; me.speed = 0;
       av.group.position.set(s.x, 0, s.z);
       av.group.rotation.y = s.yaw;
@@ -1792,8 +2074,12 @@ export class World {
     }
     const overview = this.isOverview(performance.now());
     // First person: hide your own head (and everything while walking).
-    av.group.visible = overview || Boolean(seat);
-    av.j.neck.visible = overview;
+    // At the Okey seat view the camera sits over your rack, so your own body is left out entirely.
+    av.group.visible = overview || (Boolean(seat) && seat.table !== 'okey');
+    av.j.neck.visible = overview && !seat;
+    const okeyArms = !(seat && seat.table === 'okey');
+    av.j.shL.visible = okeyArms;
+    av.j.shR.visible = okeyArms;
     if (av.tag) av.tag.visible = overview;
 
     const now = performance.now();
@@ -1898,7 +2184,12 @@ export class World {
       ({ pos, quat } = seat.table === 'monopoly' ? this.monopoly.boardCamera(s.yaw) : this.tables[seat.table].tableCamera(s.yaw));
     } else {
       const e = this.mine();
-      if (seat && e) {
+      if (seat && seat.table === 'okey') {
+        // Above and a little behind your seat: the whole rack at the bottom of the screen, the
+        // pile, the indicator and both neighbours' discards above it.
+        const s = this.seatPose('okey', seat.seat);
+        pos = new THREE.Vector3(s.x + Math.sin(s.yaw) * OKEY_EYE.back, OKEY_EYE.up, s.z + Math.cos(s.yaw) * OKEY_EYE.back);
+      } else if (seat && e) {
         pos = e.avatar.headWorld(new THREE.Vector3()).add(new THREE.Vector3(-Math.sin(me.yaw), 0.02, -Math.cos(me.yaw)).multiplyScalar(0.12));
       } else {
         const bob = Math.sin(performance.now() * 0.011) * 0.025 * Math.min(1, me.speed / 3);

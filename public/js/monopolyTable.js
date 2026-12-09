@@ -4,7 +4,7 @@ import { createToken } from './avatar.js';
 import * as TX from './textures.js';
 import { simulateThrow } from './dicePhysics.js';
 import {
-  paintBoard, BOARD_SIZE, tokenSpot, houseSpots, ownerSpot, spaceCenter, worldToSpace, spaceRect, TEX, CORNER, CELL,
+  paintBoard, loadBoardImages, BOARD_SIZE, tokenSpot, houseSpots, ownerSpot, spaceCenter, worldToSpace, spaceRect, TEX, CORNER, CELL,
 } from './boardLayout.js';
 
 export const TABLE_TOP = 0.78;
@@ -247,7 +247,8 @@ export class MonopolyTable {
       r.add(leg);
     });
 
-    const boardTex = new THREE.CanvasTexture(paintBoard(document.createElement('canvas'), this.board));
+    this.boardCanvas = document.createElement('canvas');
+    const boardTex = new THREE.CanvasTexture(paintBoard(this.boardCanvas, this.board));
     boardTex.colorSpace = THREE.SRGBColorSpace;
     boardTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
     this.boardMesh = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_SIZE, BOARD_SIZE), new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.75, envMapIntensity: 0.4 }));
@@ -327,6 +328,19 @@ export class MonopolyTable {
   }
 
   /** World-space AABB for collisions. */
+  /**
+   * Put another board on the table (a custom board picked before the game, or the game's own when
+   * you join): repaint the board texture, pictures included, once they've loaded.
+   */
+  async setBoard(board) {
+    this.board = board;
+    const seq = (this.boardSeq = (this.boardSeq || 0) + 1);
+    const images = await loadBoardImages(board);
+    if (seq !== this.boardSeq) return; // a newer board arrived meanwhile
+    paintBoard(this.boardCanvas, board, images);
+    this.boardMesh.material.map.needsUpdate = true;
+  }
+
   collider() {
     return { minX: this.center.x - TABLE_HALF, maxX: this.center.x + TABLE_HALF, minZ: this.center.z - TABLE_HALF, maxZ: this.center.z + TABLE_HALF };
   }

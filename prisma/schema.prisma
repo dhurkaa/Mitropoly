@@ -31,3 +31,14 @@ model PokerPlayer {
   darts21Marks  Int     @default(0) // 21 personal best in marks (0 = none yet)
   updatedAt    DateTime @updatedAt
 }
+
+// Custom Monopoly boards (server/boardStore.js). Created by the server on startup if missing.
+model MonopolyBoard {
+  code      String   @id // share code, e.g. "BRD-7KQ2"
+  owner     String // the player ID that made it (only they can change or delete it)
+  spec      Json // the board: names, prices, rents, cards, pictures (server/game/boards.js)
+  createdAt DateTime @default(now())
+  updatedAt DateTime
+
+  @@index([owner])
+}

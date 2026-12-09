@@ -157,7 +157,7 @@ export class Immersive {
     const me = room.players.find((p) => p.id === meId);
     const table = me && me.table;
     const where = (p) => ({ monopoly: '🎲 Monopoly', poker: '♠ Poker', okey: '🀄 Okey' }[p.table] || '🚶 Walking');
-    const cur = a.board ? a.board.currency : 'Maka';
+    const cur = 'Maka'; // the wallet, not the Monopoly board's money
     const lobby = `<section><h4>👥 ${esc(room.settings.lobbyName)} <span class="muted">· ${esc(room.code)} · ${room.players.length} here</span></h4>
       <ul class="tb-list">${room.players.map((p) => `<li class="${p.connected ? '' : 'off'}">
         <span class="swatch-mini" style="background:${esc(p.avatar.top)}"></span>
@@ -166,7 +166,7 @@ export class Immersive {
         <span class="muted small">${where(p)}</span></li>`).join('')}</ul></section>`;
 
     let tableHtml = '';
-    if (table === 'monopoly') tableHtml = this.tabMonopoly(cur);
+    if (table === 'monopoly') tableHtml = this.tabMonopoly(a.board ? a.board.currency : cur);
     else if (table === 'poker') tableHtml = this.tabPoker(cur);
     else if (table === 'okey') tableHtml = this.tabOkey();
     const darts = a.darts && a.darts.game;
