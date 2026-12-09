@@ -117,6 +117,7 @@ function renderPerfOverlay(force) {
   const w = app.world;
   const on = app.perfFull || w.gfx.fps;
   el.classList.toggle('hidden', !on);
+  document.body.classList.toggle('perf-on', Boolean(on)); // the Monopoly minimap moves down under it
   if (!on || !w.stats) return;
   const now = performance.now();
   if (!force && now - perfShownAt < 500) return;
@@ -300,7 +301,7 @@ function enterRoom(res) {
   app.world = new World($('#scene'), {
     board: res.board,
     low: LOW,
-    onHover: (i, x, y) => app.hud && app.hud.hover(i, x, y),
+    onHover: (i, x, y) => app.hud && app.hud.hoverBoard(i, x, y),
     onLocalMove: (t) => app.socket.volatile.emit('move', t),
     onPrompt: (html) => { const el = $('#sit-prompt'); el.innerHTML = html || ''; el.classList.toggle('hidden', !html); },
   });

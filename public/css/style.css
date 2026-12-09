@@ -879,3 +879,36 @@ body.immersive.hole-corner-on #chat { bottom: 196px; }
 
 #perf-overlay { position: absolute; top: 10px; right: 12px; z-index: 30; padding: 6px 10px; border-radius: 8px; background: rgba(0,0,0,.6); color: #cfe; font: 12px/1.5 ui-monospace, Consolas, monospace; pointer-events: none; text-align: right; }
 .gfx-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+
+/* Monopoly ownership minimap (top right at the table) */
+#mono-map { position: absolute; top: 14px; right: 14px; width: 290px; padding: 8px; z-index: 4; user-select: none; }
+body:not(.immersive) #mono-map, body.pin-table #mono-map { right: 318px; } /* left of the players panel */
+#mono-map.folded { width: auto; padding: 4px; }
+body.perf-on #mono-map { top: 46px; }
+#mono-map .mm-fold { all: unset; cursor: pointer; display: flex; justify-content: space-between; gap: 10px; width: 100%; box-sizing: border-box; padding: 2px 4px 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+#mono-map.folded .mm-fold { padding: 4px 8px; }
+#mono-map .mm-fold:focus-visible { outline: 2px solid #ffd54a; border-radius: 6px; }
+#mono-map .mm-board { position: relative; display: grid; grid-template: repeat(11, 1fr) / repeat(11, 1fr); gap: 1px; aspect-ratio: 1; }
+#mono-map .mm-c { position: relative; background: rgba(255,255,255,.06); border-radius: 2px; overflow: visible; cursor: default; }
+#mono-map .mm-c.buy { background: rgba(255,255,255,.12); }
+#mono-map .mm-c.owned { background: var(--o); }
+#mono-map .mm-c.mort { opacity: .38; background-image: repeating-linear-gradient(45deg, rgba(0,0,0,.45) 0 2px, transparent 2px 4px); }
+#mono-map .mm-c.mine { box-shadow: 0 0 0 2px #ffd54a; z-index: 1; }
+#mono-map .mm-c:hover { box-shadow: 0 0 0 2px #fff; z-index: 2; }
+#mono-map .mm-band { position: absolute; background: #888; }
+#mono-map .s-b .mm-band { left: 0; right: 0; top: 0; height: 28%; }
+#mono-map .s-t .mm-band { left: 0; right: 0; bottom: 0; height: 28%; }
+#mono-map .s-l .mm-band { top: 0; bottom: 0; right: 0; width: 28%; }
+#mono-map .s-r .mm-band { top: 0; bottom: 0; left: 0; width: 28%; }
+#mono-map .mm-i { position: absolute; inset: 0; display: grid; place-items: center; font-size: 9px; font-weight: 700; color: rgba(255,255,255,.75); line-height: 1; }
+#mono-map .mm-star { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: #ffd54a; text-shadow: 0 0 2px #000, 0 0 2px #000; line-height: 1; }
+#mono-map .mm-h { position: absolute; left: 0; right: 0; bottom: -1px; text-align: center; font: 700 8px/1 system-ui, sans-serif; color: #7dff8a; text-shadow: 0 0 2px #000; font-style: normal; letter-spacing: -1px; }
+#mono-map .mm-toks { position: absolute; top: -3px; left: 50%; transform: translateX(-50%); display: flex; gap: 1px; z-index: 3; pointer-events: none; }
+#mono-map .mm-tok { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px #000; }
+#mono-map .mm-tok.me { box-shadow: 0 0 0 1px #000, 0 0 0 2px #ffd54a; }
+#mono-map .mm-mid { grid-row: 2 / 11; grid-column: 2 / 11; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 6px 12px; font-size: 12px; overflow: hidden; }
+#mono-map .mm-p { display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mono-map .mm-p b { margin-left: auto; font-variant-numeric: tabular-nums; }
+#mono-map .mm-p.me { color: #ffd54a; font-weight: 600; }
+#mono-map .mm-key { margin-top: 4px; font-size: 10.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0 6px; }
+#mono-map .mm-key .k-mine { color: #ffd54a; }

@@ -46,7 +46,24 @@ export class Hud {
       hint: $('#click-hint'),
       decisions: $('#decision-cards'),
       fanActions: $('#fan-actions'),
+      map: $('#mono-map'),
     };
+    // Ownership minimap: hovering a space shows its card; the header folds it away (remembered).
+    this.mapFolded = localStorage.getItem('mitropoly.mapFolded') === '1';
+    this.el.map.addEventListener('mousemove', (e) => {
+      const cell = e.target.closest('[data-i]');
+      this.mapHover = true;
+      if (cell) this.hover(Number(cell.dataset.i), e.clientX, e.clientY);
+      else this.hover(-1);
+    });
+    this.el.map.addEventListener('mouseleave', () => { this.mapHover = false; this.hover(-1); });
+    this.el.map.addEventListener('click', (e) => {
+      if (e.target.closest('.mm-fold')) {
+        this.mapFolded = !this.mapFolded;
+        localStorage.setItem('mitropoly.mapFolded', this.mapFolded ? '1' : '0');
+        this.renderMap();
+      }
+    });
     this.onLine = null;    // (html, kind, src) => void: every feed line (the immersive HUD flashes some)
     this.onCard3D = null;  // (event, name) => void: Chance / Community Chest drawn in 3D
     this.onFan = null;     // (cards | null) => void: your property cards fanned out in 3D
@@ -215,6 +232,8 @@ export class Hud {
     this.el.actions.classList.toggle('hidden', !show);
     this.el.auction.classList.toggle('hidden', !show || !this.game || !this.game.auction);
     this.el.trades.classList.toggle('hidden', !show);
+    this.el.map.classList.toggle('hidden', !show || !this.game);
+    if (show && this.game) this.renderMap();
     if (show) this.renderActions();
     else { if (this.fanOpen) this.toggleFan(false); this.renderDecisions(); }
   }
@@ -241,6 +260,7 @@ export class Hud {
     this.refreshMonopolyVisibility();
     if (!here) return;
     this.renderPlayers();
+    this.renderMap();
     this.renderAuction();
     this.renderTrades();
     if (this.modalKind === 'manage') this.renderManage();
@@ -778,6 +798,47 @@ export class Hud {
     });
   }
 
+  // ---------------- ownership minimap ----------------
+  /** Where space i sits on an 11×11 board grid (GO bottom-right, as on the printed board). */
+  static mapCell(i) {
+    if (i <= 10) return [10, 10 - i];
+    if (i <= 20) return [20 - i, 0];
+    if (i <= 30) return [0, i - 20];
+    return [i - 30, 10];
+  }
+
+  /**
+   * The top-right minimap at the Monopoly table: every space, owned ones filled with the owner's
+   * colour, yours outlined in gold with a star, houses as dots, mortgaged ones faded, tokens on top,
+   * and how many properties each player holds. The 3D board looks the same from far away for every
+   * owner; this is the at-a-glance answer to "which ones are mine?".
+   */
+  renderMap() {
+    const el = this.el.map, g = this.game;
+    if (!g || !this.atMonopoly()) return;
+    const mine = (i) => g.props[i] && g.props[i].owner === this.me;
+    const alive = g.players.filter((p) => !p.bankrupt);
+    const owned = (id) => g.props.reduce((n, p) => n + (p && p.owner === id ? 1 : 0), 0);
+    const head = `<button class="mm-fold" aria-expanded="${!this.mapFolded}" title="${this.mapFolded ? 'Show' : 'Hide'} the ownership map">🗺️ Who owns what <span>${this.mapFolded ? '▸' : '▾'}</span></button>`;
+    if (this.mapFolded) { el.innerHTML = head; el.classList.add('folded'); return; }
+    el.classList.remove('folded');
+    let cells = '';
+    for (let i = 0; i < 40; i++) {
+      const s = this.space(i), p = g.props[i];
+      const [r, c] = Hud.mapCell(i);
+      const side = i < 10 ? 'b' : i < 20 ? 'l' : i < 30 ? 't' : 'r';
+      const owner = p && p.owner ? this.gp(p.owner) : null;
+      const cls = ['mm-c', `s-${side}`, i % 10 === 0 ? 'corner' : '', s.price ? 'buy' : '', owner ? 'owned' : '', mine(i) ? 'mine' : '', p && p.mortgaged ? 'mort' : ''].filter(Boolean).join(' ');
+      const band = s.group && this.board.groups[s.group] && s.type === 'street' ? `<i class="mm-band" style="background:${this.board.groups[s.group].color}"></i>` : '';
+      const houses = p && p.houses ? `<i class="mm-h">${p.houses === 5 ? 'H' : '•'.repeat(p.houses)}</i>` : '';
+      const tokens = alive.filter((x) => x.pos === i).map((x) => `<i class="mm-tok${x.id === this.me ? ' me' : ''}" style="background:${x.color}"></i>`).join('');
+      const icon = { go: 'GO', jail: '⛓', parking: 'P', gotojail: '➜', chance: '?', chest: '▣', tax: '$', station: '🚉', utility: '⚡' }[s.type] || '';
+      cells += `<div class="${cls}" data-i="${i}" style="grid-row:${r + 1};grid-column:${c + 1};${owner ? `--o:${owner.color}` : ''}" aria-label="${esc(s.name)}${owner ? `, ${esc(owner.name)}` : ''}">${band}${icon && s.type !== 'street' ? `<b class="mm-i">${icon}</b>` : ''}${mine(i) ? '<b class="mm-star">★</b>' : ''}${houses}${tokens ? `<span class="mm-toks">${tokens}</span>` : ''}</div>`;
+    }
+    const legend = alive.map((x) => `<div class="mm-p${x.id === this.me ? ' me' : ''}"><i class="dot" style="background:${x.color}"></i>${esc(x.id === this.me ? 'You' : x.name)}<b>${owned(x.id)}</b></div>`).join('');
+    el.innerHTML = `${head}<div class="mm-board" role="img" aria-label="Board ownership map">${cells}<div class="mm-mid">${legend}<div class="mm-key"><span class="k-mine">★ yours</span> <span class="k-mort">faded = mortgaged</span></div></div></div>`;
+  }
+
   // ---------------- tooltip ----------------
   propertyCard(i) {
     const s = this.space(i);
@@ -813,6 +874,9 @@ export class Hud {
       <div class="pc-body">${body}${status}${here.length ? `<div class="pc-here">${here.map((x) => `${this.dot(x.id)}${esc(x.name)}${x.inJail ? ' (in jail)' : ''}`).join(' ')}</div>` : ''}</div>`;
   }
 
+  /** The 3D board's hover, every frame: the minimap's card wins while the mouse is on the map. */
+  hoverBoard(i, x, y) { if (!this.mapHover) this.hover(i, x, y); }
+
   hover(i, x, y) {
     const tip = this.el.tooltip;
     if (i < 0 || this.modalKind) { tip.classList.add('hidden'); this.hoverIdx = -1; return; }
@@ -823,7 +887,9 @@ export class Hud {
     }
     tip.classList.remove('hidden');
     const w = tip.offsetWidth, h = tip.offsetHeight;
-    tip.style.left = `${Math.min(window.innerWidth - w - 10, x + 18)}px`;
+    // From the minimap, open to its left so the card doesn't cover the map.
+    const left = this.mapHover ? this.el.map.getBoundingClientRect().left - w - 10 : Math.min(window.innerWidth - w - 10, x + 18);
+    tip.style.left = `${Math.max(10, left)}px`;
     tip.style.top = `${Math.min(window.innerHeight - h - 10, Math.max(10, y - h / 2))}px`;
   }
 
@@ -882,6 +948,7 @@ export class Hud {
         <h4>At a table</h4>
         <p>Hold <kbd>right mouse</kbd> and drag to look around · <kbd>scroll</kbd> to zoom · <kbd>V</kbd> overhead view.</p>
         <p>When anyone rolls the dice, the camera swings over the board so you can watch where the token lands (switch off with 🎥 at the top).</p>
+        <p><b>Who owns what</b> (top right at the Monopoly table): every space in its owner's colour, yours starred in gold, houses as dots, mortgaged ones faded, and how many each player holds. Hover a space for its card; click the header to fold it.</p>
         <p>Monopoly: <kbd>R</kbd> roll · <kbd>B</kbd> buy (a quick tap) · <kbd>E</kbd> end turn · <kbd>P</kbd> your property cards (fanned out in front of you: click one to build, sell or mortgage) · <kbd>T</kbd> trade · <kbd>Y</kbd> / <kbd>N</kbd> collect rent or let it slide. Hover a space to see its card. Everyone's cash sits in front of their seat and on their name tag.</p>
         <p>Poker: <kbd>F</kbd> fold · <kbd>C</kbd> check / call. Type an amount in the box and press <kbd>Enter</kbd> to bet or raise (Min / ½ Pot / Pot / Max fill it in). Your cards sit face down in the bottom-left corner in every view: hold <kbd>Space</kbd> (or press and hold them) to peek; ⚙️ Settings → Poker can keep them face up. Your chips are saved and follow you to any poker table.</p>
         <p>The chalkboard next to the poker table keeps score for this lobby (also under 📋 Scoreboard). Record your own “Check / Call / Raise / All-in / Fold / Win” lines under 🎙️ My voice lines or ⚙️.</p>

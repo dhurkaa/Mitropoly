@@ -4,7 +4,7 @@
  *   Ana buys a pack at the cigarette machine (E), lights up (C) and takes a drag; Bo sees it.
  *   Ana offers Bo a cigarette (F); he accepts and it moves between their inventories.
  *   Darts: Ana sets up 501 at the line, Bo joins, Ana throws a full turn of 3; both see the same darts.
- *   Monopoly: Bo lands on Ana's property and she lets it slide (8-second prompt).
+ *   Monopoly: Bo lands on Ana's property and she lets it slide (8-second prompt); the ownership minimap.
  *   Okey: a full round, played through the rack panel, to a finish (after a refused, red-highlighted try).
  *
  * Needs Google Chrome (set CHROME_PATH if it isn't in the usual place). Run: npm run test:browser
@@ -302,6 +302,12 @@ try {
   ok(await payer(`__app.hud.game.log.some((l) => / let .* off the hook \\(\\d+ Maka\\)/.test(l.text))`), 'the log says "… let … off the hook (… Maka)"');
   await until(payer, `__app.world.avatarOf('${ownerId}').action && __app.world.avatarOf('${ownerId}').action.name === 'wave'`, 3000, 'wave').catch(() => {});
   ok(await payer(`Boolean(__app.world.avatarOf('${ownerId}').action && __app.world.avatarOf('${ownerId}').action.name === 'wave')`), 'and the owner\'s character waves');
+  // The ownership minimap (top right): space 3 is the owner's, starred for them only.
+  const cell3 = `document.querySelector('#mono-map .mm-c[data-i="3"]')`;
+  ok(await owner(`!document.querySelector('#mono-map').classList.contains('hidden') && document.querySelectorAll('#mono-map .mm-c').length === 40`), 'the ownership minimap shows all 40 spaces at the table');
+  ok(await owner(`${cell3}.classList.contains('mine') && Boolean(${cell3}.querySelector('.mm-star'))`), 'the owner sees space 3 starred as theirs');
+  ok(await payer(`${cell3}.classList.contains('owned') && !${cell3}.classList.contains('mine') && /Bo|Ana/.test(${cell3}.getAttribute('aria-label'))`), "the other player sees it in the owner's colour, not starred");
+  ok(await owner(`/You\\s*1/.test(document.querySelector('#mono-map .mm-mid').innerText)`), 'and the count says "You 1"');
   await A(emitP('action', { type: 'bankrupt' }));
   await until(A, `__app.hud.game && __app.hud.game.phase === 'over'`, 4000, 'game over');
   await A(emitP('resetMonopoly', null));

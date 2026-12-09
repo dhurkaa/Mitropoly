@@ -97,7 +97,7 @@ Prefer panels? **⚙️ Settings → Immersive HUD** off brings back the classic
 | --- | --- |
 | Walking | Click the view to look around. **WASD** move, **Shift** run, **Space** jump, **Esc** free the mouse, **E** sit at a nearby chair |
 | At a table | Hold **right mouse** and drag to look around, **scroll** to zoom, **V** overhead view, **Q** stand up |
-| Monopoly | **R** roll, **B** buy (a quick tap), **E** end turn, **P** property cards, **T** trade, **Y** / **N** collect rent or let it slide. Hover a space to see its card |
+| Monopoly | **R** roll, **B** buy (a quick tap), **E** end turn, **P** property cards, **T** trade, **Y** / **N** collect rent or let it slide. Hover a space to see its card. Top right: the **Who owns what** map (every space in its owner's colour, yours starred in gold, houses, mortgages, tokens, a count per player; hover for the card, click the header to fold it) |
 | Poker | **F** fold, **C** check or call (while it's your turn). Type an amount in the bet box and press **Enter** to bet or raise. Min, ½ Pot, Pot and Max fill in the box |
 | Peeking | Hold **Space** to look at your cards. On a touch screen, press and hold the cards |
 | The bar | Walk up to the counter and press **E** to order. **G** sip, **X** put it down (on the bar) or throw it away |

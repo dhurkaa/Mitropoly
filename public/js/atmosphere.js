@@ -293,14 +293,19 @@ export class Atmosphere {
     r.shadowMap.needsUpdate = shadowUpdate || r.shadowMap.enabled;
     this.scene.remove(cam);
     const pmrem = new THREE.PMREMGenerator(r);
-    const env = pmrem.fromCubemap(rt.texture).texture;
+    // Keep the render target, not just its texture: disposing only the texture leaves the target
+    // (and a texture slot) behind on every capture, i.e. on every graphics level change.
+    const envTarget = pmrem.fromCubemap(rt.texture);
+    const env = envTarget.texture;
     pmrem.dispose();
     rt.dispose();
-    const old = this.env;
+    const old = this.env, oldTarget = this.envTarget;
     this.env = env;
+    this.envTarget = envTarget;
     this.envSize = size;
     if (this.scene.environment !== null || !old) this.scene.environment = env; // reflections may be switched off
-    if (old) old.dispose();
+    if (oldTarget) oldTarget.dispose();
+    else if (old) old.dispose();
     this.fx.visible = true;
     shown.forEach((o) => { o.visible = true; });
     return env;
