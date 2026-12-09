@@ -854,7 +854,7 @@ function setupImmersive() {
   w.onDartLand = (ev, dart, at) => {
     if (!app.imm.on || !at) return;
     const miss = dart.where !== 'board' || dart.label === 'MISS';
-    const marks = dart.marks !== undefined; // Cricket / Cricket-Style 21: "T20 – 3 marks"
+    const marks = dart.marks !== undefined; // Standard Cricket / 21: "T20 – 3 marks"
     const text = dart.where === 'wall' ? 'Wall! Miss' : dart.where !== 'board' ? 'Floor… Miss' : miss ? 'Miss' : marks ? esc(dart.note) : `${esc(dart.label)} – ${dart.score}${dart.bust ? ' · BUST' : ''}`;
     app.imm.floatAt(at.clone().setX(at.x - 0.08), text, { cls: miss || dart.bust || (marks && !dart.marks) ? 'bad' : (marks ? dart.marks >= 3 || dart.closed || dart.completed : dart.score >= 50) ? 'big' : '' });
   };

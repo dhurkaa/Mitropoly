@@ -241,7 +241,7 @@ export class World {
     this.refreshReflections();
 
     // Fewer draw calls: small props don't cast shadows; the tables' static parts are merged.
-    [this.okey.statics, this.poker.statics].forEach((g) => { if (g) mergeStatic(g); });
+    [this.okey.statics, this.poker.statics, this.darts.root].forEach((g) => { if (g) mergeStatic(g); });
     trimShadowCasters(this.scene);
     this.shadowLights = [];
     this.scene.traverse((o) => { if (o.isLight && o.castShadow) this.shadowLights.push(o); });
@@ -556,6 +556,10 @@ export class World {
     this.syncSmoke(e, null);
     if (e.table === 'poker') this.poker.setPeek(e.seat, false);
     this.scene.remove(e.avatar.group);
+    // A faded copy of their materials (things in the way at a table) goes with them.
+    const f = this.fades.get(e.avatar.group);
+    if (f && f.mats) f.mats.forEach(([, , faded]) => [].concat(faded).forEach((x) => x.dispose()));
+    this.fades.delete(e.avatar.group);
     e.avatar.dispose();
     this.players.delete(id);
   }

@@ -246,7 +246,9 @@ export function buildRoom(scene, { low = false } = {}) {
     }
   });
   Object.entries(bottleGeos).forEach(([c, geos]) => {
-    root.add(new THREE.Mesh(mergeGeometries(geos), new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.08, metalness: 0, transmission: low ? 0 : 0.6, thickness: 0.05, transparent: true, opacity: 0.88, emissive: c, emissiveIntensity: 0.12 })));
+    // Plain see-through glass, no `transmission`: any transmissive material makes three.js draw
+    // the whole room a second time every frame (twice the draw calls) just for the bottles.
+    root.add(new THREE.Mesh(mergeGeometries(geos), new THREE.MeshStandardMaterial({ color: c, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.78, emissive: c, emissiveIntensity: 0.22, envMapIntensity: 1.4 })));
   });
   // Beer taps
   for (let i = 0; i < 4; i++) {
@@ -260,7 +262,7 @@ export function buildRoom(scene, { low = false } = {}) {
   // Pendants over the counter: the bar is somewhere you can see who you're talking to.
   const pendantShade = new THREE.MeshStandardMaterial({ color: '#7a2a16', roughness: 0.35, metalness: 0.2, side: THREE.DoubleSide });
   const pendantGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.5, 0.8), toneMapped: false });
-  [-2.6, 0, 2.6].forEach((x) => {
+  [-3.1, 3.1].forEach((x) => { // either side of the neon sign, so the cords and shades never cross it
     const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.2, 0.2, 20, 1, true), pendantShade);
     shade.position.set(x, 2.5, barZ + 0.1);
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), pendantGlow);

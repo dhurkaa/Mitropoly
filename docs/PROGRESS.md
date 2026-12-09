@@ -1,7 +1,7 @@
 # Progress
 
 **Branch:** `development/mitropoly-2.0` (from `main` d881ab9). Nothing pushed, nothing deployed.
-**Phase:** 0 done · 1 started · 4 started (critical fixes only). Last updated 2026-12-08.
+**Phase:** 0 done · 1 started · 4 started (critical fixes only) · owner's feature batch of 2026-12-09 done (see below). Last updated 2026-12-09.
 
 ## Done
 | Commit | What |
@@ -10,6 +10,19 @@
 | 795e9ad | Wallet identity hole closed (`admit` + `Room.record`), per-connection rate limits, voice-line name check, security headers, `/ready`, no static caching in development |
 | 5c5d915 | An unreadable `players.json` is set aside instead of overwritten (SECURITY M2a) |
 | a59e7ce | `CLAUDE.md`, `docs/*`, `.env.example`, GitHub Actions for `npm test`, before/after screenshots, README update |
+
+## 2026-12-09 batch (owner's request)
+| Commit | What |
+|---|---|
+| 066bc04 | Renamed to MAK PUB; darts Standard Cricket + new 21 (coin flip, tiebreakers, bests); poker cards in the corner |
+| abf1a76 | Custom Monopoly boards (editor, storage, engine), clear Okey view (camera, hands, fades), character LOD, Auto/dynamic resolution, graphics switches, F3 |
+| (next) | Bottles without transmission (half the draw calls), per-joint character merge, darts corner merged, leak fixes, README/Help, benchmark + Okey view tests |
+
+Not done from that request (honest list): game-state diffs over the network; instancing of chips/tiles/houses/
+butts/chairs (bottles and books were already merged); texture atlases; lightmaps / static shadow baking;
+room-zone occlusion culling; lazy building of table assets with a loading bar; lazy voice clips; UI re-render
+throttling to 10/s (not audited; voice speaking checks already run ~8×/s); a 30-minute soak; the 300-draw-call budget in the
+two crowded views (see PERFORMANCE.md).
 
 ## Verified (how)
 - `npm test`: 11 suites green, including new `test/quality.mjs` and `test/security.js`.

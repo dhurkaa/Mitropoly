@@ -11,6 +11,12 @@
 | 2026-12-08 | Local movement is sub-stepped with real elapsed time | Walking speed depended on frame rate below 20 fps. |
 | 2026-12-08 | Static files are cached only when `NODE_ENV=production` | Edits didn't show up in development. |
 
+| 2026-12-09 | Name MAK PUB; the default Monopoly board stays MITROPOLY; storage keys unchanged | Owner's request; renaming keys would wipe wallets. |
+| 2026-12-09 | Custom board = fixed layout + editable content; cards keep their actions | Keeps the rules engine and its tests valid; only data changes. |
+| 2026-12-09 | Host's "Passing GO" setting defaults to the board's own salary | The board now carries one; an explicit host value still overrides. |
+| 2026-12-09 | Okey: hide your own body in the seat view instead of trimming it | The camera sits over the rack; nothing of you is useful there. |
+| 2026-12-09 | Character LOD by rebuilding the rig with lower-poly shapes | Reuses the procedural rig; one rebuild a frame at most. |
+
 ## Open — need the owner
 1. **Maka faucet (SECURITY H2):** fixed starting balance and a minimum rebuy wait would change
    current house rules. How strict?

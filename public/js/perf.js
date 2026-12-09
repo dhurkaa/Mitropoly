@@ -98,6 +98,43 @@ export function mergeChildren(top) {
   return removed;
 }
 
+/**
+ * For a rig: every animated joint (`keep`) gets ONE mesh per material for everything that hangs
+ * off it and doesn't move by itself (plain groups included, other joints and `dynamic` parts
+ * excluded). A character goes from ~50 draw calls to about half that, and moves exactly the same.
+ */
+export function mergeRig(root, keep) {
+  root.updateMatrixWorld(true);
+  const isJoint = (o) => o === root || keep.has(o);
+  const nodes = [root, ...keep].filter(Boolean);
+  let removed = 0;
+  nodes.forEach((node) => {
+    const inv = new THREE.Matrix4().copy(node.matrixWorld).invert();
+    const groups = new Map();
+    const visit = (o) => {
+      o.children.forEach((c) => {
+        if (isJoint(c) || c.userData.dynamic || !c.visible) return;
+        if (mergeable(c) && !c.children.length) {
+          const key = `${c.material.uuid}|${c.castShadow}|${c.receiveShadow}|${signature(c.geometry)}`;
+          if (!groups.has(key)) groups.set(key, { material: c.material, cast: c.castShadow, receive: c.receiveShadow, list: [] });
+          groups.get(key).list.push({ mesh: c, matrix: new THREE.Matrix4().multiplyMatrices(inv, c.matrixWorld) });
+        }
+        visit(c);
+      });
+    };
+    visit(node);
+    groups.forEach((e) => {
+      if (e.list.length < 2) return;
+      const m = build(e.list, e.material, e.cast, e.receive);
+      if (!m) return;
+      e.list.forEach(({ mesh }) => mesh.parent.remove(mesh));
+      node.add(m);
+      removed += e.list.length - 1;
+    });
+  });
+  return removed;
+}
+
 /** Small things don't need to cast shadows (each caster is drawn again by every shadow lamp). */
 export function trimShadowCasters(root, minRadius = 0.07) {
   let n = 0;

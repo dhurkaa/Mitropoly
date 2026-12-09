@@ -85,12 +85,12 @@ try {
   for (const Y of P.slice(1)) await Y('__app.world.paused = true');
   // Bo and Cem fetch drinks; Dua buys a pack.
   for (const X of [P[1], P[2]]) {
-    await X(`__app.socket.emit('move', { x: 0, y: 0, z: -7.6, ry: 0, rx: 0, m: 0 })`);
+    await X(`__app.socket.emit('move', { x: 0, y: 0, z: -7.6, ry: 0, rx: 0, m: 0 }), true`);
     await sleep(300);
     const d = await emit(X, 'drink', { op: 'get', type: 'beer' });
     ok(d.ok, `${X.who} gets a beer`, JSON.stringify(d));
   }
-  await P[3](`__app.socket.emit('move', { x: -6.15, y: 0, z: -9.6, ry: 0, rx: 0, m: 0 })`);
+  await P[3](`__app.socket.emit('move', { x: -6.15, y: 0, z: -9.6, ry: 0, rx: 0, m: 0 }), true`);
   await sleep(300);
   const c = await emit(P[3], 'cigs');
   ok(c.ok, 'Dua buys a pack', JSON.stringify(c));

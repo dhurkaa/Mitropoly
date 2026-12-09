@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeChildren } from './perf.js';
+import { mergeRig } from './perf.js';
 
 /**
  * Caricature character (big droopy nose, bushy beard, floppy hood, skinny limbs, big hands,
@@ -370,7 +370,9 @@ export class Avatar {
     }
     // Fewer draw calls: the static meshes on each joint (fingers, stripes, beard puffs…) become one.
     this.print.userData.dynamic = true;
-    mergeChildren(this.rig);
+    const joints = new Set(Object.values(J));
+    if (this.hood) this.hood.forEach((seg) => joints.add(seg.joint));
+    mergeRig(this.rig, joints);
   }
 
   buildFace(head) {
@@ -1089,6 +1091,7 @@ export class Avatar {
     this.disposeRig();
     if (this.imageTex) this.imageTex.dispose();
     if (this.tag && this.tag.material.map) this.tag.material.map.dispose();
+    if (this.tag) this.tag.material.dispose();
   }
 }
 

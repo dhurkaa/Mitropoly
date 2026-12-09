@@ -1,8 +1,10 @@
-# MITROPOLY
+# MAK PUB (formerly MITROPOLY)
 
 A 3D first-person clubhouse for friends, in the browser: Monopoly-style board game, Texas Hold'em,
 Okey and darts in one room, with caricature characters, proximity voice and a persistent fictional
-currency (Maka). Codename for the 2.0 work: **Ascension**. Branch: `development/mitropoly-2.0`.
+currency (Maka). Renamed MAK PUB on 2026-12-09; the default Monopoly board keeps the name
+MITROPOLY, and localStorage keys / the `mitropoly-player:` key-hash salt are unchanged on purpose
+(renaming them would lose everyone's wallet). Codename for the 2.0 work: **Ascension**. Branch: `development/mitropoly-2.0`.
 
 > This file is the project's own. A `CLAUDE.md` one folder up (TuneVerdict, an unrelated thesis
 > project) may also be loaded if the repo lives under that folder: ignore it here.
@@ -16,8 +18,8 @@ currency (Maka). Codename for the 2.0 work: **Ascension**. Branch: `development/
 ```
 npm ci                 # install (lockfile)
 npm start              # http://localhost:3000   (npm run dev = restart on change)
-npm test               # 11 node suites: rules, 400 bot games, poker, persistence, okey, darts, quality, security…
-npm run test:browser   # 5 headless-Chrome suites (needs Google Chrome; CHROME_PATH to override)
+npm test               # 14 node suites: rules, bot games (3 boards), poker, persistence, okey, darts, quality, security, boards…
+npm run test:browser   # 7 headless-Chrome suites incl. Okey view and the 16-player benchmark (slow: software GL)
 ```
 Env: see `.env.example`. With no `DATABASE_URL` wallets are saved in `data/players.json`.
 `npm ci` may report Prisma's install scripts as blocked (npm 12 `allowScripts`); the JSON store
@@ -29,6 +31,8 @@ works without Prisma. For PostgreSQL run `npx prisma generate` once.
 - `server/game/*` pure rules engines (Monopoly `engine.js`, `poker.js`, `okey.js`, `darts.js`).
   Three files are served to the browser as ES modules via `/shared/:file`.
 - `server/store.js` player records: PostgreSQL (Prisma) or a JSON file; write-behind cache.
+- `server/game/boards.js` custom Monopoly boards (also served to the browser as `/shared/boards.js`);
+  `server/boardStore.js` saves them. The engine reads names/prices/rents/cards from `game.B`.
 - `public/js/world.js` renderer, input, cameras, players. `room.js` the clubhouse.
   `atmosphere.js` reflections / contact shadows / dust / cones / grade. `perf.js` quality levels
   and static-mesh merging. `avatar.js` procedural rig. One file per table and per HUD.
@@ -43,7 +47,12 @@ works without Prisma. For PostgreSQL run `npx prisma generate` once.
   `store.peek(id)` (see docs/SECURITY.md).
 - Anything that moves or is looked up later in the room gets `userData.dynamic = true`, or
   `mergeStatic` bakes it into one mesh.
-- New visual effects must be gated by a graphics level in `perf.js` `LEVELS`.
+- New visual effects must be gated by a graphics level in `perf.js` `LEVELS` (and a Settings switch if heavy).
+- Never use `transmission` materials: three.js then renders the whole scene twice per frame.
+- Characters: `mergeRig` merges each animated joint's static parts; mark anything moved at runtime
+  `userData.dynamic` or make it a joint, or it gets baked in.
+- Browser tests: `test/browserKit.mjs`; pause pages you aren't checking (`__app.world.paused`) and
+  wait in frames, not seconds (four software-rendered pages are slow).
 - Comments explain why, in plain words. Match the existing voice.
 - Every fixed bug gets a regression test where practical. Never disable a test to pass.
 - Maka is fictional and non-redeemable: no real money, no cash-out, no paid random rewards.

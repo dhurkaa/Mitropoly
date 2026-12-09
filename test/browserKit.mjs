@@ -97,8 +97,12 @@ export async function startKit(tag) {
   };
   kit.shot = async (P, name) => {
     if (!process.env.SHOTS) return;
-    const r = await send('Page.captureScreenshot', { format: 'png' }, P.session);
-    writeFileSync(join(process.env.SHOTS, `${name}.png`), Buffer.from(r.data, 'base64'));
+    // Screenshots are a debugging aid: a busy software renderer sometimes can't give one in time,
+    // and that says nothing about the game.
+    try {
+      const r = await send('Page.captureScreenshot', { format: 'png' }, P.session);
+      writeFileSync(join(process.env.SHOTS, `${name}.png`), Buffer.from(r.data, 'base64'));
+    } catch (err) { console.log(`    (no screenshot of ${name}: ${err.message})`); }
   };
   kit.finish = (label) => {
     chrome.kill();

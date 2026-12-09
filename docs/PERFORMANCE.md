@@ -43,6 +43,29 @@ Baseline scene, High: 76–353 draw calls and 63k–264k triangles per frame dep
 63 textures, JS heap ~32 MB. Draw calls after the pass were not re-counted (it adds: 1 contact
 mesh, 1 points cloud, 2 cones, 1 fullscreen pass, 2 point lights, 9 small bar meshes pre-merge).
 
+## 16 players, every table (2026-12-09)
+Conditions: RX 6600, Chromium/ANGLE D3D11, 1440×810, 15 bots added in-page (8 at poker, 4 at Okey,
+2 at Monopoly, 1 walking) + 1 player. Whole-frame counts (shadow and bloom passes included), average
+of 6 frames; "max" is a shadow-refresh frame. Same harness as `test/browser-perf.mjs`.
+
+| Level | overview | bar | Okey | darts | lounge | room centre | over the poker table |
+|---|---|---|---|---|---|---|---|
+| High: calls | 152 | 206 | 218 | 177 | 169 | 523 | 687 (max 819) |
+| Medium: calls | 113 | 178 | 173 | 137 | 132 | 489 | 643 |
+| Low: calls | 20 | 107 | 68 | 43 | 43 | 404 | 538 |
+| Triangles (High, max) | 202k | 221k | 249k | 226k | 230k | 304k | 490k |
+
+What changed it: the bar bottles used `transmission`, which made three.js render the whole scene a
+second time every frame (−45% draw calls everywhere, poker view on Low 61 ms → 6 ms); characters merge
+per joint (53 → 42 meshes); simpler characters past 6 m / 15 m; the darts corner merged.
+
+**Budget status:** under 600k triangles in every view. Under 300 draw calls in the typical views at
+every level. **Not met** in the two crowded views (room centre with 14 characters in view, standing
+over a full poker table): each nearby character still costs ~40 draw calls. The fix is one skinned
+mesh per character (a rig rewrite) — not done. 30-minute soak: not run; the leak check in
+`browser-perf.mjs` (8 rounds of 15 players joining/leaving + level switches) is the stand-in.
+FPS on a mid-range laptop / integrated GPU: **not measured** (no such hardware here).
+
 ## Budgets (targets, not claims)
 | Level | Frame budget | Draw calls | Shadow lights |
 |---|---|---|---|

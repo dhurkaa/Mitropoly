@@ -13,6 +13,14 @@ the secret is the only credential. All client input is untrusted.
 | M2a | A corrupt `players.json` started the server empty and the next save overwrote it (every wallet gone) | the unreadable file is renamed to `players.json.unreadable-<time>` first; if that fails the server refuses to start | `test/security.js` |
 | — | No security headers | `nosniff`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` (no CSP yet: inline import map + Google Fonts need a nonce/hash plan) | — |
 
+## Custom boards (2026-12-09)
+- Boards belong to a player ID; the first board call creates that ID's record so its key binds it
+  (`admit` + `store.ensure`). Only the owner edits/deletes; copies by share code belong to the copier.
+- Everything is re-checked on the server on save and at game start (`boards.check`): text cleaned of
+  HTML, whole numbers in range, rents rising, pictures JPG/PNG/WebP ≤200 KB each, ≤2 MB per board,
+  20 boards per player, `boards` events rate-limited. Socket buffer raised to 3 MB for that.
+- Open: a board with 2 MB of pictures is broadcast to the whole lobby when picked.
+
 ## Open (from the server audit, 2026-12-08; verify before fixing — H2–L4 were traced by a sub-audit, not re-verified line by line)
 | ID | Finding | Suggested fix |
 |---|---|---|

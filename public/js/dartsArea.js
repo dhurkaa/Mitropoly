@@ -221,6 +221,7 @@ export class DartsArea {
     this.face.rotation.y = -Math.PI / 2;
     this.face.position.set(FACE_X, by, bz);
     this.face.receiveShadow = true;
+    this.face.userData.dynamic = true; // kept as its own mesh: the room merges the rest (world.js)
     r.add(this.face);
     // Board light
     // The board lamp is faked with a little self-light on the face (a real light costs every pixel).

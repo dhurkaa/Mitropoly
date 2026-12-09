@@ -16,7 +16,7 @@ Features:
 - Record your own voice lines ("Check", "Call", "Raise", "All-in", "Fold", "Win", and "Okey finish"). Everyone hears them from your character.
 - Poker rebuys have a cooldown that grows each time (5, 15, 30 minutes, then doubling).
 - Monopoly owners can let someone off the rent, or never charge a friend at all (🤝).
-- Playable darts on the east wall, thrown in first person: 301 and 501 (straight or double in, straight or double out), Cricket (1v1, 2v2 teams or free-for-all), Cricket-Style 21 (solo practice with a saved personal best, or a race) and Around the Clock. The score is chalked on the cabinet doors next to the board.
+- Playable darts on the east wall, thrown in first person: 301 and 501 (straight or double in, straight or double out), Standard Cricket (1v1, 2v2 teams or free-for-all), 21 (Twenty One: solo practice with a saved personal best, or head-to-head with a coin flip and a tiebreaker) and Around the Clock. The score is chalked on the cabinet doors next to the board.
 - An Okey table (Turkish tile rummy, like Okey Plus): classic 20-point games, or Okey Plus rounds played for Maka.
 - A cigarette machine by the bar. Your Maka (the saved poker bankroll) buys packs; smoke, offer one to a friend, or light theirs. Anyone can hide it all in Settings.
 
@@ -55,7 +55,7 @@ A Render web service forgets its files on every restart and redeploy. To keep ev
 3. Open the web service → **Environment** → add `DATABASE_URL` with that URL, and save. Render redeploys.
 4. The deploy log should say `poker bankrolls (Maka wallets) are saved in PostgreSQL`.
 
-That's all: `npm install` generates the Prisma client, and the server creates the `PokerPlayer` table the first time it starts (and adds new columns to a table made by an older version). The same row holds the player's Maka, poker stats, rebuy cooldown, cigarettes and Cricket-Style 21 personal best. To create it by hand instead, run `npm run db:push` with `DATABASE_URL` set. If the database can't be reached, the server logs why and falls back to the JSON file, so the game keeps working.
+That's all: `npm install` generates the Prisma client, and the server creates the `PokerPlayer` table the first time it starts (and adds new columns to a table made by an older version). The same row holds the player's Maka, poker stats, rebuy cooldown, cigarettes and 21 personal bests; custom Monopoly boards go in a `MonopolyBoard` table it creates the same way. To create it by hand instead, run `npm run db:push` with `DATABASE_URL` set. If the database can't be reached, the server logs why and falls back to the JSON file, so the game keeps working.
 
 When the server is stopped or redeployed in the middle of a hand, everyone at the poker table keeps their chips, including what they had in the pot. Bets in an unfinished Okey Plus round and darts entry fees go back to the players.
 
@@ -85,8 +85,8 @@ The screen shows the room, not panels. By default there's only a small dot in th
 - Money is in the room: cash piles in front of each Monopoly seat, chip stacks at poker, and the amount on everyone's name tag ("Eris · 1,240").
 - **Monopoly:** on your turn a small pill shows what you can do (Roll **R**, Buy **B**, Auction, End turn **E**). **P** fans your property cards out in front of you: click one to build, sell or mortgage. **T** trades. Chance and Community Chest cards flip over above the board. Rent decisions (**Y** collect / **N** let it slide) and trade offers slide in from the right; auctions get a slim strip at the top.
 - **Poker:** everything is on the table. On your turn a slim bet strip appears, with the clock as a thin line running around it. Players' actions pop up over their heads ("Raise 60"); at showdown the winning hand floats over the winner.
-- **Okey:** you look down at your rack and play on it in 3D: drag tiles to sort them, click the pile (or your left neighbour's tile) to draw, drag a tile to your discard spot on the right to throw it, or into the middle to finish. A glowing line along your rack is your clock; the indicator glows. A small icon row has Arrange runs / pairs, the rules sheet and the score sheet.
-- **Darts:** at the line, a thin power arc fills around the crosshair while you wind up, and each dart floats up at the board as it lands ("T20 – 60" in 301/501, "T20 – 3 marks" in Cricket and Cricket-Style 21). A small line under the crosshair shows the darts you have left and, in Cricket-Style 21, your target ("Target: 18 (1 mark left)"). Hold **TAB** for the full scoreboard.
+- **Okey:** the view sits just above your rack, angled down at the table: your rack at the bottom, the pile, the indicator and both neighbours' discards above it. Your own body isn't drawn there; your hands come up at the edge of the screen for a moment when you draw, place or throw a tile, drink or smoke. Anything in the way (someone's head, nose, hood or arms, a glass, smoke) fades to see-through. **V** is a top-down view where tiles can still be dragged; hold the right mouse button to look around, and the view eases back when you let go. You play on the rack in 3D: drag tiles to sort them, click the pile (or your left neighbour's tile) to draw, drag a tile to your discard spot on the right to throw it, or into the middle to finish. A glowing line along your rack is your clock; the indicator glows. A small icon row has Arrange runs / pairs, the rules sheet and the score sheet.
+- **Darts:** at the line, a thin power arc fills around the crosshair while you wind up, and each dart floats up at the board as it lands ("T20 – 60" in 301/501, "T20 – 3 marks" in Standard Cricket and 21). A small line under the crosshair shows the darts you have left and, in 21, the round and target ("Round 3 – Target: 18 (dart 2 of 3)"). Hold **TAB** for the full scoreboard.
 - The first time you sit at each table you get a short hint; dismiss it and it won't come back.
 
 Prefer panels? **⚙️ Settings → Immersive HUD** off brings back the classic layout below. There's also a HUD opacity slider.
@@ -106,7 +106,7 @@ Prefer panels? **⚙️ Settings → Immersive HUD** off brings back the classic
 | Okey | Drag tiles to sort your rack. Click the pile (or drag your left neighbour's tile onto the rack) to draw. Drag a tile to **Discard**, or your last tile onto 🏁 to finish. **Arrange runs** / **Arrange pairs** sort for you |
 | Anywhere | Hold **B** (or **1–6**) emotes, hold **TAB** for players and scores, **Esc** menu, **M** mute, **Enter** chat, **⚙️** volume, voice lines and HUD. The 🎥 button (classic HUD) or the Esc menu turns the dice camera on or off |
 
-**Graphics.** **⚙️ Settings → Graphics** picks a level: Auto (the default: it watches the frame rate and chooses for this computer), Ultra, High, Medium, Low or Potato. Low and Potato turn off shadows, glow, dust and antialiasing. `?lowgfx=1` in the URL still forces Low.
+**Graphics.** **⚙️ Settings → Graphics** picks a level: Auto (the default: it watches the first 10 seconds and picks a level for this computer, and lowers the render resolution step by step, down to 70%, when things get busy), Ultra, High, Medium, Low or Potato. Switches for shadows, glow (bloom), reflections, smoke particles, character detail and render resolution, and an FPS counter. **F3** shows the full overlay: fps, frame time, draw calls, triangles, textures, memory and network messages per second. `?lowgfx=1` in the URL still forces Low. Characters further than 6 m are drawn simpler (and further than 15 m simpler still) and animate at half rate past 8 m.
 
 ## Rules
 
@@ -128,28 +128,32 @@ Prefer panels? **⚙️ Settings → Immersive HUD** off brings back the classic
 
 **Darts.** Walk up to the throw line and press **E** to set up a game (or join one); whoever set it up starts it. 3 darts a turn. The server decides where every dart lands from your aim, power and sway, and works out all the scoring. The host can set an entry fee; the winner takes the pot, and a team or a tie shares it.
 
-- **Marks** (Cricket and Cricket-Style 21): every dart counts exactly where it lands. Single 1 mark, double 2, treble 3, outer bull 1, inner bull 2. Anything outside the targets in play, or off the board, is no marks. When a dart scores points (Cricket only) it's worth its number × multiplier (T20 = 60, D18 = 36), outer bull 25, inner bull 50. Each dart shows as it lands: "T20 – 3 marks", "D17 – 2 marks", "Bull – 2 marks", "Miss".
-- **301 / 501:** count down to exactly 0. Straight in, or double in (nothing counts until you hit a double); straight out, or double out (finish on a double or the bull). Going below 0, onto 1 with double out, or reaching 0 without a double is a bust: back to the score at the start of the turn.
-- **Cricket** (standard American Cricket): 1v1, 2v2 teams (1st and 3rd to join against 2nd and 4th; partners alternate, A1, B1, A2, B2) or a 3–4 player free-for-all.
-  - Targets are 20, 19, 18, 17, 16, 15 and the bull; darts on any other number don't count. 3 marks close a target, in any order, spread over as many darts and turns as you like.
-  - Once you've closed a target, every extra mark on it scores its number (bull 25 a mark), but only while at least one opponent still has it open. A dart that closes a target scores its extra marks right away (1 mark on 20, then a T20: closed, plus 20 points).
-  - When every player or team has closed a target it's dead: nothing more scores on it, and it's crossed out on the board.
-  - You win as soon as you've closed all seven targets and have at least as many points as every opponent. Closed everything but behind? Keep scoring on targets your opponents haven't closed until you're level or ahead.
-  - Round limit (set when the game is created; 20 by default, or none): after the last round, the most points wins; if level, the most closed targets; still level, a shared win.
-  - Scoreboard (the chalkboard on the cabinet's left door, and **TAB**): the classic grid with the targets down the middle and a column per player or team; "/" is 1 mark, "X" 2, a circled X closed; points and marks per round (MPR) at the bottom; dead targets crossed out; the thrower's column is boxed. The right door shows the darts left this turn and each dart thrown.
-- **Cricket-Style 21** (practice): 3 marks on each of 20, 19, 18, 17, 16, 15 and the bull, in that order, for 21 marks counted down to 0. No points.
-  - Only the current target counts. Hits on any other number, later targets included, count for nothing.
-  - Single 1 mark, double 2, treble 3; outer bull 1, inner bull 2 when the bull is the target. A target is done at 3 marks, and extra marks from the dart that completes it don't carry over (a T20 when you need 1 more only completes 20). The next dart goes straight at the next target, in the same turn too.
-  - **Solo practice:** darts thrown, rounds used, marks per round, hit rate per target, and your personal best (fewest darts to finish 21), saved with your profile so it's there next time.
-  - **Race** (2–8 players): everyone throws 3 darts in turn. Players who reach 0 in the same round all finish the round; then the fewest darts wins, and still level is a shared win. (A finish in a race also counts toward your personal best.)
-  - Scoreboard (chalkboard and **TAB**): the 7 targets in order with a chalk arrow on the current one, the marks as /, X and circled X, and the countdown ("12 left"); in solo also darts used, MPR and your personal best.
+- **Marks** (Standard Cricket and 21): every dart counts exactly where it lands. Single 1 mark ("/"), double 2 ("X"), treble 3 (circled X "⊗"), outer bull 1, inner bull 2. Anything outside the targets in play, or off the board, is no marks. Each dart shows as it lands ("T20 – 3 marks", "D17 – 2 marks", "Inner bull – 2 marks", "Miss") and is chalked on the cabinet doors, stroke by stroke, with the scratch of the chalk.
+- **301 / 501:** count down to exactly 0. Straight in/out, double in, double out, or double in + double out. Going below 0, onto 1 with double out, or reaching 0 without a double is a bust: back to the score at the start of the turn.
+- **Standard Cricket** (21 marks to close): 1v1, 2v2 teams (1st and 3rd to join against 2nd and 4th; partners alternate, A1, B1, A2, B2) or a 3–4 player free-for-all; 3 darts a turn.
+  - Targets are 20, 19, 18, 17, 16, 15 and the bull; other numbers don't count. 3 marks close a target, in any order, over as many darts and turns as you like.
+  - Once you have 3 marks on a target and an opponent doesn't, every extra hit scores its value × the ring (single 18 = 18, D18 = 36, T18 = 54; outer bull 25, inner bull 50). A dart that closes a target scores its extra marks right away (1 mark on 20, then a T20: closed, plus 20 points).
+  - When everyone has closed a target it's closed for scoring and crossed out.
+  - The first player or team to close all seven with at least as many points as every opponent wins at once. Closed everything but behind? Keep scoring on targets your opponents haven't closed until you're level or ahead.
+  - Optional round limit (off by default): after the last round, most points wins; if level, most marks.
+  - Scoreboard (cabinet doors and **TAB**): targets 20 → 15 and Bull down the middle, a column per player or team, marks as / X ⊗, points and marks per round (MPR) under each column, closed rows crossed out, the thrower's column boxed; the right door shows the darts left and each dart thrown.
+- **21 (Twenty One)**: solo practice or head-to-head (2–8). A coin flip, tossed in 3D over the darts table, decides who throws first.
+  - Seven rounds, one per target in order: 20, 19, 18, 17, 16, 15, then the bull. In each round every player throws exactly 3 darts at that round's target; other numbers count for nothing.
+  - Singles and the outer bull are 1 mark, doubles and the inner bull 2, trebles 3. Marks above 3 in a round still count (a round can give up to 9).
+  - The total, picked when the game is set up: **Points** (each mark is worth the round's number, 4 marks on 17 = 68; a bull mark is 25) or **Marks only**. Highest total wins.
+  - **21 ✓** in gold for anyone with at least 3 marks on every target.
+  - Ties (host's choice): **closest to the bull** (one dart each; the server measures each dart's distance from the bull's centre and shows it; exactly level throws again) or **first to hit the bull** (one dart each in turn until someone does).
+  - Solo practice keeps your total, marks per round, hit rate per target and a personal best (highest total, for points and for marks), saved with your profile.
+  - The hint under the crosshair: "Round 3 – Target: 18 (dart 2 of 3)". The chalkboard arrows the current round and writes "+n" for marks past 3.
 - **Around the Clock:** hit 1, 2, 3 … 20 in order, then the bull.
 
 ## Poker: bankroll, peeking, scoreboard, voice lines
 
 **Your bankroll.** Your chips are saved under the player ID your browser keeps, together with a hash of its private key (the key itself is never stored). They're saved when a hand ends, when you stand up and when you disconnect. Sit at any poker table later, in any lobby, and you get your saved balance back instead of a fresh buy-in. New players start with the lobby's buy-in. If you lose connection mid-hand, what you already bet stays in the pot and the rest is saved. The poker panel shows your bankroll, your biggest pot, hands won and your all-time result. You can only sit at one poker table at a time.
 
-**Peeking.** Your two cards stay face down, on the table and in the panel. Hold **Space** and they flip up in the panel with your hand's name under it. In the room, your character leans in, cups a hand over the cards and lifts their corners, and your view tips down so you see the faces. Everyone else sees the same movement, but only ever the backs: the server only sends "peeking on/off", never your cards. Space doesn't peek while you're typing a bet or a chat message, and never makes you jump while seated.
+**Your cards in the corner.** While you're dealt in, your two hole cards sit in the bottom-left corner of the screen in every view (seat, overhead **V**, looking around), slid in with the deal and fanned like cards in a hand. They're face down ("Hold SPACE" under them for your first few hands). When you fold they slide away; at a showdown where your hand is shown they turn up on their own. **⚙️ Settings → Poker → Always show my cards face up** skips the holding.
+
+**Peeking.** Hold **Space** (or press and hold the corner cards) and they flip up with your made hand under them ("Pair of 9s", "Two Pair, Kings and 9s"). In the room, your character leans in, cups a hand over the cards and lifts their corners, and your view tips down so you see the faces. Everyone else sees the same movement, but only ever the backs: the server only sends "peeking on/off", never your cards. Space doesn't peek while you're typing a bet or a chat message, and never makes you jump while seated.
 
 **Bet box.** Type the amount to bet or raise to. It must be a whole number, at least the minimum raise, at most your chips. The reason shows in red while the button is disabled. Typing your whole stack turns the button into **All-in**. The server checks everything again.
 
@@ -231,9 +235,20 @@ Every sound is generated in code and comes from where it happens in the room. Th
 
 **⚙️ Settings** has volume sliders for master, sound effects (including the fireplace), character voices and the announcer, and voice chat. Each has its own channel in `public/js/audio.js`. The sounds themselves are in `public/js/sfx.js`.
 
-## Changing names or prices
+## Custom Monopoly boards
 
-Every property name, price and rent is in `server/game/board.js`. Edit it and restart the server. The 3D board is redrawn from that file.
+**🎨 Board editor** on the main menu (or **🎨 Board** at the Monopoly table before a game) opens a live 3D preview of the board on the left (click any space to edit it, drag to turn it) and tabs on the right:
+- **General:** board name, title in the middle, an optional centre logo (made small automatically), currency, GO salary, board colour.
+- **Properties:** the 22 streets in their 8 colour groups: names, an optional photo per street (shown on the space and its hover card), the colour of each group.
+- **Stations & Utilities:** names and icons. **Corners & Taxes:** GO, Jail ("Jail / Just Visiting" splits into the box and the strip), Free Parking, Go to Jail, both taxes and their amounts.
+- **Cards:** the text of all 16 Chance and 16 Community Chest cards and the amounts on money cards; each card keeps what it does. `{GO}`, `{jail}`, `{property:39}`, `{amount}`, `{house}`, `{hotel}` and `{salary}` fill in the board's names and money.
+- **Prices & rents** (advanced, closed by default): price, rents (base, 1–4 houses, hotel) and house cost per street, station rents and utility multipliers, and **Reset to classic values**.
+
+Start from **MITROPOLY (Mitrovica)**, **Classic** or **Blank**, or **Duplicate** any board. Problems show next to the field (empty or duplicate names, names over 24 characters, rents that don't go up with every house, negative, fractional or over-99,999 values, pictures over 200 KB or 2 MB in all) and the board can't be saved until they're fixed.
+
+Boards are saved on the server under your player ID (PostgreSQL when `DATABASE_URL` is set, otherwise `data/boards.json`), up to 20 each. Each has a share code ("BRD-7KQ2"): **Import by code** adds a copy to your boards. **Export** / **Import file** use a .json file. Only the creator can change or delete a board; anyone can play on it.
+
+At the table, the board is picked from the templates, your boards or a share code, and the 3D board swaps straight away for everyone. The host decides who may change it (host only, or anyone seated). When the game starts the server checks the board again and copies it into the game: later edits never reach a running game, and reconnecting players get the same board. Everything else (auctions, houses, mortgages, rent waiving, trading, bankruptcy) works as before.
 
 ## Project structure
 
@@ -250,7 +265,9 @@ server/
   game/engine.js    Monopoly rules engine (pure state machine)
   game/poker.js     Texas Hold'em engine (blinds, betting, side pots, showdown)
   game/pokerEval.js Poker hand ranking
-  game/darts.js     Darts games (301/501, Cricket, Cricket-Style 21, Around the Clock), turns, teams, round limit, entry fees, personal bests
+  game/darts.js     Darts games (301/501, Standard Cricket, 21, Around the Clock), turns, teams, round limit, coin flip, tiebreakers, entry fees, personal bests
+  game/boards.js    Custom Monopoly boards: templates, checks, compiling a board for the engine and the browser
+  boardStore.js     Saved boards (PostgreSQL or data/boards.json), share codes, owners
   game/dartsBoard.js Dartboard geometry, scoring, marks, throw physics, checkouts (shared with the browser)
   game/okey.js      Okey table engine (dealing, turns, timers, both scoring modes, private racks)
   game/okeyRules.js Okey tiles, run/set/pair checks, auto-arrange (shared with the browser)
@@ -265,7 +282,8 @@ public/
   js/monopolyTable.js / js/pokerTable.js / js/okeyTable.js   The tables and their animations
   js/okeyHud.js     The Okey rack panel (drag and drop, arrange, finish)
   js/dartsArea.js   The darts corner: board, cabinet with chalk doors (score grids), oche, dart flights
-  js/dartsScore.js  Darts scoreboards as HTML (Cricket grid, Cricket-Style 21) for TAB and the darts panel
+  js/dartsScore.js  Darts scoreboards as HTML (Cricket grid, 21) for TAB and the darts panel
+  js/boardEditor.js The Monopoly board editor (live 3D preview, tabs, checks, sharing)
   js/smoking.js     Cigarettes, butts, lighter, pack, ashtrays, smoke, sparks and cartoon stars
   js/avatar.js      Caricature characters, pose blending, emotes, hood physics + tokens
   js/textures.js    Procedural textures and the posters (no image files needed)
@@ -295,17 +313,22 @@ test/
   okey.js           Okey: the okey from the indicator, hand checks, both scoring modes, private racks, 3000 bot rounds
   extras.js         Rebuy cooldown, darts scoring and server-side throws, cigarettes (pack count, putting out,
                     every flick outcome, the empty pack), Okey Plus wallets, refunds on shutdown
-  darts.js          Darts: marks for every ring, 301/501 in/out, Cricket (closing, points, overflow, dead
-                    targets, winning, round limit, 2v2 order) and Cricket-Style 21 (order, no carry-over,
-                    countdown, race tiebreaks, personal bests saved and reloaded)
+  boards.js         Custom boards: checks, a game on a custom board, saving/sharing/owners, locked into a game
+  darts.js          Darts: marks for every ring, 301/501 in/out, Standard Cricket (closing, points, overflow,
+                    closed targets, winning, round limit, 2v2 order) and 21 (3 darts a round, totals, 21 ✓,
+                    coin flip, both tiebreakers, personal bests saved and reloaded)
   bets.mjs          The bet box rejects non-numbers, decimals, too little and too much
-  quality.mjs       Graphics levels: auto steps down and back up, a covered window is not a slow computer
+  quality.mjs       Graphics levels: Auto's first 10 s, dynamic resolution, a covered window is not a slow computer
   security.js       A saved wallet only answers to its own key (also from another lobby); rate limits
   browser.mjs       Two players in headless Chrome: drinks, peeking, a typed raise with a voice line, the chalkboard
   browser-games.mjs Two players: buying and smoking, giving a cigarette, flicking one, filling an ashtray,
                     a darts turn, waiving rent, a full Okey round
-  browser-darts.mjs Two players: the darts menu, a Cricket game (marks, grid on the panel and in TAB),
-                    Cricket-Style 21 solo with its target hint
+  browser-darts.mjs Two players: the darts menu, a Standard Cricket game (marks, grid on the panel and in TAB),
+                    21 solo with its round hint, a 21 head-to-head coin flip
+  browser-okey-view.mjs Four players at Okey (drinks, smoke): from every seat and the top-down view, idle and
+                    mid-action, the rack, pile, indicator and discards are on screen and nothing covers them
+  browser-perf.mjs  16 players, every table: draw calls and triangles per view and level, characters' detail
+                    levels, and no GPU resources left behind after players come and go
 ```
 
 Project documentation for developers (plan, audit, architecture, security, performance) is in `docs/` and `CLAUDE.md`.
