@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { Cyl, Box, Rounded } from './geo.js';
 import D from '/shared/dartsBoard.js';
 import * as TX from './textures.js';
 
@@ -101,9 +101,9 @@ export function createDart(color = '#c62828') {
   const along = (geo) => { geo.rotateZ(-Math.PI / 2); return geo; }; // y axis → +x
   const point = new THREE.Mesh(along(new THREE.ConeGeometry(0.0022, 0.035, 8)), steel);
   point.position.x = 0.0175;
-  const barrel = new THREE.Mesh(along(new THREE.CylinderGeometry(0.0055, 0.0045, 0.05, 12)), tung);
+  const barrel = new THREE.Mesh(along(Cyl(0.0055, 0.0045, 0.05, 12)), tung);
   barrel.position.x = -0.025;
-  const shaft = new THREE.Mesh(along(new THREE.CylinderGeometry(0.0025, 0.0028, 0.045, 8)), shaftM);
+  const shaft = new THREE.Mesh(along(Cyl(0.0025, 0.0028, 0.045, 8)), shaftM);
   shaft.position.x = -0.072;
   g.add(point, barrel, shaft);
   for (let i = 0; i < 3; i++) {
@@ -145,13 +145,13 @@ export class DartsArea {
     // Cabinet back + sides
     const W = 0.78;
     const H = 0.86;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.03, H, W), wood);
+    const back = new THREE.Mesh(Box(0.03, H, W), wood);
     back.position.set(WALL_X - 0.015, by, bz);
     r.add(back);
-    [[0, H / 2], [0, -H / 2]].forEach(([, dy]) => { const b = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.03, W), wood); b.position.set(WALL_X - 0.065, by + dy, bz); b.castShadow = true; r.add(b); });
-    [-1, 1].forEach((s) => { const b = new THREE.Mesh(new THREE.BoxGeometry(0.13, H, 0.03), wood); b.position.set(WALL_X - 0.065, by, bz + s * W / 2); b.castShadow = true; r.add(b); });
+    [[0, H / 2], [0, -H / 2]].forEach(([, dy]) => { const b = new THREE.Mesh(Box(0.13, 0.03, W), wood); b.position.set(WALL_X - 0.065, by + dy, bz); b.castShadow = true; r.add(b); });
+    [-1, 1].forEach((s) => { const b = new THREE.Mesh(Box(0.13, H, 0.03), wood); b.position.set(WALL_X - 0.065, by, bz + s * W / 2); b.castShadow = true; r.add(b); });
     // The board: black rim + the printed face (a disc facing the room).
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(D.R.board, D.R.board, 0.04, 48), new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.8 }));
+    const rim = new THREE.Mesh(Cyl(D.R.board, D.R.board, 0.04, 48), new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.8 }));
     rim.rotation.z = Math.PI / 2;
     rim.position.set(FACE_X + 0.021, by, bz);
     r.add(rim);
@@ -166,7 +166,7 @@ export class DartsArea {
     this.face.material.emissiveMap = this.face.material.map;
     this.face.material.emissiveIntensity = 0.32;
     const lamp = { position: new THREE.Vector3(WALL_X - 0.55, by + 0.75, bz) };
-    const hood = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.09, 0.08, 16, 1, true), new THREE.MeshStandardMaterial({ color: '#222', roughness: 0.4, metalness: 0.6, side: THREE.DoubleSide }));
+    const hood = new THREE.Mesh(Cyl(0.05, 0.09, 0.08, 16, 1, true), new THREE.MeshStandardMaterial({ color: '#222', roughness: 0.4, metalness: 0.6, side: THREE.DoubleSide }));
     hood.position.copy(lamp.position);
     hood.rotation.z = -0.9;
     r.add(hood);
@@ -185,7 +185,7 @@ export class DartsArea {
       g.position.copy(c);
       g.lookAt(c.clone().add(n));
       r.add(g);
-      const slab = new THREE.Mesh(new RoundedBoxGeometry(dw, H, 0.03, 2, 0.008), wood);
+      const slab = new THREE.Mesh(Rounded(dw, H, 0.03, 2, 0.008), wood);
       slab.position.z = -0.018;
       slab.castShadow = true;
       g.add(slab);
@@ -202,7 +202,7 @@ export class DartsArea {
     });
 
     // The oche: a brass strip on the floor.
-    const oche = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.012, P.laneHalf * 2 * 0.8), new THREE.MeshStandardMaterial({ color: '#c9a14a', roughness: 0.3, metalness: 0.85 }));
+    const oche = new THREE.Mesh(Box(0.05, 0.012, P.laneHalf * 2 * 0.8), new THREE.MeshStandardMaterial({ color: '#c9a14a', roughness: 0.3, metalness: 0.85 }));
     oche.position.set(P.ocheX, 0.006, bz);
     oche.receiveShadow = true;
     r.add(oche);
@@ -220,16 +220,16 @@ export class DartsArea {
     const tx = P.ocheX - 0.9;
     const tz = bz - 1.45;
     this.tableTop = new THREE.Vector3(tx, 1.06, tz);
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.04, 32), wood);
+    const top = new THREE.Mesh(Cyl(0.32, 0.32, 0.04, 32), wood);
     top.position.set(tx, 1.04, tz);
     top.castShadow = top.receiveShadow = true;
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.02, 12), new THREE.MeshStandardMaterial({ color: '#2a2a2a', roughness: 0.4, metalness: 0.7 }));
+    const leg = new THREE.Mesh(Cyl(0.035, 0.035, 1.02, 12), new THREE.MeshStandardMaterial({ color: '#2a2a2a', roughness: 0.4, metalness: 0.7 }));
     leg.position.set(tx, 0.51, tz);
-    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.03, 24), leg.material);
+    const foot = new THREE.Mesh(Cyl(0.24, 0.26, 0.03, 24), leg.material);
     foot.position.set(tx, 0.015, tz);
     r.add(top, leg, foot);
     this.colliders.push({ minX: tx - 0.33, maxX: tx + 0.33, minZ: tz - 0.33, maxZ: tz + 0.33 });
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.035, 0.1, 20, 1, true), new THREE.MeshStandardMaterial({ color: '#b0b8c0', roughness: 0.3, metalness: 0.8, side: THREE.DoubleSide }));
+    const cup = new THREE.Mesh(Cyl(0.04, 0.035, 0.1, 20, 1, true), new THREE.MeshStandardMaterial({ color: '#b0b8c0', roughness: 0.3, metalness: 0.8, side: THREE.DoubleSide }));
     cup.position.set(tx + 0.1, 1.11, tz + 0.06);
     r.add(cup);
     this.cupPos = cup.position.clone().setY(1.16);

@@ -8,7 +8,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
  *                              (hundreds of draw calls become a few dozen)
  *   mergeChildren(group)     – the same, one level at a time, for rigs whose joints move
  *                              (each joint keeps its own merged meshes)
- *   Quality                  – picks resolution, shadows and bloom for this machine, and steps
+ *   Quality                  – picks resolution, shadows and effects for this machine, and steps
  *                              down by itself when the frame rate drops
  *
  * Mark anything that moves, or is looked up later, with `userData.dynamic = true`.
@@ -24,7 +24,7 @@ function look(m) {
 }
 const signature = (g) => `${Object.keys(g.attributes).sort().map((k) => `${k}${g.attributes[k].itemSize}`).join(',')}|${g.index ? 'i' : 'n'}`;
 const mergeable = (o) => o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh && !Array.isArray(o.material)
-  && !o.material.transparent && !o.renderOrder && o.geometry && o.geometry.attributes.position
+  && !o.material.transparent && !o.userData.coarse && !o.renderOrder && o.geometry && o.geometry.attributes.position
   && !(o.geometry.morphAttributes && Object.keys(o.geometry.morphAttributes).length);
 
 function isDynamic(o, stop) {
@@ -82,8 +82,9 @@ export function mergeChildren(top) {
     p.children.forEach((c) => {
       if (!mergeable(c) || c.userData.dynamic || c.children.length) return;
       c.updateMatrix();
-      const key = `${c.material.uuid}|${c.castShadow}|${c.receiveShadow}|${signature(c.geometry)}`; // per character: same material objects
-      if (!groups.has(key)) groups.set(key, { material: c.material, cast: c.castShadow, receive: c.receiveShadow, list: [] });
+      const fine = Boolean(c.userData.fine); // small parts (fingers…) that phones leave out from a distance
+      const key = `${c.material.uuid}|${c.castShadow}|${c.receiveShadow}|${fine}|${signature(c.geometry)}`; // per character: same material objects
+      if (!groups.has(key)) groups.set(key, { material: c.material, cast: c.castShadow, receive: c.receiveShadow, fine, list: [] });
       groups.get(key).list.push({ mesh: c, matrix: c.matrix.clone() });
     });
     groups.forEach((e) => {
@@ -91,6 +92,7 @@ export function mergeChildren(top) {
       const m = build(e.list, e.material, e.cast, e.receive);
       if (!m) return;
       e.list.forEach(({ mesh }) => p.remove(mesh));
+      if (e.fine) m.userData.fine = true;
       p.add(m);
       removed += e.list.length - 1;
     });
@@ -112,24 +114,74 @@ export function trimShadowCasters(root, minRadius = 0.07) {
 
 // ---------------- quality ----------------
 const QUALITY_KEY = 'mitropoly.quality';
-/** Settings per level. shadowEvery: shadows are redrawn every n-th frame. */
+/**
+ * Settings per level.
+ *   ratio       resolution (× CSS pixels)          msaa    antialiasing samples
+ *   shadows     'soft' (sharp at the contact, softer with distance), 'simple' or none
+ *   shadowEvery shadows are redrawn every n-th frame
+ *   moon        moonlight through the windows (one more shadow map)
+ *   post        ambient occlusion (ao samples) and light in the air (shafts: steps per lamp),
+ *               worked out at fxScale × the resolution, plus bloom
+ *   mirror      floor reflection, at this fraction of the resolution (0 = off)
+ *   noise       procedural surface noise
+ */
 export const LEVELS = {
-  high: { label: 'High', ratio: 1.5, shadows: true, shadowSize: 2048, shadowEvery: 2, bloom: true, msaa: 4 },
-  medium: { label: 'Medium', ratio: 1.1, shadows: true, shadowSize: 1024, shadowEvery: 3, bloom: true, msaa: 2 },
-  low: { label: 'Low', ratio: 0.85, shadows: false, shadowSize: 512, shadowEvery: 4, bloom: false, msaa: 0 },
+  ultra: { label: 'Ultra', ratio: 2, shadows: 'soft', shadowSize: 4096, shadowEvery: 1, moon: true, post: true, fxScale: 0.75, ao: 20, shafts: 14, mirror: 0.75, noise: 1, msaa: 4 },
+  high: { label: 'High', ratio: 1.5, shadows: 'soft', shadowSize: 2048, shadowEvery: 2, moon: true, post: true, fxScale: 0.5, ao: 12, shafts: 8, mirror: 0.5, noise: 1, msaa: 4 },
+  medium: { label: 'Medium', ratio: 1.1, shadows: 'simple', shadowSize: 1024, shadowEvery: 3, moon: false, post: true, fxScale: 0.5, ao: 8, shafts: 4, mirror: 0, noise: 1, msaa: 2 },
+  low: { label: 'Low', ratio: 0.85, shadows: null, shadowSize: 512, shadowEvery: 4, moon: false, post: false, fxScale: 0.5, ao: 0, shafts: 0, mirror: 0, noise: 0, msaa: 0 },
 };
-const ORDER = ['low', 'medium', 'high'];
+/** A first guess from the name of the graphics chip: built-in graphics start lower. */
+function guessLevel(renderer) {
+  let gpu = '';
+  try {
+    const gl = renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    gpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  } catch { /* unknown */ }
+  if (/swiftshader|llvmpipe|basic render|software/i.test(gpu)) return 'low';
+  if (/intel(?!.*arc)|radeon\(tm\) graphics|radeon graphics|vega \d|mali|adreno|powervr/i.test(gpu)) return 'medium';
+  return (navigator.hardwareConcurrency || 4) >= 6 ? 'high' : 'medium';
+}
+
+const ORDER = ['low', 'medium', 'high']; // what 'auto' moves between; Ultra is only ever picked by hand
 
 /**
- * Picks a graphics level. In 'auto' it starts at medium (high on strong machines), watches the
+ * Phones and tablets: no real-time shadows, bloom or reflections at any level (lite.js paints
+ * shadows instead). `scale` is the render resolution as a share of the screen's own pixels; it
+ * moves inside this range by itself to hold the frame rate.
+ */
+export const MOBILE_LEVELS = Object.fromEntries([
+  ['low', 'Low', [0.5, 0.7]], ['medium', 'Medium', [0.6, 0.85]], ['high', 'High', [0.85, 0.85]],
+].map(([k, label, scale]) => [k, { ...LEVELS.low, label, scale, ratio: 1, noise: k === 'low' ? 0 : 1 }]));
+const MOBILE_START = 'mitropoly.mobileLevel'; // what this phone managed last time
+
+/** Low on phones, Medium on tablets; weak graphics chips and little memory start on Low. */
+function guessMobile(tablet) {
+  const known = localStorage.getItem(MOBILE_START);
+  if (MOBILE_LEVELS[known]) return known;
+  return tablet && (navigator.deviceMemory || 4) >= 4 && (navigator.hardwareConcurrency || 4) >= 4 ? 'medium' : 'low';
+}
+
+/**
+ * Picks a graphics level. In 'auto' it starts from a guess (guessLevel), watches the
  * frame time, steps down after a few slow seconds and back up after a long smooth stretch.
  */
 export class Quality {
-  constructor(world) {
+  /** mobile: null, or { tablet, cap(), saver() } */
+  constructor(world, mobile = null) {
     this.world = world;
+    this.mobile = mobile;
+    this.levels = mobile ? MOBILE_LEVELS : LEVELS;
     this.mode = localStorage.getItem(QUALITY_KEY) || 'auto';
-    const strong = (navigator.hardwareConcurrency || 4) >= 8 && window.devicePixelRatio <= 2;
-    this.level = this.mode === 'auto' ? (strong ? 'high' : 'medium') : this.mode;
+    if (this.mode !== 'auto' && !this.levels[this.mode]) this.mode = 'auto';
+    this.level = this.mode !== 'auto' ? this.mode : mobile ? guessMobile(mobile.tablet) : guessLevel(world.renderer);
+    this.scale = mobile ? this.levels[this.level].scale[mobile.tablet ? 1 : 0] : 1;
+    this.maxScale = 1; // the thermal guard and slow spells lower it
+    this.checkUntil = 0; // the 5-second speed check at the start
+    this.windows = [];
+    this.onThermal = null; // () => void: tell the player
+
     this.samples = [];
     this.slowSince = 0;
     this.fastSince = 0;
@@ -138,22 +190,36 @@ export class Quality {
     this.ups = 0;
   }
 
+  get Q() { return this.levels[this.level]; }
+
+  /** Render resolution (× CSS pixels). */
+  ratio() {
+    const dpr = window.devicePixelRatio || 1;
+    if (!this.mobile) return Math.min(dpr, this.Q.ratio);
+    const [lo, hi] = this.Q.scale;
+    const s = this.mobile.saver() ? 0.5 : Math.max(0.5, Math.min(hi, this.maxScale, Math.max(lo, this.scale)));
+    return dpr * s;
+  }
+
   setMode(mode) {
     this.mode = mode;
     localStorage.setItem(QUALITY_KEY, mode);
     if (mode !== 'auto') this.apply(mode);
+    else if (this.level === 'ultra') this.apply('high');
   }
 
   apply(level) {
     this.level = level;
     this.lastChange = performance.now();
     this.samples = [];
-    this.world.applyQuality(LEVELS[level]);
+    if (this.mobile) this.scale = this.Q.scale[1];
+    this.world.applyQuality(this.Q);
   }
 
   /** Called every frame with the frame time (ms). */
   sample(ms) {
     this.frame++;
+    if (this.mobile) { this.sampleMobile(ms); return; }
     if (this.mode !== 'auto' || document.hidden) return;
     this.samples.push(ms);
     if (this.samples.length < 60) return;
@@ -174,6 +240,69 @@ export class Quality {
     } else this.fastSince = 0;
   }
 
+  /**
+   * Phones: hold the frame rate with the resolution first, the level second; and notice when the
+   * phone heats up (frames keep getting slower although nothing changed).
+   */
+  sampleMobile(ms) {
+    if (document.hidden || ms > 1000) { this.samples = []; return; }
+    const now = performance.now();
+    if (!this.checkUntil) { this.checkUntil = now + 5000; this.checking = []; }
+    if (this.checking) {
+      this.checking.push(ms);
+      if (now < this.checkUntil) return;
+      const list = this.checking.sort((a, b) => a - b);
+      const typical = list[Math.floor(list.length * 0.6)];
+      this.checking = null;
+      this.checked = typical;
+      if (this.mode === 'auto') {
+        // Uncapped for these 5 seconds: 60 fps means there's room for more next time.
+        if (typical > 40) { this.scale = this.Q.scale[0]; if (this.level !== 'low') { localStorage.setItem(MOBILE_START, 'low'); this.apply('low'); this.scale = this.Q.scale[0]; } this.world.applyQuality(this.Q); }
+        else if (typical < 17.5 && this.level === 'low' && (navigator.deviceMemory || 4) >= 4) localStorage.setItem(MOBILE_START, 'medium');
+      }
+      return;
+    }
+    this.samples.push(ms);
+    if (this.samples.length < 45) return;
+    const avg = this.samples.reduce((a, b) => a + b, 0) / this.samples.length;
+    this.samples = [];
+    const target = 1000 / (this.mobile.cap() || 60);
+    this.thermal(avg, target, now);
+    if (now - this.lastChange < 1500) return;
+    const [lo, hi] = this.Q.scale;
+    const top = Math.min(hi, this.maxScale);
+    if (avg > target * 1.15 && this.scale > lo) { this.goodSince = 0; this.setScale(Math.max(lo, this.scale - 0.05)); }
+    else if (avg > target * 1.35 && this.mode === 'auto' && this.level !== 'low') { this.goodSince = 0; this.apply(ORDER[ORDER.indexOf(this.level) - 1]); }
+    else if (avg < target * 1.04 && this.scale < top - 0.001) {
+      this.goodSince = this.goodSince || now;
+      if (now - this.goodSince > 9000) { this.goodSince = 0; this.setScale(Math.min(top, this.scale + 0.05)); }
+    } else this.goodSince = 0;
+  }
+
+  setScale(s) {
+    this.scale = Math.round(s * 100) / 100;
+    this.lastChange = performance.now();
+    this.world.applyQuality(this.Q);
+  }
+
+  /** Three 10-second stretches in a row, each clearly slower than the phone's best: it's getting hot. */
+  thermal(avg, target, now) {
+    this.heat = this.heat || { sum: 0, n: 0, t0: now, best: Infinity, rising: 0, last: 0 };
+    const H = this.heat;
+    H.sum += avg; H.n += 1;
+    if (now - H.t0 < (this.heatWindow || 10000)) return;
+    const mean = H.sum / H.n;
+    H.sum = 0; H.n = 0; H.t0 = now;
+    H.rising = mean > Math.max(target * 1.08, H.best * 1.15) && mean >= H.last * 0.97 ? H.rising + 1 : 0;
+    H.last = mean;
+    H.best = Math.min(H.best, mean);
+    if (H.rising < 3) return;
+    this.heat = null;
+    if (this.level !== 'low') this.apply(ORDER[ORDER.indexOf(this.level) - 1]);
+    else { this.maxScale = Math.max(0.5, Math.min(this.maxScale, this.scale) - 0.1); this.setScale(this.maxScale); }
+    if (this.onThermal) this.onThermal();
+  }
+
   /** Shadows are redrawn every few frames instead of every frame. */
-  shadowFrame() { return this.frame % LEVELS[this.level].shadowEvery === 0; }
+  shadowFrame() { return this.frame % this.Q.shadowEvery === 0; }
 }

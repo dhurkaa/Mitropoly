@@ -48,7 +48,11 @@ export function unlock() {
     if (c.state === 'suspended') c.resume();
   } catch { /* no audio */ }
 }
-['pointerdown', 'keydown'].forEach((ev) => window.addEventListener(ev, unlock, { passive: true }));
+['pointerdown', 'touchend', 'click', 'keydown'].forEach((ev) => window.addEventListener(ev, unlock, { passive: true }));
+
+/** The app went to the background (phones): stop the audio engine, and start it again on return. */
+export function pause() { if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {}); }
+export function resume() { if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); }
 
 export function setVolume(channel, v) {
   VOLUME[channel] = v;

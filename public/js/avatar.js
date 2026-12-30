@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { Cyl, Ball, Pill, Ring3, TurnedSmooth, Box, Rounded, seg } from './geo.js';
 import { mergeChildren } from './perf.js';
+import { enhance } from './materials.js';
 
 /**
  * Caricature character (big droopy nose, bushy beard, floppy hood, skinny limbs, big hands,
@@ -70,7 +71,7 @@ export const FLICK_RELEASE = 0.52;
 /** Capsule limb hanging down (-Y) from its pivot. */
 function limb(r, len, material, castShadow = true) {
   const pivot = new THREE.Group();
-  const m = new THREE.Mesh(cached(`cap${r}|${len}`, () => new THREE.CapsuleGeometry(r, len, 6, 12)), material);
+  const m = new THREE.Mesh(cached(`cap${r}|${len}`, () => Pill(r, len, 6, 12)), material);
   m.position.y = -len / 2;
   m.castShadow = castShadow;
   pivot.add(m);
@@ -81,9 +82,9 @@ function limb(r, len, material, castShadow = true) {
 function noseGeometry(kind, size) {
   return cached(`nose${kind}${size.toFixed(2)}`, () => {
     let geo;
-    if (kind === 'round') geo = new THREE.SphereGeometry(0.055 * size, 20, 16);
+    if (kind === 'round') geo = Ball(0.055 * size, 20, 16);
     else if (kind === 'potato') {
-      geo = new THREE.IcosahedronGeometry(0.065 * size, 3);
+      geo = new THREE.IcosahedronGeometry(0.065 * size, seg(8) > 8 ? 8 : 3);
       const p = geo.attributes.position;
       for (let i = 0; i < p.count; i++) {
         const v = new THREE.Vector3().fromBufferAttribute(p, i);
@@ -96,8 +97,7 @@ function noseGeometry(kind, size) {
       const prof = kind === 'pointy'
         ? [[0.001, 0], [0.012, 0.01], [0.02, 0.3], [0.035, 0.7], [0.048, 0.95], [0.001, 1]]
         : [[0.001, 0], [0.03, 0.03], [0.05, 0.14], [0.042, 0.45], [0.04, 0.7], [0.05, 0.88], [0.055, 0.95], [0.001, 1.0]];
-      const pts = prof.map(([r, t]) => new THREE.Vector2(r * (0.8 + size * 0.2), (1 - t) * L)).reverse();
-      geo = new THREE.LatheGeometry(pts, 20);
+      geo = TurnedSmooth(prof.map(([r, t]) => [r * (0.8 + size * 0.2), (1 - t) * L]).reverse(), 24, 30);
       geo.rotateX(-Math.PI / 2); // +Y -> -Z
       const bend = kind === 'hook' ? 0.09 * size : kind === 'long' ? 0.035 * size : 0;
       const p = geo.attributes.position;
@@ -115,7 +115,7 @@ function noseGeometry(kind, size) {
 function blobs(points, material) {
   const g = new THREE.Group();
   points.forEach(([x, y, z, r, sx = 1, sy = 1, sz = 1]) => {
-    const m = new THREE.Mesh(cached(`blob${r}`, () => new THREE.IcosahedronGeometry(r, 2)), material);
+    const m = new THREE.Mesh(cached(`blob${r}`, () => new THREE.IcosahedronGeometry(r, seg(8) > 8 && r > 0.04 ? 3 : 2)), material);
     m.position.set(x, y, z);
     m.scale.set(sx, sy, sz);
     m.castShadow = true;
@@ -176,6 +176,7 @@ export class Avatar {
       this.tag = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
       this.tag.scale.set(1.0, 0.25, 1);
       this.tag.renderOrder = 10;
+      this.tag.layers.set(2); // seen by the camera, not by the floor's reflection
       this.group.add(this.tag);
     }
     this.setConfig(cfg);
@@ -205,7 +206,13 @@ export class Avatar {
       dark: mat('#1b1b1b', 0.5), mouth: mat('#4a1c14', 0.6), gold: mat('#ffc107', 0.3, { metalness: 0.7 }),
       lens: mat('#90caf9', 0.05, { transparent: true, opacity: 0.35, metalness: 0.3 }),
     };
-    M.skin.userData.sss = true;
+    // Skin lets light through (subsurface scattering); cloth and hair get their weave from 3D noise.
+    // Everything gets a Fresnel rim, so characters stand out against the dark room.
+    [M.skin, M.nose].forEach((m) => enhance(m, { sss: '#ff5533', noise: 0.22, scale: 90, bump: 0.12, rim: 0.55 }));
+    [M.top, M.pants, M.hat, M.sock].forEach((m) => enhance(m, { noise: 0.18, scale: 170, bump: 0.18, rim: 0.75 }));
+    enhance(M.hair, { noise: 0.4, scale: 130, bump: 0.4, rim: 0.6 });
+    [M.shoes, M.sole, M.dark].forEach((m) => enhance(m, { noise: 0.2, scale: 70, bump: 0.05, rim: 0.5 }));
+    enhance(M.gold, { noise: 0.3, scale: 60, rim: 0.3 });
 
     const rig = this.rig = new THREE.Group();
     rig.scale.setScalar(c.height);
@@ -215,7 +222,7 @@ export class Avatar {
     J.hips = new THREE.Group(); J.hips.position.y = 0.83; J.body.add(J.hips);
 
     // Pelvis / shorts
-    const pelvis = new THREE.Mesh(cached('pelvis', () => new THREE.SphereGeometry(0.13, 18, 12)), M.pants);
+    const pelvis = new THREE.Mesh(cached('pelvis', () => Ball(0.13, 18, 12)), M.pants);
     pelvis.scale.set(1.05 * build, 0.75, 0.85 * build);
     pelvis.castShadow = true;
     J.hips.add(pelvis);
@@ -229,18 +236,19 @@ export class Avatar {
       const knee = new THREE.Group(); knee.position.y = -0.36; thigh.add(knee);
       const shin = limb(0.042 * limbR, 0.3, M.pants);
       knee.add(shin);
-      const sock = new THREE.Mesh(cached('sock', () => new THREE.CylinderGeometry(0.045, 0.047, 0.07, 12)), M.sock);
+      const sock = new THREE.Mesh(cached('sock', () => Cyl(0.045, 0.047, 0.07, 12)), M.sock);
       sock.position.y = -0.33; knee.add(sock);
       // Chunky sneaker
       const foot = new THREE.Group(); foot.position.set(0, -0.38, -0.06); knee.add(foot);
-      const shoe = new THREE.Mesh(cached('shoe', () => new RoundedBoxGeometry(0.14, 0.09, 0.32, 3, 0.04)), M.shoes);
+      const shoe = new THREE.Mesh(cached('shoe', () => Rounded(0.14, 0.09, 0.32, 3, 0.04)), M.shoes);
       shoe.castShadow = true; foot.add(shoe);
-      const sole = new THREE.Mesh(cached('sole', () => new RoundedBoxGeometry(0.15, 0.035, 0.33, 2, 0.015)), M.sole);
+      const sole = new THREE.Mesh(cached('sole', () => Rounded(0.15, 0.035, 0.33, 2, 0.015)), M.sole);
       sole.position.y = -0.045; foot.add(sole);
       for (let i = 0; i < 3; i++) {
-        const stripe = new THREE.Mesh(cached('stripe', () => new THREE.BoxGeometry(0.005, 0.07, 0.016)), M.white);
+        const stripe = new THREE.Mesh(cached('stripe', () => Box(0.005, 0.07, 0.016)), M.white);
         stripe.position.set((k ? 1 : -1) * 0.071, 0.005, -0.02 + i * 0.035);
         stripe.rotation.x = 0.5;
+        stripe.userData.fine = true;
         foot.add(stripe);
       }
       J[`hip${s}`] = thigh; J[`knee${s}`] = knee; J[`foot${s}`] = foot;
@@ -250,9 +258,7 @@ export class Avatar {
     J.spine = new THREE.Group(); J.spine.position.y = 0.05; J.hips.add(J.spine);
     const torsoGeo = cached(`torso${c.build}`, () => {
       const belly = c.build === 'chubby' ? 0.05 : 0;
-      const pts = [[0.001, 0], [0.13, 0.0], [0.155 + belly, 0.1], [0.15 + belly, 0.22], [0.135, 0.34], [0.12, 0.43], [0.07, 0.5], [0.001, 0.51]]
-        .map(([r, y]) => new THREE.Vector2(r, y));
-      const g = new THREE.LatheGeometry(pts, 24);
+      const g = TurnedSmooth([[0.001, 0], [0.13, 0.0], [0.155 + belly, 0.1], [0.15 + belly, 0.22], [0.135, 0.34], [0.12, 0.43], [0.07, 0.5], [0.001, 0.51]], 28, 32);
       g.scale(build * 1.05, 1, build * 0.82);
       return g;
     });
@@ -260,12 +266,13 @@ export class Avatar {
     torso.castShadow = true;
     J.spine.add(torso);
     // Hoodie pocket + drawstrings
-    const pocket = new THREE.Mesh(cached('pocket', () => new RoundedBoxGeometry(0.2, 0.09, 0.02, 2, 0.008)), M.top);
+    const pocket = new THREE.Mesh(cached('pocket', () => Rounded(0.2, 0.09, 0.02, 2, 0.008)), M.top);
     pocket.position.set(0, 0.13, -0.13 * build * 0.82 - 0.005);
     J.spine.add(pocket);
     [-0.035, 0.035].forEach((x) => {
-      const s = new THREE.Mesh(cached('string', () => new THREE.CylinderGeometry(0.004, 0.004, 0.12, 5)), M.white);
+      const s = new THREE.Mesh(cached('string', () => Cyl(0.004, 0.004, 0.12, 5)), M.white);
       s.position.set(x, 0.4, -0.115 * build * 0.82 - 0.01);
+      s.userData.fine = true;
       J.spine.add(s);
     });
     // Shirt picture
@@ -285,31 +292,33 @@ export class Avatar {
       const el = new THREE.Group(); el.position.y = -0.31; sh.add(el);
       const fore = limb(0.034 * limbR, 0.25, M.top);
       el.add(fore);
-      const cuff = new THREE.Mesh(cached('cuff', () => new THREE.CylinderGeometry(0.042, 0.04, 0.04, 12)), M.top);
+      const cuff = new THREE.Mesh(cached('cuff', () => Cyl(0.042, 0.04, 0.04, 12)), M.top);
       cuff.position.y = -0.27; el.add(cuff);
       const hand = new THREE.Group(); hand.position.y = -0.31; el.add(hand);
-      const palm = new THREE.Mesh(cached('palm', () => new THREE.SphereGeometry(0.05, 14, 10)), M.skin);
+      const palm = new THREE.Mesh(cached('palm', () => Ball(0.05, 14, 10)), M.skin);
       palm.scale.set(0.75, 1.15, 0.55); palm.position.y = -0.04; palm.castShadow = true;
       hand.add(palm);
       for (let f = 0; f < 4; f++) {
-        const finger = new THREE.Mesh(cached('finger', () => new THREE.CapsuleGeometry(0.013, 0.07, 4, 8)), M.skin);
+        const finger = new THREE.Mesh(cached('finger', () => Pill(0.013, 0.07, 4, 8)), M.skin);
         finger.position.set(side * 0 + (f - 1.5) * 0.019, -0.11, -0.005);
         finger.rotation.x = 0.15;
+        finger.userData.fine = true;
         hand.add(finger);
       }
-      const thumb = new THREE.Mesh(cached('thumb', () => new THREE.CapsuleGeometry(0.014, 0.05, 4, 8)), M.skin);
+      const thumb = new THREE.Mesh(cached('thumb', () => Pill(0.014, 0.05, 4, 8)), M.skin);
       thumb.position.set(-side * 0.035, -0.05, -0.02);
       thumb.rotation.z = -side * 0.7;
+      thumb.userData.fine = true;
       hand.add(thumb);
       J[`sh${s}`] = sh; J[`el${s}`] = el; J[`hand${s}`] = hand;
     });
 
     // Neck + head
     J.neck = new THREE.Group(); J.neck.position.y = 0.48; J.spine.add(J.neck);
-    const neckMesh = new THREE.Mesh(cached('neck', () => new THREE.CylinderGeometry(0.045, 0.055, 0.1, 10)), M.skin);
+    const neckMesh = new THREE.Mesh(cached('neck', () => Cyl(0.045, 0.055, 0.1, 10)), M.skin);
     neckMesh.position.y = 0.04; J.neck.add(neckMesh);
     J.head = new THREE.Group(); J.head.position.y = 0.2; J.head.scale.setScalar(1.32); J.neck.add(J.head);
-    const skull = new THREE.Mesh(cached('skull', () => new THREE.SphereGeometry(0.15, 28, 20)), M.skin);
+    const skull = new THREE.Mesh(cached('skull', () => Ball(0.15, 28, 20)), M.skin);
     skull.scale.set(0.95, 1.08, 1);
     skull.castShadow = true;
     J.head.add(skull);
@@ -321,6 +330,17 @@ export class Avatar {
     // Fewer draw calls: the static meshes on each joint (fingers, stripes, beard puffs…) become one.
     this.print.userData.dynamic = true;
     mergeChildren(this.rig);
+    this.lod = [];
+    this.rig.traverse((o) => { if (o.userData.fine || o.userData.coarse) this.lod.push(o); });
+    if (this.detailed === false) { this.detailed = true; this.setDetailed(false); }
+    if (this.onBuilt) this.onBuilt();
+  }
+
+  /** Phones: without fingers, laces and beard strands from a distance (lite.js). */
+  setDetailed(on) {
+    if (on === (this.detailed !== false)) return;
+    this.detailed = on;
+    this.lod.forEach((o) => { o.visible = o.userData.fine ? on : !on; });
   }
 
   buildFace(head) {
@@ -340,11 +360,11 @@ export class Avatar {
       const sc = c.eyes === 'crazy' ? (k ? 1.25 : 0.85) : eyeScale;
       g.position.set(side * 0.055, 0.045, -0.118);
       g.scale.setScalar(sc);
-      const white = new THREE.Mesh(cached('eyeW', () => new THREE.SphereGeometry(0.034, 16, 12)), M.white);
+      const white = new THREE.Mesh(cached('eyeW', () => Ball(0.034, 16, 12)), M.white);
       white.scale.z = 0.7;
-      const pupil = new THREE.Mesh(cached('pupil', () => new THREE.SphereGeometry(0.016, 12, 10)), M.pupil);
+      const pupil = new THREE.Mesh(cached('pupil', () => Ball(0.016, 12, 10)), M.pupil);
       pupil.position.z = -0.022;
-      const lid = new THREE.Mesh(cached('lid', () => new THREE.SphereGeometry(0.037, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2)), M.skin);
+      const lid = new THREE.Mesh(cached('lid', () => Ball(0.037, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2)), M.skin);
       lid.scale.z = 0.78;
       pupil.userData.dynamic = true;
       lid.userData.dynamic = true;
@@ -361,7 +381,7 @@ export class Avatar {
       if (c.brows === 'unibrow' && side > 0) return;
       const w = c.brows === 'unibrow' ? 0.17 : bushy ? 0.075 : 0.06;
       const h = bushy ? 0.03 : c.brows === 'thin' ? 0.009 : 0.018;
-      const b = new THREE.Mesh(cached(`brow${w}${h}`, () => new RoundedBoxGeometry(w, h, 0.025, 2, h / 2.2)), browMat);
+      const b = new THREE.Mesh(cached(`brow${w}${h}`, () => Rounded(w, h, 0.025, 2, h / 2.2)), browMat);
       b.position.set(c.brows === 'unibrow' ? 0 : side * 0.058, 0.095, -0.13);
       b.rotation.z = c.brows === 'angry' ? side * 0.35 : side * -0.08;
       b.rotation.x = -0.3;
@@ -379,7 +399,7 @@ export class Avatar {
         ear.position.set(side * 0.16, 0.04, 0.01);
       } else {
         const s = c.ears === 'big' ? 1.6 : 1;
-        ear = new THREE.Mesh(cached('ear', () => new THREE.SphereGeometry(0.04, 12, 10)), M.skin);
+        ear = new THREE.Mesh(cached('ear', () => Ball(0.04, 12, 10)), M.skin);
         ear.scale.set(0.45 * s, 1 * s, 0.8 * s);
         ear.position.set(side * (0.145 + 0.01 * s), 0.0, 0.01);
       }
@@ -387,7 +407,7 @@ export class Avatar {
     });
 
     // Mouth (flaps when talking)
-    this.mouth = new THREE.Mesh(cached('mouth', () => new THREE.SphereGeometry(0.03, 14, 10)), M.mouth);
+    this.mouth = new THREE.Mesh(cached('mouth', () => Ball(0.03, 14, 10)), M.mouth);
     this.mouth.scale.set(1.3, 0.35, 0.5);
     this.mouth.position.set(0, -0.085, -0.135);
     this.mouth.userData.dynamic = true;
@@ -410,11 +430,19 @@ export class Avatar {
         }
       }
       [-1, 1].forEach((side) => pts.push([side * 0.13, 0.0, 0.0, 0.04, 0.8, 1.6, 1]));
-      head.add(blobs(pts, H));
+      const beard = blobs(pts, H);
+      beard.userData.fine = true;
+      // From a distance: one plain shape instead of the strands.
+      const plain = new THREE.Mesh(cached('beardPlain', () => Ball(0.1, 10, 8)), H);
+      plain.scale.set(1.25, long ? 1.75 : 1.1, 0.85);
+      plain.position.set(0, long ? -0.2 : -0.12, -0.07);
+      plain.userData.coarse = true;
+      plain.visible = false;
+      head.add(beard, plain);
     } else if (c.beard === 'goatee') {
       head.add(blobs([[0, -0.15, -0.1, 0.035], [0, -0.19, -0.1, 0.03], [0.02, -0.12, -0.12, 0.025], [-0.02, -0.12, -0.12, 0.025]], H));
     } else if (c.beard === 'stubble') {
-      const s = new THREE.Mesh(cached('stubble', () => new THREE.SphereGeometry(0.153, 24, 16, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.4)), new THREE.MeshStandardMaterial({ color: c.hair, transparent: true, opacity: 0.45, roughness: 1 }));
+      const s = new THREE.Mesh(cached('stubble', () => Ball(0.153, 24, 16, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.4)), new THREE.MeshStandardMaterial({ color: c.hair, transparent: true, opacity: 0.45, roughness: 1 }));
       s.scale.set(0.96, 1.08, 1.01);
       head.add(s);
     }
@@ -431,8 +459,8 @@ export class Avatar {
       const g = new THREE.Group();
       [-1, 1].forEach((side) => {
         let frame;
-        if (c.glasses === 'round') frame = new THREE.Mesh(cached('rim', () => new THREE.TorusGeometry(0.038, 0.006, 8, 20)), M.gold);
-        else frame = new THREE.Mesh(cached(`sq${c.glasses}`, () => new RoundedBoxGeometry(0.085, c.glasses === 'nerd' ? 0.07 : 0.055, 0.012, 2, 0.006)), c.glasses === 'shades' ? M.pupil : M.dark);
+        if (c.glasses === 'round') frame = new THREE.Mesh(cached('rim', () => Ring3(0.038, 0.006, 8, 20)), M.gold);
+        else frame = new THREE.Mesh(cached(`sq${c.glasses}`, () => Rounded(0.085, c.glasses === 'nerd' ? 0.07 : 0.055, 0.012, 2, 0.006)), c.glasses === 'shades' ? M.pupil : M.dark);
         frame.position.set(side * 0.058, 0.045, -0.17);
         g.add(frame);
         if (c.glasses !== 'shades') {
@@ -441,11 +469,11 @@ export class Avatar {
           lens.rotation.y = Math.PI;
           g.add(lens);
         }
-        const arm = new THREE.Mesh(cached('garm', () => new THREE.BoxGeometry(0.006, 0.006, 0.17)), M.dark);
+        const arm = new THREE.Mesh(cached('garm', () => Box(0.006, 0.006, 0.17)), M.dark);
         arm.position.set(side * 0.145, 0.05, -0.09);
         g.add(arm);
       });
-      const bridge = new THREE.Mesh(cached('bridge', () => new THREE.BoxGeometry(0.03, 0.006, 0.006)), M.dark);
+      const bridge = new THREE.Mesh(cached('bridge', () => Box(0.03, 0.006, 0.006)), M.dark);
       bridge.position.set(0, 0.055, -0.17);
       g.add(bridge);
       head.add(g);
@@ -460,7 +488,7 @@ export class Avatar {
     switch (c.hat) {
       case 'hood': {
         const shell = new THREE.Mesh(
-          cached('hoodShell', () => new THREE.SphereGeometry(0.175, 28, 18, Math.PI * 1.5 + 0.95, Math.PI * 2 - 1.9, 0, Math.PI * 0.66)),
+          cached('hoodShell', () => Ball(0.175, 28, 18, Math.PI * 1.5 + 0.95, Math.PI * 2 - 1.9, 0, Math.PI * 0.66)),
           M.hat,
         );
         shell.material.side = THREE.DoubleSide;
@@ -477,7 +505,7 @@ export class Avatar {
           if (k > 0) { joint.position.y = 0.105; chain[k - 1].joint.add(joint); }
           const r0 = 0.12 * (1 - k / N) + 0.018;
           const r1 = 0.12 * (1 - (k + 1) / N) + 0.018;
-          const seg = new THREE.Mesh(cached(`hseg${k}`, () => { const g = new THREE.CylinderGeometry(r1, r0, 0.118, 16); g.translate(0, 0.059, 0); return g; }), M.hat);
+          const seg = new THREE.Mesh(cached(`hseg${k}`, () => { const g = Cyl(r1, r0, 0.118, 16); g.translate(0, 0.059, 0); return g; }), M.hat);
           seg.castShadow = true;
           joint.add(seg);
           const rest = k === 0 ? 1.15 : k < 5 ? 0.4 : 0.08;
@@ -491,37 +519,37 @@ export class Avatar {
         break;
       }
       case 'cap':
-        add(new THREE.Mesh(cached('capTop', () => new THREE.SphereGeometry(0.165, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2)), M.hat), 0, 0.04, 0);
-        add(new THREE.Mesh(cached('capBrim', () => new RoundedBoxGeometry(0.26, 0.02, 0.16, 2, 0.008)), M.hat), 0, 0.05, -0.2).rotation.x = 0.1;
+        add(new THREE.Mesh(cached('capTop', () => Ball(0.165, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2)), M.hat), 0, 0.04, 0);
+        add(new THREE.Mesh(cached('capBrim', () => Rounded(0.26, 0.02, 0.16, 2, 0.008)), M.hat), 0, 0.05, -0.2).rotation.x = 0.1;
         break;
       case 'beanie': {
-        const b = add(new THREE.Mesh(cached('beanie', () => new THREE.SphereGeometry(0.168, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.55)), M.hat), 0, 0.03, 0);
+        const b = add(new THREE.Mesh(cached('beanie', () => Ball(0.168, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.55)), M.hat), 0, 0.03, 0);
         b.scale.y = 1.15;
-        add(new THREE.Mesh(cached('beanieRim', () => new THREE.TorusGeometry(0.155, 0.025, 8, 24)), M.hat), 0, 0.03, 0).rotation.x = Math.PI / 2;
+        add(new THREE.Mesh(cached('beanieRim', () => Ring3(0.155, 0.025, 8, 24)), M.hat), 0, 0.03, 0).rotation.x = Math.PI / 2;
         const pom = blobs([[0, 0, 0, 0.04], [0.015, 0.015, 0, 0.03]], M.white);
         pom.position.set(0, 0.22, 0);
         head.add(pom);
         break;
       }
       case 'tophat':
-        add(new THREE.Mesh(cached('thBrim', () => new THREE.CylinderGeometry(0.25, 0.25, 0.015, 24)), M.dark), 0, 0.13, 0);
-        add(new THREE.Mesh(cached('thTop', () => new THREE.CylinderGeometry(0.14, 0.15, 0.3, 24)), M.dark), 0, 0.28, 0);
-        add(new THREE.Mesh(cached('thBand', () => new THREE.CylinderGeometry(0.152, 0.152, 0.04, 24)), M.hat), 0, 0.16, 0);
+        add(new THREE.Mesh(cached('thBrim', () => Cyl(0.25, 0.25, 0.015, 24)), M.dark), 0, 0.13, 0);
+        add(new THREE.Mesh(cached('thTop', () => Cyl(0.14, 0.15, 0.3, 24)), M.dark), 0, 0.28, 0);
+        add(new THREE.Mesh(cached('thBand', () => Cyl(0.152, 0.152, 0.04, 24)), M.hat), 0, 0.16, 0);
         break;
       case 'crown': {
-        add(new THREE.Mesh(cached('crownRing', () => new THREE.CylinderGeometry(0.14, 0.14, 0.07, 16, 1, true)), M.gold), 0, 0.15, 0).material.side = THREE.DoubleSide;
+        add(new THREE.Mesh(cached('crownRing', () => Cyl(0.14, 0.14, 0.07, 16, 1, true)), M.gold), 0, 0.15, 0).material.side = THREE.DoubleSide;
         for (let k = 0; k < 7; k++) {
           const a = (k / 7) * Math.PI * 2;
           add(new THREE.Mesh(cached('spike', () => new THREE.ConeGeometry(0.03, 0.09, 6)), M.gold), Math.cos(a) * 0.13, 0.22, Math.sin(a) * 0.13);
-          add(new THREE.Mesh(cached('gem', () => new THREE.SphereGeometry(0.012, 8, 6)), mat(['#e53935', '#1e88e5', '#43a047'][k % 3], 0.1)), Math.cos(a) * 0.141, 0.15, Math.sin(a) * 0.141);
+          add(new THREE.Mesh(cached('gem', () => Ball(0.012, 8, 6)), mat(['#e53935', '#1e88e5', '#43a047'][k % 3], 0.1)), Math.cos(a) * 0.141, 0.15, Math.sin(a) * 0.141);
         }
         break;
       }
       case 'cowboy': {
-        const brim = add(new THREE.Mesh(cached('cbBrim', () => { const g = new THREE.CylinderGeometry(0.3, 0.3, 0.015, 28); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i); p.setY(i, p.getY(i) + Math.abs(x) * Math.abs(x) * 0.9); } g.computeVertexNormals(); return g; }), M.hat), 0, 0.12, 0);
+        const brim = add(new THREE.Mesh(cached('cbBrim', () => { const g = Cyl(0.3, 0.3, 0.015, 28); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i); p.setY(i, p.getY(i) + Math.abs(x) * Math.abs(x) * 0.9); } g.computeVertexNormals(); return g; }), M.hat), 0, 0.12, 0);
         brim.castShadow = true;
-        add(new THREE.Mesh(cached('cbTop', () => new THREE.CylinderGeometry(0.12, 0.16, 0.18, 20)), M.hat), 0, 0.22, 0);
-        add(new THREE.Mesh(cached('cbBand', () => new THREE.CylinderGeometry(0.155, 0.157, 0.03, 20)), M.dark), 0, 0.15, 0);
+        add(new THREE.Mesh(cached('cbTop', () => Cyl(0.12, 0.16, 0.18, 20)), M.hat), 0, 0.22, 0);
+        add(new THREE.Mesh(cached('cbBand', () => Cyl(0.155, 0.157, 0.03, 20)), M.dark), 0, 0.15, 0);
         break;
       }
       default: {
@@ -983,7 +1011,7 @@ export class Avatar {
     this.mouth.scale.y += (targetMouth - this.mouth.scale.y) * Math.min(1, dt * 20);
 
     // Hood spring chain: react to body motion and turning.
-    if (this.hood) {
+    if (this.hood && !this.hoodStill) {
       const pos = this.group.getWorldPosition(new THREE.Vector3());
       if (this.lastPos && dt > 0) {
         const v = pos.clone().sub(this.lastPos).divideScalar(dt);
@@ -1017,6 +1045,7 @@ export class Avatar {
   }
 
   dispose() {
+    if (this.body) this.body.dispose(); // phones (lite.js)
     this.disposeRig();
     if (this.imageTex) this.imageTex.dispose();
     if (this.tag && this.tag.material.map) this.tag.material.map.dispose();
@@ -1036,42 +1065,42 @@ export function createToken(kind, color) {
   };
   switch (kind) {
     case 'hat':
-      add(new THREE.CylinderGeometry(0.075, 0.075, 0.012, 20), 0, 0.006);
-      add(new THREE.CylinderGeometry(0.045, 0.05, 0.08, 20), 0, 0.05);
+      add(Cyl(0.075, 0.075, 0.012, 20), 0, 0.006);
+      add(Cyl(0.045, 0.05, 0.08, 20), 0, 0.05);
       break;
     case 'dog':
-      add(new RoundedBoxGeometry(0.1, 0.045, 0.045, 2, 0.015), 0, 0.05);
-      add(new RoundedBoxGeometry(0.05, 0.045, 0.045, 2, 0.015), -0.06, 0.085);
-      [-0.035, 0.035].forEach((x) => [-0.015, 0.015].forEach((z) => add(new THREE.CylinderGeometry(0.008, 0.008, 0.035, 6), x, 0.017, z)));
-      add(new THREE.CylinderGeometry(0.005, 0.005, 0.04, 6), 0.065, 0.08, 0, 0, 0.8);
+      add(Rounded(0.1, 0.045, 0.045, 2, 0.015), 0, 0.05);
+      add(Rounded(0.05, 0.045, 0.045, 2, 0.015), -0.06, 0.085);
+      [-0.035, 0.035].forEach((x) => [-0.015, 0.015].forEach((z) => add(Cyl(0.008, 0.008, 0.035, 6), x, 0.017, z)));
+      add(Cyl(0.005, 0.005, 0.04, 6), 0.065, 0.08, 0, 0, 0.8);
       break;
     case 'ship':
-      add(new RoundedBoxGeometry(0.13, 0.035, 0.06, 2, 0.012), 0, 0.02);
-      add(new THREE.CylinderGeometry(0.006, 0.006, 0.11, 6), 0, 0.09);
+      add(Rounded(0.13, 0.035, 0.06, 2, 0.012), 0, 0.02);
+      add(Cyl(0.006, 0.006, 0.11, 6), 0, 0.09);
       add(new THREE.ConeGeometry(0.04, 0.08, 3), 0.015, 0.1, 0, 0, -Math.PI / 2);
       break;
     case 'boot':
-      add(new RoundedBoxGeometry(0.05, 0.1, 0.05, 2, 0.012), 0.02, 0.05);
-      add(new RoundedBoxGeometry(0.1, 0.035, 0.05, 2, 0.012), -0.005, 0.018);
+      add(Rounded(0.05, 0.1, 0.05, 2, 0.012), 0.02, 0.05);
+      add(Rounded(0.1, 0.035, 0.05, 2, 0.012), -0.005, 0.018);
       break;
     case 'iron':
-      add(new THREE.CylinderGeometry(0.01, 0.06, 0.05, 3), 0, 0.025);
-      add(new THREE.TorusGeometry(0.025, 0.007, 6, 12, Math.PI), 0, 0.055, 0);
+      add(Cyl(0.01, 0.06, 0.05, 3), 0, 0.025);
+      add(Ring3(0.025, 0.007, 6, 12, Math.PI), 0, 0.055, 0);
       break;
     case 'thimble':
-      add(new THREE.CylinderGeometry(0.035, 0.045, 0.09, 20), 0, 0.045);
+      add(Cyl(0.035, 0.045, 0.09, 20), 0, 0.045);
       break;
     case 'cat':
-      add(new THREE.SphereGeometry(0.045, 14, 10), 0, 0.045);
-      add(new THREE.SphereGeometry(0.032, 14, 10), 0, 0.105);
+      add(Ball(0.045, 14, 10), 0, 0.045);
+      add(Ball(0.032, 14, 10), 0, 0.105);
       add(new THREE.ConeGeometry(0.012, 0.03, 4), -0.018, 0.14);
       add(new THREE.ConeGeometry(0.012, 0.03, 4), 0.018, 0.14);
       break;
     case 'car':
     default:
-      add(new RoundedBoxGeometry(0.12, 0.035, 0.065, 2, 0.012), 0, 0.03);
-      add(new RoundedBoxGeometry(0.06, 0.03, 0.055, 2, 0.01), -0.005, 0.06);
-      [-0.04, 0.04].forEach((x) => [-0.035, 0.035].forEach((z) => add(new THREE.CylinderGeometry(0.016, 0.016, 0.012, 12), x, 0.016, z, Math.PI / 2)));
+      add(Rounded(0.12, 0.035, 0.065, 2, 0.012), 0, 0.03);
+      add(Rounded(0.06, 0.03, 0.055, 2, 0.01), -0.005, 0.06);
+      [-0.04, 0.04].forEach((x) => [-0.035, 0.035].forEach((z) => add(Cyl(0.016, 0.016, 0.012, 12), x, 0.016, z, Math.PI / 2)));
       break;
   }
   return g;

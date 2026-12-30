@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Cyl, Ball, Turned, Box } from './geo.js';
 
 /**
  * Cigarettes (cosmetic): the cigarette, lighter, pack and ashtray models, and a light smoke
@@ -19,19 +20,19 @@ const ashMat = mat('#8b8680', { roughness: 1 });
 /** A cigarette lying along +z (filter at z = 0, tip towards +z). setBurn(0..1), setGlow(0..1). */
 export function createCigarette() {
   const g = new THREE.Group();
-  const filter = new THREE.Mesh(new THREE.CylinderGeometry(CIG_R, CIG_R, FILTER, 10), filterMat);
+  const filter = new THREE.Mesh(Cyl(CIG_R, CIG_R, FILTER, 10), filterMat);
   filter.rotation.x = Math.PI / 2;
   filter.position.z = FILTER / 2;
-  const paperGeo = new THREE.CylinderGeometry(CIG_R, CIG_R, 1, 10);
+  const paperGeo = Cyl(CIG_R, CIG_R, 1, 10);
   paperGeo.translate(0, 0.5, 0);
   paperGeo.rotateX(Math.PI / 2); // grows along +z from its origin
   const paper = new THREE.Mesh(paperGeo, paperMat);
   paper.position.z = FILTER;
-  const ash = new THREE.Mesh(new THREE.CylinderGeometry(CIG_R * 0.95, CIG_R * 0.85, 1, 8), ashMat);
+  const ash = new THREE.Mesh(Cyl(CIG_R * 0.95, CIG_R * 0.85, 1, 8), ashMat);
   ash.geometry.translate(0, 0.5, 0);
   ash.geometry.rotateX(Math.PI / 2);
   const emberMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 0.35, 0.05), toneMapped: false });
-  const ember = new THREE.Mesh(new THREE.SphereGeometry(CIG_R * 1.02, 10, 6), emberMat);
+  const ember = new THREE.Mesh(Ball(CIG_R * 1.02, 10, 6), emberMat);
   ember.scale.z = 0.5;
   const glowMat = new THREE.SpriteMaterial({ map: glowTexture(), color: '#ff7a2a', transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
   const glow = new THREE.Sprite(glowMat);
@@ -76,16 +77,16 @@ export function createCigarette() {
 /** A cigarette butt: the filter and a short, bent, burnt stub. */
 export function createButt({ bent = 0.5 } = {}) {
   const g = new THREE.Group();
-  const filter = new THREE.Mesh(new THREE.CylinderGeometry(CIG_R, CIG_R, FILTER, 8), filterMat);
+  const filter = new THREE.Mesh(Cyl(CIG_R, CIG_R, FILTER, 8), filterMat);
   filter.rotation.x = Math.PI / 2;
   filter.position.z = FILTER / 2;
   const stub = new THREE.Group();
   stub.position.z = FILTER;
   stub.rotation.x = bent;
-  const paper = new THREE.Mesh(new THREE.CylinderGeometry(CIG_R * 0.95, CIG_R * 0.8, 0.014, 8), paperMat);
+  const paper = new THREE.Mesh(Cyl(CIG_R * 0.95, CIG_R * 0.8, 0.014, 8), paperMat);
   paper.rotation.x = Math.PI / 2;
   paper.position.z = 0.007;
-  const burnt = new THREE.Mesh(new THREE.SphereGeometry(CIG_R * 0.85, 8, 6), mat('#2b2622', { roughness: 1 }));
+  const burnt = new THREE.Mesh(Ball(CIG_R * 0.85, 8, 6), mat('#2b2622', { roughness: 1 }));
   burnt.position.z = 0.014;
   burnt.scale.z = 0.5;
   stub.add(paper, burnt);
@@ -97,8 +98,8 @@ export function createButt({ bent = 0.5 } = {}) {
 /** A disposable lighter with a flame sprite on top (setFlame 0..1). */
 export function createLighter() {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.06, 0.011), mat('#c62828', { roughness: 0.35 }));
-  const top = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.012, 0.01), mat('#c0c0c0', { roughness: 0.3, metalness: 0.8 }));
+  const body = new THREE.Mesh(Box(0.022, 0.06, 0.011), mat('#c62828', { roughness: 0.35 }));
+  const top = new THREE.Mesh(Box(0.02, 0.012, 0.01), mat('#c0c0c0', { roughness: 0.3, metalness: 0.8 }));
   top.position.y = 0.036;
   const flameMat = new THREE.SpriteMaterial({ map: flameTexture(), color: '#ffd28a', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
   const flame = new THREE.Sprite(flameMat);
@@ -131,7 +132,7 @@ export function createPack() {
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   })();
-  const m = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.085, 0.022), [mat('#eee'), mat('#eee'), mat('#b71c1c'), mat('#eee'), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 })]);
+  const m = new THREE.Mesh(Box(0.055, 0.085, 0.022), [mat('#eee'), mat('#eee'), mat('#b71c1c'), mat('#eee'), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 })]);
   m.castShadow = true;
   return m;
 }
@@ -140,7 +141,7 @@ export function createPack() {
 export function createAshtray({ color = '#8fb3c4' } = {}) {
   const g = new THREE.Group();
   const pts = [[0.001, 0], [0.065, 0], [0.072, 0.004], [0.07, 0.026], [0.06, 0.028], [0.05, 0.012], [0.001, 0.012]].map(([x, y]) => new THREE.Vector2(x, y));
-  const glass = new THREE.Mesh(new THREE.LatheGeometry(pts, 28), new THREE.MeshStandardMaterial({ color, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.75, envMapIntensity: 0.5 }));
+  const glass = new THREE.Mesh(Turned(pts, 28), new THREE.MeshStandardMaterial({ color, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.75, envMapIntensity: 0.5 }));
   glass.castShadow = true;
   glass.receiveShadow = true;
   const ash = new THREE.Mesh(new THREE.CircleGeometry(0.045, 16), mat('#6d6964', { roughness: 1 }));
@@ -149,7 +150,7 @@ export function createAshtray({ color = '#8fb3c4' } = {}) {
   g.add(glass, ash);
   // A couple of old butts.
   for (let i = 0; i < 2; i++) {
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(CIG_R, CIG_R, 0.026, 8), filterMat);
+    const b = new THREE.Mesh(Cyl(CIG_R, CIG_R, 0.026, 8), filterMat);
     b.rotation.set(Math.PI / 2, 0, 0.4 + i * 2.1);
     b.position.set(Math.cos(i * 2.4) * 0.025, 0.017, Math.sin(i * 2.4) * 0.025);
     g.add(b);
@@ -229,6 +230,7 @@ export class Smoke {
 
   emit(pos, { vel = new THREE.Vector3(0, 0.12, 0), size = 0.02, life = 3, opacity = 0.35, grow = 0.09, color = '#d8d8d8', ash = false, spark = false, star = false, force = false } = {}) {
     if ((!this.visible && !force) || this.list.length >= this.max) return;
+    if (this.thin && !force && !star && (this.skip = !this.skip)) return; // phones: half the puffs
     let s = this.pool.pop();
     if (!s) {
       s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTexture(), transparent: true, depthWrite: false }));

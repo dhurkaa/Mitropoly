@@ -19,6 +19,7 @@ Features:
 - Playable darts on the east wall: 501 (double out on or off) and Around the Clock, thrown in first person.
 - An Okey table (Turkish tile rummy, like Okey Plus): classic 20-point games, or Okey Plus rounds played for Maka.
 - A cigarette machine by the bar. Your Maka (the saved poker bankroll) buys packs; smoke, offer one to a friend, or light theirs. Anyone can hide it all in Settings.
+- Plays on phones and tablets too, in the same lobbies as computers: see [Phones and tablets](#phones-and-tablets).
 
 ## Run it locally
 
@@ -86,7 +87,46 @@ Alternatively, `ICE_SERVERS` accepts a full JSON array of RTCIceServer objects.
 | Okey | Drag tiles to sort your rack. Click the pile (or drag your left neighbour's tile onto the rack) to draw. Drag a tile to **Discard**, or your last tile onto 🏁 to finish. **Arrange runs** / **Arrange pairs** sort for you |
 | Anywhere | **1–6** emotes, **M** mute, **Enter** chat, **⚙️** volume and voice lines. The 🎥 button turns the dice camera on or off |
 
-If the game runs slowly on a weak laptop, add `?lowgfx=1` to the URL. This turns off shadows and antialiasing.
+Hold **Tab** for an overview of everyone in the room and the standings at every table.
+
+### Graphics
+
+**⚙️ Settings → Graphics** has Auto, Low, Medium, High and Ultra. Auto picks a level from the graphics card and lowers it when the game runs slowly.
+- **Low:** no shadows or effects. For weak laptops (`?lowgfx=1` in the URL forces it).
+- **Medium:** shadows, ambient occlusion, light in the air, bloom.
+- **High / Ultra:** also soft shadows that blur with distance, moonlight through the windows and a reflecting floor, at a higher resolution.
+
+## Phones and tablets
+
+Open the same address in Safari (iPhone, iPad) or Chrome (Android). The game notices the touch screen and switches to touch controls; **Settings → Controls** switches by hand.
+
+**Install it like an app** (needs the HTTPS address, for example on Render):
+- **iPhone / iPad:** in Safari tap **Share**, then **Add to Home Screen**.
+- **Android:** tap **Install** in the hint on the start screen, or Chrome's ⋮ menu → **Add to Home screen**.
+
+It then opens fullscreen and starts faster. The menus and the character editor work upright; in the room, hold the phone sideways. A tablet works both ways.
+
+> A phone on your Wi-Fi can also open `http://<your PC's address>:3000`, but over plain `http` the browser doesn't allow the microphone, installing, or keeping the screen on.
+
+| Where | Touch control |
+| --- | --- |
+| Walking | Left thumb: a joystick appears where you touch; push further to run. Drag on the right side to look around. **⤴** jumps |
+| Using things | Tap a chair, the bar, the cigarette machine or the darts line from up to about 4 m away: you walk there and use it. Up close, a button shows what you can do |
+| Emotes | Press 😀, drag to one, let go |
+| Drink, cigarette | A round button: tap to sip or take a drag, long-press for more (put down, flick, give) |
+| Giving | Tap a player and pick what to give |
+| Any table | Drag to look, pinch to zoom, double-tap for the view from above |
+| Monopoly | The buttons at the bottom show what you can do now. Hold a space to see its card. 🏠 your properties, 🤝 trade |
+| Poker | Hold your cards to peek. Fold, Call and Raise at the bottom right; Raise opens a number pad |
+| Okey | Drag a tile, or tap it and then its new place. Tap the pile or the left tile to draw. Swipe a tile up to discard. Drag the last one to 🏁 |
+| Darts | Drag to aim. Pull down and flick up to throw; the speed of the flick is the power. With **Easy aim** (Settings): hold to fill the meter, let go to throw |
+| Top corners | ☰ menu, 💬 chat, 📊 scores (or swipe down from the top edge), 😀 emotes, 🎤 microphone |
+
+Panels slide up from the bottom; swipe them down to close. **Settings** also has button size and opacity, left-handed layout, look sensitivity, vibration (Android), hold to talk, voice with your own table only, 30 or 60 frames a second, and a battery saver.
+
+**Graphics on phones:** no real-time shadows, reflections or bloom. The room's shadows are painted once, materials are simpler, and each character is one draw call. The resolution moves by itself to hold the frame rate, and if the phone gets hot and slows down the game lowers its graphics a step. Phones are sent only what changed after each action, not the whole table.
+
+If you switch to another app, your seat is kept for 3 minutes.
 
 ## Rules
 
@@ -203,6 +243,8 @@ server/
   index.js          Express + Socket.IO: lobby/game events, WebRTC signaling relay, voice-line clips
   rooms.js          Lobbies, seats, host, reconnects, drinks, peeking, voice lines, wallet, rebuy cooldown,
                     cigarettes and gifts, darts and Okey hooks, input sanitizing
+  diff.js           State patches: phones get only what changed
+  shell.js          Compressed static files and the service worker (sw.template.js)
   store.js          Saved players (bankroll = Maka, stats, rebuy cooldown, cigarettes): PostgreSQL via Prisma, or data/players.json
   session.js        The lobby's poker scoreboard (Profit / Rebuys / Total Loss)
   game/board.js     Board data (names, prices, rents)
@@ -218,7 +260,21 @@ server/
 prisma/
   schema.prisma     The PokerPlayer table
 public/
-  js/world.js       Renderer, bloom, walking/sitting, cameras (dice cam, peeking), players, drinks, bartender
+  js/world.js       Renderer, walking/sitting, tap to walk, cameras (dice cam, peeking), players, drinks, bartender
+  js/postfx.js      Floor reflection, ambient occlusion, light in the air, bloom, ACES tone mapping
+  js/materials.js   Surface detail (normal and roughness maps, noise), skin, rim light, soft shadows
+  js/geo.js         High-poly shapes: bevelled boxes, upholstery, turned legs
+  js/perf.js        Graphics levels, Auto, merging meshes
+  js/device.js      Phone, tablet or desktop, and the settings that belong to this device
+  js/touch.js       Fingers on the 3D view: joystick, look, taps, pinch, dart flicks
+  js/mobileHud.js   The phone screen: corners, bottom sheets, chat, emote wheel
+  js/lite.js        Phone graphics: painted shadows, simple materials, one-call characters
+  js/pathfind.js    The way around the furniture for tap to walk
+  js/keypad.js      Number pad for bets and cash
+  js/overlay.js     The overview (hold Tab)
+  js/appShell.js    Install hint, fullscreen, turn your phone, keeping the screen on
+  js/touchHelp.js   The Touch controls page in Help
+  css/mobile.css    Everything about the phone layout
   js/room.js        The detailed club room (bar, fireplace, posters, lights…)
   js/monopolyTable.js / js/pokerTable.js / js/okeyTable.js   The tables and their animations
   js/okeyHud.js     The Okey rack panel (drag and drop, arrange, finish)
@@ -250,9 +306,14 @@ test/
   extras.js         Rebuy cooldown, darts scoring and server-side throws, cigarettes (pack count, putting out,
                     every flick outcome, the empty pack), Okey Plus wallets, refunds on shutdown
   bets.mjs          The bet box rejects non-numbers, decimals, too little and too much
+  diff.mjs          Phone state patches rebuild the exact state (20,000 random changes)
+  mobile.mjs        The whole game by touch on an emulated phone and iPad, with a desktop player in the lobby;
+                    checks every screen for covered, tiny or cut-off controls
+  phone-load.mjs    A phone with 16 players: load time, frame rate, textures, memory, data, the heat guard
+  phone.mjs         Emulated phones for those two tests
   browser.mjs       Two players in headless Chrome: drinks, peeking, a typed raise with a voice line, the chalkboard
   browser-games.mjs Two players: buying and smoking, giving a cigarette, flicking one, filling an ashtray,
                     a darts turn, waiving rent, a full Okey round
 ```
 
-Run the tests with `npm test`. The two browser tests need Google Chrome: `npm run test:browser` (set `CHROME_PATH` if Chrome isn't found).
+Run the tests with `npm test`. The browser tests need Google Chrome: `npm run test:browser` and `npm run test:phone` (set `CHROME_PATH` if Chrome isn't found). For the phone tests, `ANGLE=d3d11` uses the graphics card, `SHOTS=<folder>` saves screenshots, and `MINUTES=30` makes the load test a long session.

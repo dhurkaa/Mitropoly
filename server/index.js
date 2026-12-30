@@ -8,6 +8,8 @@ const { Server } = require('socket.io');
 const B = require('./game/board');
 const { RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES } = require('./rooms');
 const { PlayerStore } = require('./store');
+const { sendState } = require('./diff');
+const { compressed, serviceWorker } = require('./shell');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = path.join(__dirname, '..');
@@ -15,9 +17,16 @@ const ROOT = path.join(__dirname, '..');
 // ---------- HTTP ----------
 const app = express();
 app.disable('x-powered-by');
-app.use(express.static(path.join(ROOT, 'public'), { maxAge: '1h' }));
-app.use('/vendor/three/addons', express.static(path.join(ROOT, 'node_modules/three/examples/jsm'), { maxAge: '7d' }));
-app.use('/vendor/three', express.static(path.join(ROOT, 'node_modules/three/build'), { maxAge: '7d' }));
+/**
+ * Rule files shared with the browser (dart scoring, Okey hand checks): the same CommonJS file
+ * the server runs, wrapped as an ES module. The server and the players can never disagree.
+ */
+const SHARED = { 'dartsBoard.js': 'game/dartsBoard.js', 'okeyRules.js': 'game/okeyRules.js', 'roomSpots.js': 'game/roomSpots.js' };
+app.get('/sw.js', serviceWorker({ root: ROOT, shared: SHARED }));
+// Text files go out compressed (Three.js: 690 KB -> 150 KB); images and the rest as they are.
+app.use('/vendor/three/addons', compressed(path.join(ROOT, 'node_modules/three/examples/jsm'), 604800), express.static(path.join(ROOT, 'node_modules/three/examples/jsm'), { maxAge: '7d' }));
+app.use('/vendor/three', compressed(path.join(ROOT, 'node_modules/three/build'), 604800), express.static(path.join(ROOT, 'node_modules/three/build'), { maxAge: '7d' }));
+app.use(compressed(path.join(ROOT, 'public'), 3600), express.static(path.join(ROOT, 'public'), { maxAge: '1h' }));
 
 /** ICE servers for WebRTC voice. Add a TURN server via env for players behind strict NATs. */
 function iceServers() {
@@ -42,11 +51,6 @@ const BOARD = {
   jailFine: B.JAIL_FINE,
 };
 
-/**
- * Rule files shared with the browser (dart scoring, Okey hand checks): the same CommonJS file
- * the server runs, wrapped as an ES module. The server and the players can never disagree.
- */
-const SHARED = { 'dartsBoard.js': 'game/dartsBoard.js', 'okeyRules.js': 'game/okeyRules.js', 'roomSpots.js': 'game/roomSpots.js' };
 const sharedCache = new Map();
 app.get('/shared/:file', (req, res) => {
   const rel = SHARED[req.params.file];
@@ -78,7 +82,7 @@ app.use((err, _req, res, _next) => {
 });
 
 const server = http.createServer(app);
-const io = new Server(server, { maxHttpBufferSize: 512 * 1024, pingInterval: 10000, pingTimeout: 8000 });
+const io = new Server(server, { maxHttpBufferSize: 512 * 1024, pingInterval: 10000, pingTimeout: 16000 });
 const store = new PlayerStore({ databaseUrl: process.env.DATABASE_URL, file: process.env.DATA_FILE });
 const rooms = new RoomManager(io, store);
 
@@ -127,6 +131,8 @@ function enterRoom(socket, room, payload) {
 
   const p = room.addPlayer(payload, socket);
   p.secret = secret;
+  socket.data.diffs = Boolean(payload.diffs); // phones: only what changed (diff.js)
+  socket.data.base = {};
   socket.data.clientId = clientId;
   socket.data.roomCode = room.code;
   socket.join(room.channel);
@@ -136,10 +142,10 @@ function enterRoom(socket, room, payload) {
   socket.emit('chatHistory', room.chat);
   if (p.image) socket.to(room.channel).emit('avatarImage', { id: p.id, image: p.image, version: p.imageVersion });
   room.broadcastRoom();
-  socket.emit('monopoly', room.monopoly ? room.monopoly.snapshot() : null);
-  socket.emit('poker', room.pokerView(clientId));
-  socket.emit('darts', room.darts.snapshot());
-  socket.emit('okey', room.okey.snapshot(clientId));
+  sendState(socket, 'monopoly', room.monopoly ? room.monopoly.snapshot() : null);
+  sendState(socket, 'poker', room.pokerView(clientId));
+  sendState(socket, 'darts', room.darts.snapshot());
+  sendState(socket, 'okey', room.okey.snapshot(clientId));
   // Current positions of everyone already walking around.
   room.players.forEach((o) => { if (o.transform && o.id !== clientId) socket.emit('move', { id: o.id, ...o.transform }); });
 
@@ -180,6 +186,9 @@ io.on('connection', (socket) => {
     return res;
   }));
 
+  // A phone coming back from the background checks that the line is still alive.
+  socket.on('hello', safe(() => {}));
+
   socket.on('avatar', safe((payload = {}) => {
     const { room, player } = ctx(socket);
     if (payload.name !== undefined && !player.table) player.name = sanitizeName(payload.name);
@@ -203,7 +212,9 @@ io.on('connection', (socket) => {
       x: finite(t.x, -30, 30), y: finite(t.y, -5, 10), z: finite(t.z, -30, 30),
       ry: finite(t.ry, -100, 100), rx: finite(t.rx, -2, 2), m: finite(t.m, 0, 2),
     };
-    socket.volatile.to(room.channel).emit('move', { id: player.id, ...player.transform });
+    const cm = (v) => Math.round(v * 100) / 100; // centimetres are plenty, and much less data
+    const p = player.transform;
+    socket.volatile.to(room.channel).emit('move', { id: player.id, x: cm(p.x), y: cm(p.y), z: cm(p.z), ry: cm(p.ry), rx: cm(p.rx), m: p.m });
   });
 
   socket.on('sit', safe(async ({ table, seat } = {}) => {
@@ -358,7 +369,9 @@ io.on('connection', (socket) => {
 
   socket.on('voice', safe((on) => {
     const { room, player } = ctx(socket);
-    player.voice = Boolean(on);
+    // true / false, or { on, tableOnly } ("Voice: my table only")
+    player.voice = Boolean(on && typeof on === 'object' ? on.on : on);
+    player.voiceTable = Boolean(player.voice && on.tableOnly);
     room.broadcastRoom();
   }));
 

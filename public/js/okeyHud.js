@@ -1,6 +1,8 @@
 import R from '/shared/okeyRules.js';
 import * as sfx from './sfx.js';
 import { TILE_COLORS } from './okeyTable.js';
+import { isMobile, haptic } from './device.js';
+import { openFull } from './mobileHud.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -23,12 +25,16 @@ export function tileHtml(id, { cls = '', drag = false, okey = null } = {}) {
  * Only your own rack ever reaches this browser.
  */
 export class OkeyHud {
-  constructor({ me, emit, toast, onRack, onStand }) {
+  constructor({ me, emit, toast, onRack, onStand, onSetup, onConfirm }) {
     this.me = me;
     this.emit = emit;
     this.toast = toast;
     this.onRack = onRack || (() => {});
     this.onStand = onStand || (() => {});
+    this.onSetup = onSetup || (() => {});     // phones: open the panel with the game settings
+    this.onConfirm = onConfirm || ((_t, _h, yes) => yes());
+    this.sel = null;     // phones: the tile picked with a tap
+    this.history = [];   // finished rounds, for the score sheet
     this.state = null;
     this.active = false;
     this.rows = null;
@@ -41,6 +47,8 @@ export class OkeyHud {
     this.drag = null;
     window.addEventListener('pointermove', (e) => this.onMove(e));
     window.addEventListener('pointerup', (e) => this.onUp(e));
+    window.addEventListener('pointercancel', () => this.cancelDrag());
+    this.el.bar.addEventListener('click', (e) => this.onTapPlace(e));
     setInterval(() => this.tick(), 200);
   }
 
@@ -64,7 +72,8 @@ export class OkeyHud {
       if (state.log.length) this.lastLogSeq = Math.max(this.lastLogSeq, state.log[state.log.length - 1].seq);
     }
     this.syncRack();
-    if (this.active && this.myTurn() && !wasMyTurn) sfx.play('turn');
+    this.remember();
+    if (this.active && this.myTurn() && !wasMyTurn) { sfx.play('turn'); haptic('turn'); }
     if (this.active) this.render();
   }
 
@@ -163,31 +172,159 @@ export class OkeyHud {
     });
   }
 
+  /** Phones ask before finishing, and show the groups you'd win with. A wrong hand goes straight to the server's check. */
+  tryFinish(id) {
+    const r = this.round();
+    if (!this.myTurn() || r.step !== 'discard') { this.finish(id); return; }
+    const groups = this.groups(id);
+    const res = R.checkHand(groups, r.okey);
+    if (!res.ok) { this.finish(id); return; }
+    this.onConfirm('🏁 Finish the round?', `<div class="ok-win">${groups.map((g) => `<div>${g.map((t) => tileHtml(t, { okey: r.okey })).join('')}</div>`).join('')}</div>`, () => this.finish(id));
+  }
+
+  /** Move a tile to a slot; tiles in the way slide aside toward the nearest gap. Returns new rows. */
+  placed(id, row, col) {
+    const rows = this.rows.map((x) => x.slice());
+    const from = this.find(id);
+    if (from) rows[from[0]][from[1]] = null;
+    const line = rows[row];
+    if (line[col] !== null) {
+      let gap = -1;
+      for (let d = 1; d < ROW && gap < 0; d++) {
+        // Prefer the side the tile came from, so a tile dragged past its neighbours swaps with them one by one.
+        const sides = from && from[0] === row && from[1] < col ? [col - d, col + d] : [col + d, col - d];
+        gap = sides.find((i) => i >= 0 && i < ROW && line[i] === null) ?? -1;
+      }
+      if (gap < 0) { if (!from) return null; rows[from[0]][from[1]] = line[col]; line[col] = null; }
+      else if (gap > col) { for (let i = gap; i > col; i--) line[i] = line[i - 1]; }
+      else for (let i = gap; i < col; i++) line[i] = line[i + 1];
+    }
+    line[col] = id;
+    return rows;
+  }
+
+  /** While dragging on a phone: the other tiles already slide to where they would end up. */
+  preview(row, col) {
+    const key = row === null ? '' : `${row}:${col}`;
+    if (this.previewKey === key) return;
+    this.previewKey = key;
+    const rows = row === null ? this.rows : this.placed(this.drag.id, row, col);
+    if (!rows) return;
+    const slots = [...this.el.bar.querySelectorAll('.ok-slot')];
+    const at = (r, c) => slots[r * ROW + c].getBoundingClientRect();
+    rows.forEach((line, r) => line.forEach((id, c) => {
+      if (id === null || id === this.drag.id) return;
+      const el = this.el.bar.querySelector(`.ok-rack [data-tile="${id}"]`);
+      const from = this.find(id);
+      if (!el || !from) return;
+      const a = at(from[0], from[1]), b = at(r, c);
+      el.style.transform = from[0] === r && from[1] === c ? '' : `translate(${b.left - a.left}px, ${b.top - a.top}px)`;
+    }));
+  }
+
+  cancelDrag() {
+    const d = this.drag;
+    if (!d) return;
+    if (d.src === 'rack' && d.moved) this.preview(null);
+    this.previewKey = '';
+    this.drag = null;
+    document.documentElement.classList.remove('ok-dragging');
+    if (this.later) { this.later = false; this.render(); }
+    if (d.ghost) d.ghost.remove();
+    d.el.classList.remove('dragging');
+  }
+
+  /** Phones: tap a tile, then tap where it goes (a slot, another tile's place, discard, finish). */
+  pickTile(id) {
+    if (this.sel === null) this.sel = id;
+    else if (this.sel === id) this.sel = null;
+    else { const at = this.find(id); this.moveSel(at[0], at[1]); return; }
+    haptic('tap');
+    this.render();
+  }
+  moveSel(row, col) {
+    const rows = this.sel !== null && this.placed(this.sel, row, col);
+    this.sel = null;
+    if (rows) { this.rows = rows; sfx.play('clack'); this.saveRack(); }
+    this.render();
+  }
+  onTapPlace(e) {
+    if (!isMobile() || this.sel === null || e.target.closest('[data-src="rack"]')) return;
+    const t = e.target.closest('[data-drop]');
+    if (!t) return;
+    const id = this.sel;
+    if (t.dataset.drop === 'slot') this.moveSel(Number(t.dataset.row), Number(t.dataset.col));
+    else { this.sel = null; this.render(); if (t.dataset.drop === 'discard') this.discard(id); else this.tryFinish(id); }
+  }
+
+  /** Tapped the 3D table: 'pile', 'left' or 'discard'. */
+  tableTap(what) {
+    if (what === 'pile' || what === 'left') { if (this.myTurn() && this.round().step === 'draw') { this.drawFrom(what); return true; } return false; }
+    if (what === 'discard' && this.sel !== null) { const id = this.sel; this.sel = null; this.discard(id); return true; }
+    return false;
+  }
+
+  /** Finished rounds for the score sheet. */
+  remember() {
+    const s = this.state;
+    const r = s.round;
+    if (!r || !r.result || s.phase === 'playing' || !s.game) return;
+    const key = `${r.no}:${r.indicator}`;
+    if (this.history.some((h) => h.key === key)) return;
+    if (r.no === 1) this.history = [];
+    this.history.push({ key, no: r.no, name: r.result.name || null, kind: r.result.kind, okey: r.result.okeyFinish, deltas: r.result.deltas || {}, names: Object.fromEntries(s.seats.filter(Boolean).map((x) => [x.id, x.name])) });
+  }
+
+  openScores() {
+    const s = this.state;
+    const g = s.game;
+    const unit = g && g.mode === 'maka' ? ' Maka' : '';
+    const now = `<div class="fs-list">${s.seats.filter(Boolean).map((x) => `<div class="ov-row ${x.id === this.me ? 'me' : ''}"><span>${esc(x.name)}</span><b>${x.score !== null && g && g.mode === 'classic' ? `${x.score} points` : ''}</b></div>`).join('')}</div>${g && g.mode === 'maka' ? `<p class="muted">Every round is played for ${g.bet} Maka each.</p>` : '<p class="muted">Everyone starts on 20 points. The first at 0 or below ends the game; the highest score wins.</p>'}`;
+    const rounds = this.history.length ? `<div class="fs-list">${this.history.slice().reverse().map((h) => `<div class="fs-round"><b>Round ${h.no}: ${h.name ? `${esc(h.name)} ${h.kind === 'pairs' ? 'with pairs' : ''}${h.okey ? ' with the okey' : ''}` : 'nobody (the pile ran out)'}</b><span>${Object.entries(h.deltas).map(([id, d]) => `${esc(h.names[id] || 'Player')} <b class="${d > 0 ? 'good' : 'bad'}">${d > 0 ? '+' : ''}${d}${unit}</b>`).join(' · ')}</span></div>`).join('')}</div>` : '<p class="muted">No round finished yet.</p>';
+    openFull('🀄 Scores', [{ label: 'Now', html: now }, { label: 'Rounds', html: rounds }]);
+  }
+
+  openRules() {
+    const t = (list) => `<div class="fs-tiles">${list.map((x) => tileHtml(x)).join('')}</div>`;
+    openFull('🀄 Okey rules', [
+      { label: 'A turn', html: '<ol><li><b>Draw:</b> tap the pile, or the tile your left neighbour just threw away.</li><li><b>Sort:</b> drag tiles (others slide aside), or tap a tile and then its new place. A gap ends a group.</li><li><b>Discard:</b> swipe a tile up, or tap it and then the discard spot.</li></ol><p>Turns go to the right. You have 20 seconds.</p>' },
+      { label: 'Groups', html: `<p><b>Run:</b> the same colour in a row, at least 3. 12-13-1 works, 13-1-2 doesn't.</p>${t([2, 3, 4, 5])}<p><b>Set:</b> the same number in 3 or 4 different colours.</p>${t([6, 19, 32])}<p><b>The okey</b> is one above the face-up indicator, in the same colour. It stands for any tile. The ★ tiles count as the okey's own number.</p>` },
+      { label: 'Finishing', html: '<p>With 15 tiles, make 14 of them fit into runs and sets, or into <b>seven pairs</b>. Drag the last one to the 🏁 in the middle.</p><p>Finishing by throwing away the okey itself, or with pairs, counts double; both together count four times.</p><p>Holding the indicator’s twin? Show it on your first turn.</p>' },
+      { label: 'Scoring', html: '<p><b>Classic:</b> everyone has 20 points. A finish costs the others 2 (okey or pairs 4, both 8). The first at 0 ends the game.</p><p><b>Okey Plus:</b> every round is played for Maka. The winner takes the bets; special finishes pay ×2 or ×4; showing the indicator earns 25% of the bet from each player.</p>' },
+    ]);
+  }
+
   // ---------------- drag and drop ----------------
   onDown(e, el) {
     if (e.button !== 0) return;
     const src = el.dataset.src;
     const id = el.dataset.tile !== undefined ? Number(el.dataset.tile) : null;
-    this.drag = { src, id, el, x0: e.clientX, y0: e.clientY, moved: false, ghost: null };
+    const box = el.getBoundingClientRect();
+    this.drag = { src, id, el, x0: e.clientX, y0: e.clientY, moved: false, ghost: null, w: box.width, h: box.height, trail: [] };
     e.preventDefault();
   }
 
   onMove(e) {
     const d = this.drag;
     if (!d) return;
-    if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 5) return;
+    const M = isMobile();
+    if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < (M ? 9 : 5)) return;
+    d.trail.push({ t: performance.now(), y: e.clientY });
+    if (d.trail.length > 12) d.trail.shift();
     if (!d.moved) {
       d.moved = true;
       d.ghost = d.el.cloneNode(true);
       d.ghost.classList.add('ghost');
+      if (M) { d.ghost.classList.add('lifted'); d.ghost.style.width = `${d.w}px`; d.ghost.style.height = `${d.h}px`; this.sel = null; document.documentElement.classList.add('ok-dragging'); }
       document.body.appendChild(d.ghost);
       d.el.classList.add('dragging');
     }
-    d.ghost.style.left = `${e.clientX - 18}px`;
-    d.ghost.style.top = `${e.clientY - 25}px`;
+    d.ghost.style.left = `${e.clientX - (M ? d.w / 2 : 18)}px`;
+    d.ghost.style.top = `${e.clientY - (M ? d.h * 0.9 : 25)}px`; // a finger would hide it: lift it above
     this.el.bar.querySelectorAll('.drop-hot').forEach((x) => x.classList.remove('drop-hot'));
     const t = this.dropTarget(e);
     if (t) t.classList.add('drop-hot');
+    if (M && d.src === 'rack') { const s = t && t.dataset.drop === 'slot'; this.preview(s ? Number(t.dataset.row) : null, s ? Number(t.dataset.col) : null); }
   }
 
   dropTarget(e) {
@@ -198,6 +335,11 @@ export class OkeyHud {
   onUp(e) {
     const d = this.drag;
     if (!d) return;
+    if (this.later) { this.later = false; setTimeout(() => this.render(), 0); }
+    const M = isMobile();
+    document.documentElement.classList.remove('ok-dragging');
+    if (M && d.src === 'rack' && d.moved) this.preview(null);
+    this.previewKey = '';
     this.drag = null;
     if (d.ghost) d.ghost.remove();
     d.el.classList.remove('dragging');
@@ -206,9 +348,18 @@ export class OkeyHud {
       // A click: on the pile draws, on the left discard takes it.
       if (d.src === 'pile') this.drawFrom('pile');
       if (d.src === 'left') this.drawFrom('left');
+      if (d.src === 'rack' && M) this.pickTile(d.id);
       return;
     }
-    const t = this.dropTarget(e);
+    let t = this.dropTarget(e);
+    if (M && d.src === 'rack' && !(t && t.dataset.drop !== 'slot')) {
+      // Swiped up toward the table: that's a discard.
+      const now = performance.now();
+      const a = d.trail.find((p) => now - p.t < 110);
+      const flung = a && a.y - e.clientY > 24 && (a.y - e.clientY) / Math.max(16, now - a.t) > 0.45 && e.clientY < d.y0 - 24;
+      const above = e.clientY < this.el.bar.querySelector('.ok-rack').getBoundingClientRect().top - 12;
+      if (flung || above) { this.discard(d.id); return; }
+    }
     if (!t) return;
     const drop = t.dataset.drop;
     if (d.src === 'rack') {
@@ -216,6 +367,7 @@ export class OkeyHud {
         const [row, col] = [Number(t.dataset.row), Number(t.dataset.col)];
         const from = this.find(d.id);
         if (!from) return;
+        if (M) { const rows = this.placed(d.id, row, col); if (rows) { this.rows = rows; sfx.play('clack'); this.saveRack(); } this.render(); return; }
         const other = this.rows[row][col];
         this.rows[row][col] = d.id;
         this.rows[from[0]][from[1]] = other; // swap (or move into the gap)
@@ -223,7 +375,7 @@ export class OkeyHud {
         this.saveRack();
         this.render();
       } else if (drop === 'discard') this.discard(d.id);
-      else if (drop === 'finish') this.finish(d.id);
+      else if (drop === 'finish') { if (M) this.tryFinish(d.id); else this.finish(d.id); }
     } else if (drop === 'slot' && (d.src === 'pile' || d.src === 'left')) {
       this.drawFrom(d.src, [Number(t.dataset.row), Number(t.dataset.col)]);
     }
@@ -247,6 +399,7 @@ export class OkeyHud {
   render() {
     const s = this.state;
     if (!s || !this.active) return;
+    if (this.drag && this.drag.moved && isMobile()) { this.later = true; return; } // don't pull the tile from under the finger
     const r = s.round;
     const me = this.mySeat();
     const g = s.game;
@@ -290,7 +443,8 @@ export class OkeyHud {
     const bar = this.el.bar;
     if (!r || !r.rack) {
       const res = r && r.result;
-      bar.innerHTML = `<div class="status">${res ? this.resultText(res, s) : s.phase === 'playing' ? 'Watching this round. You play from the next one.' : 'Waiting for a game to start…'}</div>`;
+      bar.innerHTML = `<div class="status">${res ? this.resultText(res, s) : s.phase === 'playing' ? 'Watching this round. You play from the next one.' : 'Waiting for a game to start…'}</div>${isMobile() ? `<div class="ok-btns">${canSetUp ? '<button class="btn primary" data-ok="setup">▶ Set up a game</button>' : ''}<button class="btn" data-ok="rules">Rules</button><button class="btn" data-ok="scores">Scores</button></div>` : ''}`;
+      this.bindButtons();
       return;
     }
     const myTurn = this.myTurn();
@@ -306,6 +460,8 @@ export class OkeyHud {
       const id = this.rows[row][col];
       return `<div class="ok-slot" data-drop="slot" data-row="${row}" data-col="${col}">${id !== null ? tileHtml(id, { cls: `${this.bad.has(id) ? 'bad' : ''} ${id === this.lastNew ? 'new' : ''}`, okey: r.okey }).replace('data-tile', 'data-src="rack" data-tile') : ''}</div>`;
     };
+    if (this.sel !== null && !this.find(this.sel)) this.sel = null;
+    if (isMobile()) { this.renderMobile({ r, playing, myTurn, status, leftTop, myTop, okeyId, slot }); return; }
     bar.innerHTML = `
       <div class="ok-top">
         <div class="status">${status}</div>
@@ -340,13 +496,51 @@ export class OkeyHud {
         ${r.canShow ? '<button class="btn small primary" data-ok="show">👁 Show the indicator</button>' : ''}
       </div>`;
     bar.querySelectorAll('[data-src]').forEach((el) => el.addEventListener('pointerdown', (e) => this.onDown(e, el)));
-    bar.querySelectorAll('[data-ok]').forEach((b) => {
+    this.bindButtons();
+    this.tick();
+  }
+
+  bindButtons() {
+    this.el.bar.querySelectorAll('[data-ok]').forEach((b) => {
       b.onclick = () => {
+        if (b.dataset.ok === 'rules') this.openRules();
+        if (b.dataset.ok === 'scores') this.openScores();
+        if (b.dataset.ok === 'setup') this.onSetup();
         if (b.dataset.ok === 'runs') this.arrange('runs');
         if (b.dataset.ok === 'pairs') this.arrange('pairs');
         if (b.dataset.ok === 'show') this.act('show');
       };
     });
+  }
+
+  /** Phones, held sideways: the rack fills the bottom of the screen; the draw, discard and finish spots float above it. */
+  renderMobile({ r, playing, myTurn, status, leftTop, myTop, okeyId, slot }) {
+    const bar = this.el.bar;
+    const draw = myTurn && r.step === 'draw';
+    const throwing = myTurn && r.step === 'discard';
+    const short = myTurn ? (r.step === 'draw' ? '<b>Take a tile</b>' : this.sel !== null ? '<b>Tap where it goes</b>' : '<b>Swipe a tile up to discard</b>') : status;
+    bar.innerHTML = `
+      <div class="ok-zones">
+        <div class="ok-zone left ${draw && leftTop !== undefined ? 'can' : ''}" data-label="Left">${leftTop !== undefined ? tileHtml(leftTop, { okey: r.okey }).replace('data-tile', 'data-src="left" data-tile') : ''}</div>
+        <div class="ok-zone pile ${draw ? 'can' : ''}" data-label="Pile"><div class="ok-tile back" data-src="pile">${r.pile}</div></div>
+        <div class="ok-mid"><div class="status">${short}</div><div class="ok-info"><span>Okey ${tileHtml(okeyId, { cls: 'mini wild' })}</span><span>Shown ${tileHtml(r.indicator, { cls: 'mini' })}</span>${r.canShow ? '<button class="btn small primary" data-ok="show">👁 Show it</button>' : ''}</div></div>
+        <div class="ok-zone finish ${throwing ? 'can' : ''}" data-drop="finish" data-label="Finish">🏁</div>
+        <div class="ok-zone discard ${throwing ? 'can' : ''}" data-drop="discard" data-label="Discard">${myTop !== undefined ? tileHtml(myTop, { okey: r.okey }) : ''}</div>
+      </div>
+      ${playing ? `<div class="ok-timer ${myTurn ? 'mine' : ''}"><div class="bar"></div></div>` : ''}
+      <div class="ok-main">
+        <div class="ok-rack">
+          <div class="ok-row">${Array.from({ length: ROW }, (_, i) => slot(0, i)).join('')}</div>
+          <div class="ok-row">${Array.from({ length: ROW }, (_, i) => slot(1, i)).join('')}</div>
+        </div>
+        <div class="ok-icons">
+          <button class="btn" data-ok="runs" aria-label="Arrange runs">🔢</button><button class="btn" data-ok="pairs" aria-label="Arrange pairs">👯</button>
+          <button class="btn" data-ok="rules" aria-label="Rules">📖</button><button class="btn" data-ok="scores" aria-label="Scores">🏆</button>
+        </div>
+      </div>`;
+    if (this.sel !== null) { const el = bar.querySelector(`.ok-rack [data-tile="${this.sel}"]`); if (el) el.classList.add('picked'); }
+    bar.querySelectorAll('[data-src]').forEach((el) => el.addEventListener('pointerdown', (e) => this.onDown(e, el)));
+    this.bindButtons();
     this.tick();
   }
 

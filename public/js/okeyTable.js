@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { Cyl, Ball, Box, Rounded, Cushion, seg } from './geo.js';
 import R from '/shared/okeyRules.js';
 import * as TX from './textures.js';
+import { enhance, surface } from './materials.js';
 
 /**
  * The Okey table in the south-west corner: square, green felt, four club chairs, a lamp, a rug.
@@ -71,7 +72,7 @@ export class OkeyTable {
     this.tilt = [0, 0, 0, 0];  // winning rack tilting toward the table
     this.dirs = [0, 1, 2, 3].map((k) => { const a = Math.PI / 2 - (k * Math.PI) / 2; return new THREE.Vector3(Math.round(Math.cos(a)), 0, Math.round(Math.sin(a))); });
     this.seats = this.dirs.map((d) => ({ x: center.x + d.x * 1.0, z: center.z + d.z * 1.0, yaw: Math.atan2(d.x, d.z) }));
-    this.geo = new RoundedBoxGeometry(TW, TH, TD, 2, 0.003);
+    this.geo = Rounded(TW, TH, TD, 2, 0.003);
     this.backMat = new THREE.MeshStandardMaterial({ color: '#efe6cf', roughness: 0.5 });
     this.sideMat = new THREE.MeshStandardMaterial({ color: '#e9dfc4', roughness: 0.5 });
     this.build();
@@ -86,7 +87,7 @@ export class OkeyTable {
     r.add(this.statics);
     const st = this.statics;
     const wood = new THREE.MeshStandardMaterial({ map: TX.darkWood([2, 2]), roughness: 0.4 });
-    const frame = new THREE.Mesh(new RoundedBoxGeometry(HALF * 2 + 0.12, 0.07, HALF * 2 + 0.12, 3, 0.02), wood);
+    const frame = new THREE.Mesh(Rounded(HALF * 2 + 0.12, 0.07, HALF * 2 + 0.12, 3, 0.02), wood);
     frame.position.y = OKEY_TOP - 0.035;
     frame.castShadow = frame.receiveShadow = true;
     st.add(frame);
@@ -97,21 +98,21 @@ export class OkeyTable {
     felt.receiveShadow = true;
     r.add(felt);
     [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([x, z]) => {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, OKEY_TOP - 0.07, 0.07), wood);
+      const leg = new THREE.Mesh(Box(0.07, OKEY_TOP - 0.07, 0.07), wood);
       leg.position.set(x * (HALF - 0.02), (OKEY_TOP - 0.07) / 2, z * (HALF - 0.02));
       leg.castShadow = true;
       st.add(leg);
     });
     // Club chairs
-    const leather = new THREE.MeshStandardMaterial({ map: TX.leather('#4a2617'), roughness: 0.45 });
+    const leather = enhance(surface(new THREE.MeshStandardMaterial({ map: TX.leather('#4a2617'), roughness: 0.45 })), { noise: 0.35, scale: 24, rim: 0.12 });
     this.seats.forEach((s) => {
       const g = new THREE.Group();
-      const seat = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.16, 0.6, 3, 0.06), leather); seat.position.y = 0.46;
-      const back = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.7, 0.14, 3, 0.06), leather); back.position.set(0, 0.86, 0.3); back.rotation.x = 0.12;
-      const armL = new THREE.Mesh(new RoundedBoxGeometry(0.1, 0.22, 0.54, 3, 0.04), leather); armL.position.set(-0.31, 0.6, 0.02);
+      const seat = new THREE.Mesh(Cushion(0.62, 0.16, 0.6, { r: 0.06, puff: 0.03 }), leather); seat.position.y = 0.46;
+      const back = new THREE.Mesh(Cushion(0.62, 0.7, 0.14, { r: 0.06, puff: 0.025, tufts: { face: 'z', sign: -1, cols: 3, rows: 3, depth: 0.035 } }), leather); back.position.set(0, 0.86, 0.3); back.rotation.x = 0.12;
+      const armL = new THREE.Mesh(Cushion(0.12, 0.22, 0.54, { r: 0.055, puff: 0.01 }), leather); armL.position.set(-0.31, 0.6, 0.02);
       const armR = armL.clone(); armR.position.x = 0.31;
       [seat, back, armL, armR].forEach((m) => { m.castShadow = true; m.receiveShadow = true; g.add(m); });
-      [[-0.25, -0.22], [0.25, -0.22], [-0.25, 0.25], [0.25, 0.25]].forEach(([x, z]) => { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.02, 0.4, 8), wood); l.position.set(x, 0.2, z); g.add(l); });
+      [[-0.25, -0.22], [0.25, -0.22], [-0.25, 0.25], [0.25, 0.25]].forEach(([x, z]) => { const l = new THREE.Mesh(Cyl(0.025, 0.02, 0.4, 8), wood); l.position.set(x, 0.2, z); g.add(l); });
       g.position.set(s.x - this.center.x, 0, s.z - this.center.z);
       g.rotation.y = s.yaw;
       st.add(g);
@@ -122,11 +123,11 @@ export class OkeyTable {
       g.position.copy(d).multiplyScalar(HALF - 0.1).setY(OKEY_TOP);
       g.rotation.y = this.seats[k].yaw; // local -z points to the middle, +x is the player's right
       r.add(g);
-      const base = new THREE.Mesh(new RoundedBoxGeometry(ROW * (TW + 0.002) + 0.04, 0.012, 0.11, 2, 0.004), wood);
+      const base = new THREE.Mesh(Rounded(ROW * (TW + 0.002) + 0.04, 0.012, 0.11, 2, 0.004), wood);
       base.position.y = 0.006;
-      const step = new THREE.Mesh(new RoundedBoxGeometry(ROW * (TW + 0.002) + 0.04, 0.03, 0.045, 2, 0.006), wood);
+      const step = new THREE.Mesh(Rounded(ROW * (TW + 0.002) + 0.04, 0.03, 0.045, 2, 0.006), wood);
       step.position.set(0, 0.022, -0.035);
-      const lip = new THREE.Mesh(new RoundedBoxGeometry(ROW * (TW + 0.002) + 0.04, 0.016, 0.012, 2, 0.004), wood);
+      const lip = new THREE.Mesh(Rounded(ROW * (TW + 0.002) + 0.04, 0.016, 0.012, 2, 0.004), wood);
       lip.position.set(0, 0.014, 0.05);
       [base, step, lip].forEach((m) => { m.castShadow = true; m.receiveShadow = true; g.add(m); });
       const holder = new THREE.Group(); // tiles live here (tilted when showing a winning hand)
@@ -134,11 +135,11 @@ export class OkeyTable {
       return { g, holder };
     });
     // Lamp
-    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.24, 24, 1, true), new THREE.MeshStandardMaterial({ color: '#7a4a1e', roughness: 0.6, side: THREE.DoubleSide }));
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.24, seg(24), 1, true), new THREE.MeshStandardMaterial({ color: '#7a4a1e', roughness: 0.6, side: THREE.DoubleSide }));
     shade.position.y = 2.75;
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshBasicMaterial({ color: '#fff1cf' }));
+    const bulb = new THREE.Mesh(Ball(0.07, 12, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffe2ae').multiplyScalar(5) }));
     bulb.position.y = 2.68;
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 1.8, 6), new THREE.MeshStandardMaterial({ color: '#222' }));
+    const cord = new THREE.Mesh(Cyl(0.006, 0.006, 1.8, 6), new THREE.MeshStandardMaterial({ color: '#222' }));
     cord.position.y = 2.87 + 0.9;
     st.add(shade, bulb, cord);
     const spot = new THREE.SpotLight('#ffe2b0', 7, 6, 0.95, 0.85, 1.6);
@@ -147,6 +148,9 @@ export class OkeyTable {
     spot.castShadow = true;
     spot.shadow.mapSize.set(1024, 1024);
     spot.shadow.bias = -0.0003;
+    spot.shadow.normalBias = 0.01;
+    spot.shadow.camera.far = 12;
+    spot.userData.soft = 34;
     r.parent.add(spot, spot.target);
     this.lights = [[spot, 7]];
     // Rug

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { Cyl, Ball, TurnedSmooth, Rounded, Cushion } from './geo.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TX from './textures.js';
+import { enhance, surface } from './materials.js';
 
 const TOP = 0.78;
 const A = 2.05; // half length (x)
@@ -86,9 +87,11 @@ export class PokerTable {
     r.add(felt);
     this.feltMat = felt.material;
     // Padded leather rail
+    const railTex = TX.leather('#33200f');
+    railTex.repeat.set(30, 1.9); // it's 11 m around
     const pts = [];
     for (let i = 0; i < 96; i++) { const a = (i / 96) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * (A + 0.08), 0, Math.sin(a) * (B + 0.08))); }
-    const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 160, 0.1, 16, true), new THREE.MeshStandardMaterial({ map: TX.leather('#2b1a12'), roughness: 0.4 }));
+    const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 160, 0.1, 16, true), enhance(surface(new THREE.MeshPhysicalMaterial({ map: railTex, roughness: 0.4, clearcoat: 0.35, clearcoatRoughness: 0.35 })), { noise: 0.3, scale: 24 }));
     rail.position.y = TOP + 0.03;
     rail.scale.y = 0.75;
     rail.castShadow = true;
@@ -100,27 +103,27 @@ export class PokerTable {
     inlay.position.y = TOP + 0.003;
     r.add(inlay);
     // Pedestal
-    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.6, TOP - 0.15, 24), woodMat);
-    ped.position.y = (TOP - 0.15) / 2;
+    const ped = new THREE.Mesh(TurnedSmooth([[0.62, 0], [0.6, 0.06], [0.46, 0.12], [0.33, 0.22], [0.3, 0.34], [0.36, 0.44], [0.44, 0.5], [0.5, TOP - 0.15]], 36, 40), woodMat);
+    ped.position.y = 0;
     ped.castShadow = true;
     st.add(ped);
-    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 0.08, 32), woodMat);
+    const foot = new THREE.Mesh(Cyl(0.9, 1.0, 0.08, 32), woodMat);
     foot.position.y = 0.04;
     st.add(foot);
 
     // Chairs: tufted leather club chairs
-    const leather = new THREE.MeshStandardMaterial({ map: TX.leather('#3a1f14'), roughness: 0.45 });
+    const leather = enhance(surface(new THREE.MeshStandardMaterial({ map: TX.leather('#4a2717'), roughness: 0.45 })), { noise: 0.35, scale: 24, rim: 0.12 });
     const brass = new THREE.MeshStandardMaterial({ color: '#c9a14a', roughness: 0.25, metalness: 0.9 });
     this.seats.forEach((s) => {
       const g = new THREE.Group();
-      const seat = new THREE.Mesh(new RoundedBoxGeometry(0.66, 0.16, 0.62, 3, 0.06), leather); seat.position.y = 0.46;
-      const back = new THREE.Mesh(new RoundedBoxGeometry(0.66, 0.75, 0.14, 3, 0.06), leather); back.position.set(0, 0.88, 0.3); back.rotation.x = 0.1;
-      const armL = new THREE.Mesh(new RoundedBoxGeometry(0.1, 0.22, 0.56, 3, 0.04), leather); armL.position.set(-0.33, 0.62, 0.02);
+      const seat = new THREE.Mesh(Cushion(0.66, 0.16, 0.62, { r: 0.06, puff: 0.03 }), leather); seat.position.y = 0.46;
+      const back = new THREE.Mesh(Cushion(0.66, 0.75, 0.14, { r: 0.06, puff: 0.025, tufts: { face: 'z', sign: -1, cols: 3, rows: 3, depth: 0.035 } }), leather); back.position.set(0, 0.88, 0.3); back.rotation.x = 0.1;
+      const armL = new THREE.Mesh(Cushion(0.12, 0.22, 0.56, { r: 0.055, puff: 0.01 }), leather); armL.position.set(-0.33, 0.62, 0.02);
       const armR = armL.clone(); armR.position.x = 0.33;
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.36, 10), brass); stem.position.y = 0.2;
-      const star = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.32, 0.04, 5), brass); star.position.y = 0.03;
+      const stem = new THREE.Mesh(Cyl(0.04, 0.04, 0.36, 10), brass); stem.position.y = 0.2;
+      const star = new THREE.Mesh(TurnedSmooth([[0, 0], [0.3, 0], [0.31, 0.012], [0.26, 0.032], [0.12, 0.05], [0.055, 0.09], [0.042, 0.13]], 30), brass); star.position.y = 0.005;
       [seat, back, armL, armR, stem, star].forEach((m) => { m.castShadow = true; m.receiveShadow = true; g.add(m); });
-      for (let i = 0; i < 6; i++) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 4), brass); b.position.set(-0.2 + (i % 3) * 0.2, 0.75 + Math.floor(i / 3) * 0.25, 0.225); g.add(b); }
+      for (let i = 0; i < 6; i++) { const b = new THREE.Mesh(Ball(0.012, 6, 4), brass); b.position.set(-0.2 + (i % 3) * 0.2, 0.75 + Math.floor(i / 3) * 0.25, 0.225); g.add(b); }
       g.position.set(s.x - this.center.x, 0, s.z - this.center.z);
       g.rotation.y = s.yaw;
       st.add(g);
@@ -128,14 +131,14 @@ export class PokerTable {
 
     // Dealer button
     const dbTex = TX.canvasTex(128, 128, (g) => { g.fillStyle = '#fff'; g.beginPath(); g.arc(64, 64, 62, 0, Math.PI * 2); g.fill(); g.fillStyle = '#111'; g.font = '900 70px "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('D', 64, 68); });
-    this.dealerBtn = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.02, 24), [matte({ color: '#ddd', roughness: 0.6 }), matte({ map: dbTex, roughness: 0.6 }), matte({ color: '#ddd', roughness: 0.6 })]);
+    this.dealerBtn = new THREE.Mesh(Cyl(0.06, 0.06, 0.02, 24), [matte({ color: '#ddd', roughness: 0.6 }), matte({ map: dbTex, roughness: 0.6 }), matte({ color: '#ddd', roughness: 0.6 })]);
     this.dealerBtn.position.y = TOP + 0.011;
     this.dealerBtn.visible = false;
     this.dealerBtn.castShadow = true;
     r.add(this.dealerBtn);
 
     // Turn indicator
-    this.turnRing = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.25, 40), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.8, 0.4), transparent: true, opacity: 0.8, toneMapped: false, side: THREE.DoubleSide }));
+    this.turnRing = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.25, 72), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.8, 0.4), transparent: true, opacity: 0.8, toneMapped: false, side: THREE.DoubleSide }));
     this.turnRing.rotation.x = -Math.PI / 2;
     this.turnRing.position.y = TOP + 0.004;
     this.turnRing.visible = false;
@@ -143,14 +146,14 @@ export class PokerTable {
 
     // Deck position (dealer shoe in the middle-left)
     this.deckPos = new THREE.Vector3(-0.85, TOP + 0.03, -0.35);
-    const shoe = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.08, 0.26, 2, 0.02), new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.3 }));
+    const shoe = new THREE.Mesh(Rounded(0.2, 0.08, 0.26, 2, 0.02), new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.3 }));
     shoe.position.copy(this.deckPos).setY(TOP + 0.04);
     r.add(shoe);
 
     this.chipGroup = new THREE.Group();
     r.add(this.chipGroup);
     this.chipMats = new Map(CHIP_COLORS.map(([v, c]) => [v, matte({ color: c, roughness: 0.75 })]));
-    this.chipGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.009, 18);
+    this.chipGeo = Cyl(0.032, 0.032, 0.009, 18);
   }
 
   collider() {
@@ -171,7 +174,7 @@ export class PokerTable {
       matte({ map: cardTex('??') }), // -y face (back)
       edge(), edge(),
     ];
-    const m = new THREE.Mesh(this.cardGeo || (this.cardGeo = new RoundedBoxGeometry(CARD_W, 0.003, CARD_H, 2, 0.0012)), mats);
+    const m = new THREE.Mesh(this.cardGeo || (this.cardGeo = Rounded(CARD_W, 0.003, CARD_H, 2, 0.0012)), mats);
     m.castShadow = true;
     m.userData.code = code;
     this.root.add(m);

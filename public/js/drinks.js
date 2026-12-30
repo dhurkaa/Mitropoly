@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Cyl, Ball, Ring3, Turned, Box } from './geo.js';
 
 /**
  * Drinks from the bar, all modelled in code. Each glass is built from the radius of its inside
@@ -19,7 +20,7 @@ export const DRINKS = {
 };
 export const DRINK_SIPS = 8;
 
-const SEG = 20;
+const SEG = 24;
 const glassMat = new THREE.MeshStandardMaterial({ color: '#eaf4ff', transparent: true, opacity: 0.13, roughness: 0.04, metalness: 0, envMapIntensity: 0.45, depthWrite: false });
 const ceramicMat = new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.35 });
 
@@ -46,7 +47,7 @@ function vessel(r, y0, y1, wall, base) {
   for (let i = 0; i <= n; i++) { const y = y0 + ((y1 - y0) * i) / n; pts.push(new THREE.Vector2(r(y) + wall, y)); }
   for (let i = n; i >= 0; i--) { const y = y0 + ((y1 - y0) * i) / n; pts.push(new THREE.Vector2(r(y), y)); }
   pts.push(new THREE.Vector2(0, y0));
-  return new THREE.LatheGeometry(pts, SEG);
+  return Turned(pts, SEG);
 }
 
 /** The liquid: a solid of revolution filling the cavity from y0 up to y. */
@@ -55,13 +56,13 @@ function liquidGeo(r, y0, y) {
   const n = 8;
   for (let i = 0; i <= n; i++) { const yy = y0 + ((y - y0) * i) / n; pts.push(new THREE.Vector2(r(yy) * 0.97, yy)); }
   pts.push(new THREE.Vector2(0, y));
-  return new THREE.LatheGeometry(pts, SEG);
+  return Turned(pts, SEG);
 }
 
 function stem(g, height, top, baseR) {
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(baseR, baseR * 1.05, 0.004, SEG), glassMat);
+  const base = new THREE.Mesh(Cyl(baseR, baseR * 1.05, 0.004, SEG), glassMat);
   base.position.y = 0.002;
-  const s = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0045, height, 8), glassMat);
+  const s = new THREE.Mesh(Cyl(0.0035, 0.0045, height, 8), glassMat);
   s.position.y = 0.004 + height / 2;
   g.add(base, s);
   return top;
@@ -75,7 +76,7 @@ const SPECS = {
     build(g, spec) {
       g.add(new THREE.Mesh(vessel(spec.r, spec.y0, spec.y1, 0.0025, 0.008), glassMat));
       // Foam head riding on the beer.
-      const foam = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.014, SEG), new THREE.MeshStandardMaterial({ color: '#fff8e7', roughness: 0.9 }));
+      const foam = new THREE.Mesh(Cyl(1, 1, 0.014, SEG), new THREE.MeshStandardMaterial({ color: '#fff8e7', roughness: 0.9 }));
       g.add(foam);
       return { foam };
     },
@@ -99,12 +100,12 @@ const SPECS = {
       g.add(new THREE.Mesh(vessel(spec.r, spec.y0, spec.y1, 0.0018, 0.003), glassMat));
       // Olive on a pick, leaning on the rim.
       const pick = new THREE.Group();
-      const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.0012, 0.0012, 0.085, 5), new THREE.MeshStandardMaterial({ color: '#c9a36a', roughness: 0.7 }));
+      const stick = new THREE.Mesh(Cyl(0.0012, 0.0012, 0.085, 5), new THREE.MeshStandardMaterial({ color: '#c9a36a', roughness: 0.7 }));
       stick.position.y = 0.0425;
-      const olive = new THREE.Mesh(new THREE.SphereGeometry(0.0095, 12, 10), new THREE.MeshStandardMaterial({ color: '#6b8e23', roughness: 0.45 }));
+      const olive = new THREE.Mesh(Ball(0.0095, 12, 10), new THREE.MeshStandardMaterial({ color: '#6b8e23', roughness: 0.45 }));
       olive.scale.set(1, 1.25, 1);
       olive.position.y = 0.022;
-      const pimento = new THREE.Mesh(new THREE.SphereGeometry(0.004, 8, 6), new THREE.MeshStandardMaterial({ color: '#d32f2f', roughness: 0.5 }));
+      const pimento = new THREE.Mesh(Ball(0.004, 8, 6), new THREE.MeshStandardMaterial({ color: '#d32f2f', roughness: 0.5 }));
       pimento.position.set(0, 0.034, 0);
       pick.add(stick, olive, pimento);
       pick.position.set(-0.01, 0.084, 0);
@@ -122,11 +123,11 @@ const SPECS = {
     color: '#3a2314', opacity: 1, y0: 0.017, y1: 0.075, pour: 0.068,
     r: (y) => 0.03 + ((y - 0.017) / 0.058) * 0.006,
     build(g, spec) {
-      const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.045, 0.007, 28), ceramicMat);
+      const saucer = new THREE.Mesh(Cyl(0.058, 0.045, 0.007, 28), ceramicMat);
       saucer.position.y = 0.0035;
       g.add(saucer);
       g.add(new THREE.Mesh(vessel(spec.r, spec.y0, spec.y1, 0.004, 0.009), ceramicMat));
-      const handle = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.004, 8, 16, Math.PI * 1.3), ceramicMat);
+      const handle = new THREE.Mesh(Ring3(0.016, 0.004, 8, 16, Math.PI * 1.3), ceramicMat);
       handle.position.set(0.04, 0.047, 0);
       handle.rotation.z = -Math.PI * 0.65;
       g.add(handle);
@@ -169,14 +170,14 @@ const SPECS = {
       const ice = [];
       const iceMat = new THREE.MeshStandardMaterial({ color: '#f2fbff', transparent: true, opacity: 0.55, roughness: 0.1 });
       for (let i = 0; i < 3; i++) {
-        const cube = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.018, 0.018), iceMat);
+        const cube = new THREE.Mesh(Box(0.018, 0.018, 0.018), iceMat);
         cube.rotation.set(i, i * 2, i * 0.5);
         cube.userData.off = [Math.cos(i * 2.1) * 0.012, Math.sin(i * 2.1) * 0.012];
         g.add(cube);
         ice.push(cube);
       }
       // Striped straw.
-      const straw = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.22, 8), new THREE.MeshStandardMaterial({ color: '#e53935', roughness: 0.4 }));
+      const straw = new THREE.Mesh(Cyl(0.003, 0.003, 0.22, 8), new THREE.MeshStandardMaterial({ color: '#e53935', roughness: 0.4 }));
       straw.position.set(0.008, 0.12, 0);
       straw.rotation.z = -0.22;
       g.add(straw);

@@ -1,0 +1,340 @@
+/* Phones and tablets. Everything here hangs on html.mobile (device.js), except the overview,
+   which desktop shows too (hold TAB). */
+
+/* ---------- overview: players and standings ---------- */
+#overview { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; background: rgba(5,7,14,.55); padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+.ov-box { width: min(980px, 100%); max-height: 100%; overflow: auto; overscroll-behavior: contain; background: rgba(16,20,34,.95); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; }
+.ov-box header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.ov-box header h3 { margin: 0; font-family: var(--display); font-size: 20px; }
+.ov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; align-items: start; }
+.ov-grid section { background: rgba(255,255,255,.035); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.ov-grid h4 { margin: 0 0 6px; font-size: 14px; }
+.ov-row { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: 14px; border-radius: 7px; padding: 2px 6px; }
+.ov-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-row b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ov-row small { color: var(--muted); font-size: 12px; }
+.ov-row.off { opacity: .45; }
+.ov-row.me { background: rgba(255,201,64,.08); }
+.ov-row.turn { box-shadow: inset 3px 0 0 var(--gold); }
+
+/* ---------- touch help drawings ---------- */
+.touch-help summary { cursor: pointer; font-weight: 700; padding: 8px 0; }
+.th-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin: 6px 0 12px; }
+.th-grid figure { margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.03); }
+.th-grid svg { width: 100%; max-width: 170px; display: block; margin: 0 auto 8px; }
+.th-grid text { font-size: 11px; text-anchor: middle; }
+.th-grid figcaption { font-size: 14px; line-height: 1.4; color: var(--muted); }
+.th-grid figcaption b { display: block; color: var(--text); }
+.th-grid .ph { fill: #12172a; stroke: #59637f; stroke-width: 2; }
+.th-grid .ln { fill: none; stroke: #8d97b3; stroke-width: 2; }
+.th-grid .fg { fill: rgba(255,255,255,.88); }
+.th-grid .ar { fill: none; stroke: #ffc940; stroke-width: 2.5; }
+.th-grid .dt { fill: none; stroke: #ffc940; stroke-width: 2.5; stroke-dasharray: 1 5; stroke-linecap: round; }
+.th-grid .gd { fill: #ffc940; } .th-grid .tl { fill: #cfc6ae; }
+
+/* ---------- off on desktop ---------- */
+html:not(.mobile) :is(#m-left, #m-right, #m-acts, #m-chat, #m-pop, #joystick, #wheel, #keypad, #rotate, #tap-start, #install-hint, #auc-pad, .dm-arc) { display: none !important; }
+
+/* ====================================================================== */
+html.mobile {
+  --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
+  --u: 1; --sheet-h: 0px; --gap: 8px; --btn: calc(46px * var(--u));
+  -webkit-text-size-adjust: 100%;
+}
+html.mobile.hud-small { --u: .957; }  /* 44 px: the smallest comfortable target */
+html.mobile.hud-large { --u: 1.2; }
+html.mobile.tablet { --u: 1.12; }
+html.mobile.tablet.hud-small { --u: 1; }
+html.mobile.tablet.hud-large { --u: 1.35; }
+html.mobile body { font-size: 15px; -webkit-tap-highlight-color: transparent; }
+html.mobile.in-room, html.mobile.in-room body { position: fixed; inset: 0; overscroll-behavior: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+html.mobile #scene { width: 100%; height: 100%; height: 100dvh; touch-action: none; }
+html.mobile #scene, html.mobile .m-btn, html.mobile .btn { -webkit-touch-callout: none; }
+html.mobile .small { font-size: 14px; }
+html.mobile kbd { font-size: 14px; }
+html.mobile input, html.mobile select { font-size: 16px; } /* smaller makes iPhones zoom in */
+html.mobile .btn { min-height: calc(44px * var(--u)); font-size: calc(15px * var(--u)); touch-action: manipulation; }
+html.mobile .btn.tiny, html.mobile .btn.small { min-height: 44px; font-size: 14px; padding: 0 14px; }
+html.mobile .x { min-width: 44px; min-height: 44px; font-size: 18px; }
+html.mobile :is(#topbar, #crosshair, #click-hint, #wallet, #emote-bar, #sit-prompt, .keys, #btn-cam) { display: none !important; }
+html.mobile #hud > * { pointer-events: none; }
+html.mobile #hud > :is(.sheet-open, #float-panel, #keypad, #auction-panel, #trade-offers, #action-bar, #gift-offers, #smoke-choice, #m-pop, #m-chat, #wheel, #darts-hud) { pointer-events: auto; }
+html.mobile #hud :is(button, input, select, label, a, .ok-tile, .ok-slot, .ok-zone, .p-cards.peekable) { pointer-events: auto; }
+
+/* ---------- corners ---------- */
+.m-corner, #m-acts { position: absolute; display: flex; gap: var(--gap); opacity: var(--hud-opacity, 1); z-index: 6; }
+.m-corner { top: calc(8px + var(--st)); }
+#m-left { left: calc(10px + var(--sl)); }
+#m-right { right: calc(10px + var(--sr)); }
+.m-btn { position: relative; width: var(--btn); height: var(--btn); display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(12,15,26,.5); font-size: calc(19px * var(--u)); line-height: 1; touch-action: none; }
+.m-btn:active { background: rgba(255,255,255,.2); }
+.m-btn i { position: absolute; top: -2px; right: -2px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--red); color: #fff; font: 700 12px/20px var(--font); text-align: center; }
+#m-mic.off { opacity: .65; } #m-mic.live { background: rgba(47,191,113,.4); } #m-mic.muted-mic { background: rgba(229,72,77,.4); }
+#m-mic.speaking { box-shadow: 0 0 0 3px var(--green); }
+#m-acts { right: calc(14px + var(--sr)); bottom: calc(16px + var(--sb)); align-items: flex-end; }
+.m-round { width: calc(54px * var(--u)); height: calc(54px * var(--u)); border: 1px solid rgba(255,255,255,.18); border-radius: 50%; background: rgba(12,15,26,.42); font-size: calc(22px * var(--u)); touch-action: none; }
+.m-round:active, .m-use:active { transform: scale(.93); }
+.m-use { min-width: calc(84px * var(--u)); height: calc(64px * var(--u)); padding: 0 16px; border: 1px solid rgba(255,201,64,.75); border-radius: 20px; background: rgba(12,15,26,.68); color: #ffe6a8; font: 700 calc(15px * var(--u)) var(--font); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; touch-action: manipulation; }
+.m-use span { font-size: 1.35em; line-height: 1.1; }
+/* The drink and cigarette buttons at a table: along the right edge, clear of the cards and the rack. */
+html.m-seated #m-acts { flex-direction: column; bottom: auto; top: calc(8px + var(--st) + var(--btn) + 10px); right: calc(10px + var(--sr)); }
+html.m-seated .m-round { width: var(--btn); height: var(--btn); }
+#m-pop { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 16px; background: var(--panel-solid); border: 1px solid var(--line); box-shadow: 0 12px 30px rgba(0,0,0,.5); }
+#joystick { position: fixed; left: 90px; top: 70%; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%; border: 2px solid rgba(255,255,255,.3); background: rgba(255,255,255,.06); opacity: 0; transition: opacity .15s; pointer-events: none !important; }
+#joystick.on { opacity: calc(var(--hud-opacity, 1) * .95); }
+#joystick.run { border-color: var(--gold); }
+#joystick i { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; margin: -25px; border-radius: 50%; background: rgba(255,255,255,.55); }
+#wheel { position: fixed; width: 0; height: 0; z-index: 30; }
+#wheel::before { content: ''; position: absolute; left: -112px; top: -112px; width: 224px; height: 224px; border-radius: 50%; background: rgba(12,15,26,.72); border: 1px solid rgba(255,255,255,.14); }
+#wheel button { position: absolute; width: 54px; height: 54px; margin: -27px; border: 0; border-radius: 50%; background: rgba(255,255,255,.08); font-size: 27px; }
+#wheel button.on { background: var(--gold); transform: scale(1.18); }
+#wheel .wh-mid { position: absolute; width: 90px; margin: -10px -45px; text-align: center; font-weight: 700; font-size: 14px; }
+
+/* left-handed: swap the sides */
+html.lefty #m-left { left: auto; right: calc(10px + var(--sr)); flex-direction: row-reverse; }
+html.lefty #m-right { right: auto; left: calc(10px + var(--sl)); }
+html.lefty #m-acts { right: auto; left: calc(14px + var(--sl)); flex-direction: row-reverse; }
+html.lefty.m-seated #m-acts { right: auto; left: calc(10px + var(--sl)); flex-direction: column; }
+
+/* ---------- chat ---------- */
+#m-chat { position: absolute; z-index: 9; top: calc(8px + var(--st)); left: calc(10px + var(--sl) + (var(--btn) + var(--gap)) * 3 + 6px); right: calc(10px + var(--sr) + (var(--btn) + var(--gap)) * 2 + 6px); max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
+#m-chat .mc-lines { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; pointer-events: none; }
+#m-chat .mc-lines div { max-width: 100%; padding: 4px 11px; border-radius: 12px; background: rgba(12,15,26,.72); font-size: 15px; overflow-wrap: anywhere; transition: opacity 1s; }
+#m-chat .mc-lines .fade { opacity: 0; }
+#m-chat .mc-chips { display: flex; gap: 6px; overflow-x: auto; touch-action: pan-x; scrollbar-width: none; }
+#m-chat .mc-chips .btn { background: rgba(12,15,26,.8); flex: none; }
+#m-chat input { height: 44px; width: 100%; padding: 0 16px; border-radius: 22px; border: 1px solid rgba(255,255,255,.2); background: rgba(12,15,26,.88); outline: none; user-select: text; -webkit-user-select: text; }
+#m-chat.typing .mc-chips { display: none; }
+
+/* ---------- toasts: small, on top, one at a time ---------- */
+html.mobile #toast { top: calc(10px + var(--st)); max-width: calc(100vw - var(--sl) - var(--sr) - (var(--btn) + var(--gap)) * 5 - 60px); }
+html.mobile .toast-item { padding: 7px 14px; border-radius: 999px; font-size: 14px; background: rgba(16,20,34,.92); text-align: center; }
+
+/* ---------- bottom sheets ---------- */
+html.mobile :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #chat) { display: none !important; }
+html.mobile :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #chat).sheet-open { display: block !important; }
+html.mobile :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #chat, #float-panel, #float-panel.wide, #keypad) {
+  position: fixed; inset: auto max(var(--sr), 0px) 0 max(var(--sl), 0px); width: auto; max-width: 780px; height: auto; margin: 0 auto; transform: none;
+  max-height: 72vh; max-height: 72dvh; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none;
+  padding: 20px 18px calc(12px + var(--sb)); border-radius: 20px 20px 0 0; border-bottom: 0; background: rgba(16,20,34,.96); backdrop-filter: none; box-shadow: 0 -10px 40px rgba(0,0,0,.5); z-index: 20; animation: sheetUp .22s cubic-bezier(.2,.9,.3,1); font-size: 15px;
+}
+html.mobile #modal .modal-box { touch-action: pan-y; }
+@keyframes sheetUp { from { transform: translateY(60%); opacity: .4; } }
+html.mobile :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #chat, #float-panel, #keypad, #modal .modal-box)::before { content: ''; position: absolute; top: 7px; left: 50%; width: 42px; height: 4px; margin-left: -21px; border-radius: 2px; background: rgba(255,255,255,.28); }
+/* While you're at a table a sheet never takes more than half the screen. */
+html.mobile.m-seated :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #chat, #float-panel, #float-panel.wide, #keypad, #modal .modal-box) { max-height: 50vh; max-height: 50dvh; }
+html.mobile :is(.pmeta, .loc, .p-stats, .check-row, .vol, .pc-body, .pc-foot, .vl-state, .hand-name, .peek-hint, .score-table, .dh-hint, .tag, .ptag, .field > span, .muted) { font-size: 14px; }
+html.mobile .check-row { min-height: 44px; margin-top: 2px; }
+html.mobile .check-row input { width: 22px; height: 22px; flex: none; accent-color: var(--gold); }
+html.mobile .vol { grid-template-columns: 1fr minmax(120px, 42%) 48px; min-height: 44px; }
+html.mobile .vol input[type=range] { height: 40px; touch-action: none; }
+html.mobile .gfx-row { grid-template-columns: 1fr minmax(150px, 48%); }
+html.mobile .gfx-row select, html.mobile .field select { min-height: 44px; }
+html.mobile .lobby-list li { min-height: 44px; }
+html.mobile #lobby-panel .tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 10px 0; }
+html.mobile .free-rent { min-width: 44px; min-height: 44px; }
+html.mobile #chat #chat-input { display: none; }
+html.mobile #feed { font-size: 14px; overflow: visible; padding: 0; }
+.mm-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.mm-head b { font-size: 16px; } .mm-head span { display: block; } .mm-head .code { font-size: 16px; }
+.mm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.mm-item { min-height: 62px; padding: 6px 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,.05); font-size: 14px; font-weight: 600; line-height: 1.15; }
+.mm-item span { font-size: 21px; line-height: 1; } .mm-item.danger { color: #ffb3b5; }
+.mm-item:active { background: rgba(255,255,255,.16); }
+html.mobile .drink-grid { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+html.mobile #gift-offers { right: 0; left: 0; bottom: calc(max(14px, var(--sheet-h) + 8px) + var(--sb)); align-items: center; }
+html.mobile #smoke-choice { bottom: calc(max(16px, var(--sheet-h) + 8px) + var(--sb)); }
+html.mobile.m-seated :is(#gift-offers, #smoke-choice) { bottom: auto; top: calc(64px + var(--st)); }
+
+/* ---------- modals in the room: sheets too ---------- */
+html.mobile.in-room #modal { place-items: end center; padding: 0 var(--sr) 0 var(--sl); background: transparent; backdrop-filter: none; }
+html.mobile.in-room #modal .modal-box { position: relative; width: min(860px, 100%); max-height: 78vh; max-height: 78dvh; border-radius: 20px 20px 0 0; border-bottom: 0; padding: 18px 16px calc(10px + var(--sb)); animation: sheetUp .22s cubic-bezier(.2,.9,.3,1); overscroll-behavior: contain; }
+html.mobile .modal-box h2 { font-size: 18px; margin-bottom: 8px; flex-wrap: wrap; }
+html.mobile .modal-btns { margin-top: 10px; }
+
+/* number pad */
+#keypad { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 10px; }
+html.mobile #keypad { max-width: 660px; z-index: 40; padding-top: 16px; padding-bottom: calc(8px + var(--sb)); }
+.kp-left { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.kp-amount { display: flex; gap: 6px; }
+.kp-amount .btn { width: 46px; padding: 0; font-size: 22px !important; }
+.kp-text { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: space-between; padding: 0 10px; gap: 6px; }
+.kp-text small { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kp-text output { font: 600 22px var(--display); } .kp-text.bad { border-color: var(--red); }
+.kp-chips { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; }
+.kp-chips .btn, .kp-digits .btn { padding: 0 2px; }
+.kp-error { min-height: 17px; color: #ff8a8a; font-size: 14px; font-weight: 600; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kp-ok { display: grid; grid-template-columns: auto 1fr; gap: 6px; }
+.kp-digits { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.kp-digits .btn { font: 600 20px var(--display); min-height: 44px; height: 100%; touch-action: manipulation; }
+
+/* ---------- Monopoly ---------- */
+html.mobile #action-bar { left: 50%; right: auto; bottom: calc(max(12px, var(--sheet-h) + 8px) + var(--sb)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - var(--sl) - var(--sr) - 24px); min-width: 0; padding: 8px 12px 10px; gap: 6px 14px; border-radius: 22px; background: rgba(12,15,26,.8); backdrop-filter: none; z-index: 22; font-size: 14px; animation: none; }
+html.mobile #action-bar .status { max-width: 56vw; }
+html.mobile #action-bar .me-cash { font-size: 17px; font-weight: 700; text-align: right; }
+html.mobile #action-bar .btns { justify-content: center; flex-wrap: nowrap; }
+html.mobile #action-bar .btn { min-height: calc(48px * var(--u)); padding: 0 18px; border-radius: 16px; font-weight: 700; }
+html.mobile #action-bar .btn.icon { padding: 0 12px; font-size: 20px; }
+html.mobile.m-sheet #action-bar .status, html.mobile.m-sheet #action-bar .me-cash { display: none; } /* one row above an open sheet */
+html.mobile.m-sheet #action-bar { padding: 5px 6px; }
+html.mobile #tooltip { width: 236px; z-index: 24; }
+html.mobile #tooltip .pc-body { padding: 6px 12px; } html.mobile #tooltip .pc-body td { padding: 0; }
+html.mobile .card-pop { width: min(340px, 60vw); padding: 14px 18px; }
+html.mobile #auction-panel { top: auto; bottom: calc(max(0px, var(--sheet-h)) + var(--sb)); width: min(620px, calc(100vw - var(--sl) - var(--sr) - 20px)); padding: 6px 14px 8px; border-radius: 18px; background: rgba(16,20,34,.94); z-index: 23; display: grid; grid-template-columns: 1fr auto; gap: 0 12px; text-align: left; margin-bottom: 8px; }
+html.mobile #auction-panel .auc-head, html.mobile #auction-panel .muted.small:not(.auc-status) { display: none; }
+html.mobile #auction-panel .auc-name { font-size: 18px; } html.mobile #auction-panel .auc-bid { margin: 0; align-self: center; }
+html.mobile #auction-panel .auc-timer { grid-column: 1 / -1; margin: 6px 0; } html.mobile #auction-panel .auc-status { grid-column: 1 / -1; margin: 4px 0 0; }
+html.mobile #auction-panel .auc-controls { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; }
+html.mobile #auction-panel .quick { flex: 1; } html.mobile #auction-panel .quick .btn { flex: 1; padding: 0 4px; } html.mobile #auction-panel .custom { display: none; }
+html.mobile #hud:has(#auction-panel:not(.hidden)) #action-bar { display: none; } /* bidding is the only thing to do */
+html.mobile #trade-offers { bottom: auto; top: calc(62px + var(--st)); left: 50%; right: auto; transform: translateX(-50%); z-index: 21; width: min(480px, calc(100vw - 150px)); }
+html.mobile .t-row { font-size: 14px; }
+/* your properties: cards you swipe through */
+html.mobile .m-list { flex-direction: row; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; touch-action: pan-x; padding-bottom: 4px; scrollbar-width: none; }
+html.mobile .m-list .m-group { display: contents; } html.mobile .m-list .m-ghead { display: none; }
+html.mobile .m-list .m-row { flex: none; width: min(330px, 84vw); margin: 0; scroll-snap-align: center; border-top: 8px solid var(--c); border-radius: 12px; grid-template-columns: 1fr auto; grid-template-areas: 'name rent' 'btns btns'; padding: 6px 10px 8px; }
+html.mobile .m-list .m-name { font-size: 16px; } html.mobile .m-list .m-btns { justify-content: stretch; flex-wrap: nowrap; margin-top: 4px; }
+html.mobile .m-list .m-btns .btn { flex: 1; padding: 0 4px; font-size: 14px; white-space: normal; line-height: 1.1; }
+html.mobile.m-seated .m-list ~ p { display: none; }
+/* trade: tap cards to add them */
+html.mobile .t-grid { gap: 10px; margin-top: 6px; } html.mobile .t-col { padding: 8px; gap: 6px; }
+html.mobile .t-props { flex-direction: row; overflow-x: auto; max-height: none; touch-action: pan-x; scrollbar-width: none; }
+html.mobile .t-prop { flex: none; width: 104px; min-height: 60px; padding: 14px 8px 6px; position: relative; overflow: hidden; border: 2px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.05); font-size: 14px; line-height: 1.15; align-items: flex-start; flex-wrap: wrap; }
+html.mobile .t-prop input { position: absolute; opacity: 0; } html.mobile .t-prop .chip-color { position: absolute; left: 0; right: 0; top: 0; width: 100%; height: 9px; margin: 0; border: 0; border-radius: 0; }
+html.mobile .t-prop:has(input:checked) { border-color: var(--gold); background: rgba(255,201,64,.18); }
+html.mobile .t-col .field { flex-direction: row; align-items: center; justify-content: space-between; } html.mobile .t-col .field input { width: 92px; min-height: 44px; padding: 0 10px; text-align: right; font-weight: 700; }
+html.mobile .t-col .field > span { text-transform: none; letter-spacing: 0; }
+html.mobile .modal-box:has(.t-grid) .modal-btns { position: sticky; bottom: calc(-10px - var(--sb)); background: var(--panel-solid); padding: 6px 0; margin-top: 4px; }
+html.mobile .assets { flex-direction: row; flex-wrap: wrap; }
+
+/* ---------- poker ---------- */
+html.mobile #poker-bar { position: absolute; inset: 0; transform: none; display: block; min-width: 0; max-width: none; padding: 0; background: none; border: 0; box-shadow: none; backdrop-filter: none; animation: none; }
+html.mobile #poker-bar .p-cards { position: absolute; left: calc(12px + var(--sl)); bottom: calc(14px + var(--sb)); padding: 6px 6px 22px; z-index: 5; }
+html.mobile #poker-bar .p-cards.folded { opacity: .4; }
+html.mobile #poker-bar .peek-hint, html.mobile #poker-bar .hand-name { bottom: 0; left: 0; right: 0; }
+html.mobile .flip, html.mobile .pcard.big { width: calc(56px * var(--u)); height: calc(79px * var(--u)); font-size: 22px; }
+html.mobile .p-strip { position: absolute; left: 50%; bottom: calc(10px + var(--sb)); transform: translateX(-50%); font-size: 14px; padding: 5px 14px; border-radius: 16px; background: rgba(12,15,26,.62); white-space: nowrap; z-index: 22; }
+html.mobile .p-strip .p-timer { display: none; }
+html.mobile .p-strip.on { left: auto; right: calc(10px + var(--sr)); transform: none; bottom: calc(max(10px, var(--sheet-h) + 6px) + var(--sb)); padding: 0 8px 8px; background: rgba(12,15,26,.86); overflow: hidden; }
+html.mobile .p-strip.mine .p-timer { display: block; height: 5px; margin: 0 -8px 5px; width: auto; border-radius: 0; }
+html.mobile .p-strip .status { display: flex; gap: 10px; align-items: baseline; justify-content: center; padding: 2px 0 6px; }
+html.mobile .p-strip .p-pot b { font-size: 15px; } html.mobile .p-strip .me-cash { color: #b9f6ca; font-weight: 700; }
+html.mobile .p-strip .p-controls { flex-wrap: nowrap; }
+html.mobile .p-strip .p-controls .btn { min-height: calc(52px * var(--u)); min-width: calc(96px * var(--u)); padding: 0 12px; border-radius: 14px; font-weight: 700; font-size: calc(16px * var(--u)); }
+html.mobile.m-sheet #poker-bar .p-cards { opacity: 0; pointer-events: none; }
+html.mobile #poker-banner { top: 12%; padding: 10px 20px; font-size: 15px; } html.mobile .pb-title { font-size: 19px; }
+html.lefty #poker-bar .p-cards { left: auto; right: calc(12px + var(--sr)); }
+html.lefty .p-strip.on { right: auto; left: calc(10px + var(--sl)); }
+
+/* ---------- Okey: the rack along the bottom ---------- */
+html.mobile #okey-bar { --tw: max(38px, min(62px, calc((100vw - var(--sl) - var(--sr) - 66px) / 15 - 2px))); --th: min(calc(var(--tw) * 1.32), 15dvh); left: 0; right: 0; bottom: 0; transform: none; padding: 0 calc(4px + var(--sr)) calc(3px + var(--sb)) calc(4px + var(--sl)); background: none; border: 0; box-shadow: none; backdrop-filter: none; border-radius: 0; overflow: visible; }
+html.mobile #okey-bar > .status { width: max-content; max-width: 90vw; margin: 0 auto 8px; padding: 7px 16px; border-radius: 16px; background: rgba(12,15,26,.75); text-align: center; }
+html.mobile #okey-bar .ok-main { gap: 4px; justify-content: center; align-items: stretch; }
+html.mobile #okey-bar .ok-rack { padding: 3px; gap: 3px; border-radius: 10px 10px 4px 4px; }
+html.mobile #okey-bar .ok-row { gap: 1px; }
+html.mobile #okey-bar .ok-slot { width: calc(var(--tw) + 1px); height: var(--th); }
+html.mobile #okey-bar .ok-tile:not(.mini) { width: var(--tw); height: calc(var(--th) - 2px); gap: 1px; touch-action: none; transition: transform .14s; }
+html.mobile #okey-bar .ok-tile:not(.mini) b { font-size: calc(var(--th) * .5); }
+html.mobile #okey-bar .ok-tile.picked { transform: translateY(-9px); box-shadow: 0 0 0 3px var(--gold), 0 8px 16px rgba(0,0,0,.5); z-index: 3; }
+.ok-tile.lifted { z-index: 60; transform: scale(1.3) rotate(-3deg); transition: none !important; }
+.ok-tile.lifted b { font-size: 26px; }
+html.mobile #okey-bar .ok-icons { display: grid; grid-template-columns: 44px; align-content: end; gap: 3px; }
+html.mobile #okey-bar .ok-icons .btn { width: 44px; min-height: 0; height: calc((var(--th) * 2 + 9px - 3px) / 2); padding: 0; font-size: 19px; }
+/* four 44 px buttons need two columns; the second pair sits above the first on narrow phones */
+html.mobile #okey-bar .ok-icons .btn:nth-child(n+3) { position: absolute; bottom: calc(100% + 4px); height: 44px; background: rgba(12,15,26,.62); }
+html.mobile #okey-bar .ok-icons { position: relative; }
+html.mobile #okey-bar .ok-icons .btn:nth-child(3) { right: 0; } html.mobile #okey-bar .ok-icons .btn:nth-child(4) { right: 0; bottom: calc(100% + 52px); }
+html.mobile #okey-bar .ok-zones { display: flex; justify-content: center; align-items: flex-end; gap: 10px; padding: 0 56px 7px; }
+html.mobile #okey-bar .ok-zone { position: relative; width: calc(var(--tw) + 16px); height: calc(var(--th) + 10px); min-width: 54px; background: rgba(12,15,26,.45); flex: none; }
+html.mobile #okey-bar .ok-zone::after { content: attr(data-label); position: absolute; left: -10px; right: -10px; top: -20px; text-align: center; font-size: 14px; text-shadow: 0 1px 3px #000; }
+html.mobile #okey-bar .ok-zone.finish { font-size: 24px; }
+html.mobile #okey-bar .ok-mid { min-width: 0; flex: 0 1 270px; text-align: center; padding: 4px 8px; border-radius: 12px; background: rgba(12,15,26,.55); font-size: 14px; }
+html.mobile #okey-bar .ok-info { justify-content: center; margin-top: 3px; color: var(--text); font-size: 14px; }
+html.mobile #okey-bar .ok-timer { margin: 0 calc(48px) 3px 0; height: 4px; }
+html.mobile #okey-bar .ok-btns { margin-bottom: 10px; }
+html.mobile.m-sheet #okey-bar .ok-main, html.mobile.m-sheet #okey-bar .ok-icons { visibility: visible; }
+html.mobile.ok-dragging #okey-bar .ok-zone[data-drop].can { transform: scale(1.12); }
+.ok-win { display: flex; flex-wrap: wrap; gap: 8px 16px; } .ok-win > div { display: flex; gap: 2px; } .ok-win .ok-tile { width: 34px; height: 46px; cursor: default; }
+
+/* full-screen pages with tabs */
+#fullsheet { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; background: rgba(13,16,28,.98); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#fullsheet.hidden { display: none; }
+#fullsheet header { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+#fullsheet h3 { margin: 0; font-family: var(--display); white-space: nowrap; } #fullsheet nav { flex: 1; display: flex; gap: 6px; overflow-x: auto; justify-content: center; }
+#fullsheet nav button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 12px; background: rgba(255,255,255,.06); font-weight: 600; font-size: 15px; white-space: nowrap; } #fullsheet nav button.on { background: var(--gold); color: #1d1600; }
+.fs-pages { flex: 1; min-height: 0; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; touch-action: pan-x pan-y; scrollbar-width: none; }
+.fs-pages section { flex: none; width: 100%; padding: 14px max(20px, calc(50vw - 360px)); overflow-y: auto; scroll-snap-align: center; font-size: 17px; line-height: 1.5; box-sizing: border-box; } .fs-pages section li { margin-bottom: 6px; }
+.fs-tiles { display: flex; gap: 4px; margin: 4px 0 12px; } .fs-list { display: flex; flex-direction: column; gap: 6px; } .fs-list .ov-row { min-height: 44px; font-size: 18px; }
+.fs-round { padding: 8px 12px; border-radius: 10px; background: rgba(255,255,255,.04); } .fs-round > span { display: block; font-size: 15px; }
+
+/* ---------- darts ---------- */
+.dh-need { display: none; }
+html.mobile #darts-hud { top: calc(10px + var(--st)); left: 50%; transform: translateX(-50%); min-width: 0; max-width: calc(100vw - (var(--btn) + var(--gap)) * 5 - 60px); padding: 5px 14px; border-radius: 999px; display: flex; align-items: center; gap: 10px; background: rgba(12,15,26,.72); backdrop-filter: none; font-size: 15px; min-height: 44px; }
+html.mobile #darts-hud .dh-need { display: block; font: 700 22px var(--display); color: #b9f6ca; order: 2; }
+html.mobile #darts-hud:not(.full) :is(.dh-head, .dh-darts, .dh-scores, .dh-hint) { display: none; }
+html.mobile #darts-hud .dh-turn { margin: 0; white-space: nowrap; }
+html.mobile #darts-hud.full { display: block; border-radius: 16px; min-width: 260px; padding: 10px 16px; font-size: 15px; z-index: 12; } html.mobile #darts-hud.full .dh-need { display: none; }
+html.mobile:has(#darts-hud:not(.hidden)) #toast { top: calc(62px + var(--st)); }
+html.mobile.m-darts #crosshair { display: block !important; width: 8px; height: 8px; margin: -4px 0 0 -4px; }
+html.mobile #dart-meter { right: auto; left: calc(50% + 62px); }
+html.mobile #dart-meter .dm-arc { width: 60px; height: 120px; overflow: visible; display: none; } html.mobile #dart-meter.flick .dm-arc { display: block; } html.mobile #dart-meter.flick .dm-bar { display: none; }
+.dm-arc path { fill: none; stroke: rgba(255,255,255,.28); stroke-width: 7; stroke-linecap: round; } .dm-arc path.v { stroke: var(--gold); stroke-dasharray: 100; stroke-dashoffset: 100; } .dm-arc path.ideal { stroke: #fff; stroke-dasharray: 2 98; stroke-dashoffset: -61; stroke-linecap: butt; stroke-width: 13; }
+.dm-arc { transform: scaleX(-1); }
+html.mobile #dart-meter .dm-steady { font-size: 14px; } html.mobile #dart-meter .dm-bar { height: 120px; }
+
+/* ---------- start, turn your phone, install ---------- */
+#tap-start, #rotate { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; background: radial-gradient(900px 500px at 30% 0%, #2a1f4a, transparent 65%), rgba(13,16,28,.97); padding: 24px; }
+#tap-start img { width: 84px; height: 84px; border-radius: 20px; } #tap-start b, #rotate b { font: 600 24px var(--display); } #tap-start span, #rotate span { color: var(--muted); font-size: 15px; }
+#tap-start.ready b { animation: pulse .8s infinite alternate; color: var(--gold); }
+#rotate { z-index: 65; }
+.rot-phone { width: 46px; height: 82px; border: 4px solid var(--gold); border-radius: 11px; margin-bottom: 14px; animation: rot 2.4s ease-in-out infinite; } @keyframes rot { 0%, 20% { transform: rotate(0); } 55%, 85% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
+#install-hint { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding: 10px 14px; border: 1px solid rgba(255,201,64,.4); border-radius: 14px; background: rgba(255,201,64,.08); } #install-hint img { width: 44px; height: 44px; border-radius: 10px; } #install-hint div { flex: 1; } #install-hint span { display: block; font-size: 14px; color: var(--muted); }
+.ios-share { display: inline-block; width: 12px; height: 12px; border: 2px solid #4c8dff; border-top: 0; border-radius: 2px; position: relative; } .ios-share::before { content: ''; position: absolute; left: 3px; top: -8px; width: 2px; height: 12px; background: #4c8dff; }
+
+/* ---------- menus and the character editor ---------- */
+html.mobile #menu { display: block; padding: calc(10px + var(--st)) calc(10px + var(--sr)) calc(10px + var(--sb)) calc(10px + var(--sl)); height: 100dvh; touch-action: manipulation; overscroll-behavior: none; }
+html.mobile .menu-card { padding: 12px; min-height: 100%; display: flex; flex-direction: column; backdrop-filter: none; } html.mobile .logo { font-size: 32px; } html.mobile .tagline { margin: 2px 0 10px; font-size: 14px; }
+html.mobile .menu-bg { display: none; }
+html.mobile .menu-actions { position: sticky; bottom: calc(-10px - var(--sb)); z-index: 3; margin: 12px -12px -12px; padding: 12px 12px calc(12px + var(--sb)); background: #141828; border-top: 1px solid var(--line); border-radius: 0 0 22px 22px; }
+html.mobile #join-code { height: 50px; min-width: 0; flex: 1; font-size: 20px; } html.mobile .menu-actions .btn { min-height: 50px; }
+html.mobile .cz-tab, html.mobile .pill { min-height: 44px; padding: 0 16px; font-size: 15px; } html.mobile .color-pick .swatch { width: 44px; height: 44px; } html.mobile .slider { height: 10px; margin: 17px 0; touch-action: pan-y; } html.mobile .slider::-webkit-slider-thumb { width: 32px; height: 32px; }
+html.mobile .customizer { min-height: 0; } html.mobile .cz-pane { max-height: none; } html.mobile .stage-wrap canvas { touch-action: pan-y; }
+@media (orientation: portrait) {
+  html.mobile .editor, html.mobile .editor.small { display: flex; flex-direction: column; gap: 12px; }
+  html.mobile .stage-wrap, html.mobile .editor.small .stage-wrap { height: 42dvh !important; min-height: 220px; flex: none; }
+  html.mobile .menu-actions { flex-direction: column; align-items: stretch; gap: 8px; } html.mobile .menu-actions .or { display: none; } html.mobile .join-row .btn { flex: 0 0 34%; }
+  html.mobile .host-grid { grid-template-columns: 1fr; }
+}
+@media (orientation: landscape) {
+  html.mobile .editor, html.mobile .editor.small { grid-template-columns: 38% 1fr !important; } html.mobile .stage-wrap, html.mobile .editor.small .stage-wrap { height: 58dvh !important; min-height: 150px; }
+  html.phone .logo { font-size: 24px; } html.phone .tagline { display: none; }
+}
+html.mobile #menu-modal { padding: 0; place-items: end center; } html.mobile #menu-modal .modal-box { max-height: 92dvh; border-radius: 20px 20px 0 0; padding-bottom: 0; overscroll-behavior: contain; } html.mobile #menu-modal .modal-btns { position: sticky; bottom: 0; background: var(--panel-solid); padding: 10px 0 calc(10px + var(--sb)); }
+/* no scrollbars or pointer hints on touch screens */
+html.mobile *::-webkit-scrollbar { display: none; } html.mobile * { scrollbar-width: none; }
+html.mobile .stage-wrap .hint { display: none; }
+html.mobile .cz-tabs { flex-wrap: nowrap; overflow-x: auto; touch-action: pan-x; } html.mobile .cz-tab { flex: none; }
+html.mobile .tagline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* a sheet never blocks the game behind it */
+html.mobile.in-room #modal { pointer-events: none; } html.mobile.in-room #modal .modal-box { pointer-events: auto; }
+html.mobile.m-seated #modal .modal-box { max-height: 50vh; max-height: 50dvh; }
+html.mobile.m-sheet .p-strip.on .status { display: none; }
+html.mobile #keypad { overflow: hidden; }
+html.mobile .field input:not([type=checkbox]):not([type=color]) { min-height: 44px; }
+html.mobile h4, html.mobile #float-panel h4 { font-size: 14px; }
+html.mobile #keypad, html.mobile.m-seated #keypad { max-height: none; padding-top: 13px; padding-bottom: calc(6px + var(--sb)); } /* about half a phone's screen */
+html.mobile #keypad .btn { min-height: 44px; font-size: 16px; } html.mobile #keypad .kp-digits .btn { font-size: 20px; }
+html.mobile .fp-head { margin: -8px 0 0; } html.mobile #float-panel p { margin: 4px 0 8px; }
+html.mobile #float-panel .field { flex-direction: row; align-items: center; justify-content: space-between; margin: 4px 0; } html.mobile #float-panel .field select { width: 62%; }
+html.mobile :is(.peek-hint, .hand-name, .hn) { font-size: 14px !important; }
+html.mobile:has(#m-chat:not(.hidden)) #toast { top: calc(176px + var(--st)); }
+html.mobile #menu .field > span { font-size: 14px; }
+/* trade, held sideways: title, partner and buttons share one line, so the cards are in view at once */
+@media (orientation: landscape) {
+  html.mobile #modal .modal-box:has(.t-grid) { display: grid; grid-template-columns: auto minmax(120px, 1fr) auto; gap: 0 12px; align-items: center; padding-top: 16px; }
+  html.mobile .modal-box:has(.t-grid) h2 { margin: 0; font-size: 16px; }
+  html.mobile .modal-box:has(.t-grid) > .field > span { display: none; }
+  html.mobile .modal-box:has(.t-grid) .modal-btns { position: static; grid-column: 3; grid-row: 1; margin: 0; padding: 0; }
+  html.mobile .modal-box:has(.t-grid) :is(.t-grid, p) { grid-column: 1 / -1; }
+}
+html.mobile #hud:has(#auction-panel:not(.hidden)) #trade-offers { display: none; } /* bidding has a clock; offers wait */

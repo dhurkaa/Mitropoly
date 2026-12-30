@@ -1,8 +1,5 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Ball, Pill } from './geo.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Avatar, STAND_EYE, DRINK_ACTIONS, ACTIONS, FLICK_RELEASE } from './avatar.js';
 import SPOTS from '/shared/roomSpots.js';
@@ -15,7 +12,14 @@ import { OkeyTable } from './okeyTable.js';
 import { DartsArea, DARTS, STANCE, WAIT_SPOT, nearOche, worldToBoard, boardToWorld, createDart } from './dartsArea.js';
 import { createCigarette, createLighter, createPack, createAshtray, createButt, Smoke, SMOKE_SECONDS } from './smoking.js';
 import * as sfx from './sfx.js';
-import { Quality, LEVELS, trimShadowCasters, mergeStatic } from './perf.js';
+import { Quality, trimShadowCasters, mergeStatic } from './perf.js';
+import { setDetail } from './geo.js';
+import { FX, installSoftShadows, upgrade, setSurfaces } from './materials.js';
+import { PostFX } from './postfx.js';
+import { setTextureCap } from './textures.js';
+import { liteMaterials, liteAvatar, liteLights, bakeRoom, Blobs, tuneAvatars } from './lite.js';
+import { findPath } from './pathfind.js';
+import { frameCap, prefs, haptic } from './device.js';
 
 const WALK = 3.2;
 const TABLE_Y = 0.82;
@@ -52,10 +56,14 @@ const SIT_RANGE = 1.4;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class World {
-  constructor(canvas, { board, low = false, onHover, onLocalMove, onPrompt }) {
+  constructor(canvas, { board, low = false, mobile = null, onHover, onLocalMove, onPrompt }) {
     this.canvas = canvas;
     this.board = board;
     this.low = low;
+    this.mobile = mobile; // null, or { tablet } (phone graphics; the controls are in touch.js)
+    this.stick = null;    // joystick: { x, y, run }
+    this.route = null;    // tap to walk: { points, onArrive, … }
+    this.lastInput = performance.now();
     this.onHover = onHover || (() => {});
     this.onLocalMove = onLocalMove || (() => {});
     this.onPrompt = onPrompt || (() => {});
@@ -74,27 +82,34 @@ export class World {
     this.me = { x: 0, y: 0, z: 6, vy: 0, yaw: Math.PI, pitch: -0.05, grounded: true, speed: 0 };
 
     // Renderer
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
-    this.quality = new Quality(this);
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: Boolean(mobile), powerPreference: 'high-performance', stencil: false });
+    this.quality = new Quality(this, mobile && { tablet: mobile.tablet, cap: frameCap, saver: () => prefs.saver });
     if (low) { this.quality.mode = 'low'; this.quality.level = 'low'; }
-    const Q = LEVELS[this.quality.level];
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, Q.ratio));
-    this.renderer.shadowMap.enabled = Q.shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const Q = this.quality.Q;
+    this.lite = Boolean(mobile) && this.quality.level !== 'high';
+    this.renderer.setPixelRatio(this.quality.ratio());
+    installSoftShadows();
+    setSurfaces(mobile ? !this.lite : this.quality.level !== 'low');
+    setDetail(mobile ? { low: 0.8, medium: 1 }[this.quality.level] || 1.4 : { low: 1, medium: 1.4 }[this.quality.level] || 1.8);
+    setTextureCap(mobile ? 1024 : Infinity);
+    MonopolyTable.boardPixels = mobile && this.quality.level === 'low' && (navigator.deviceMemory || 4) < 4 ? 1024 : 2048;
+    this.renderer.shadowMap.enabled = Boolean(Q.shadows);
+    this.renderer.shadowMap.type = Q.shadows === 'soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     // Shadows are redrawn every few frames (see update), not every frame.
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = 1.2;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#120c08');
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environmentIntensity = 0.28;
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.03, 80);
     this.camera.rotation.order = 'YXZ';
+    this.camera.layers.enable(2); // name tags (left out of the floor's reflection)
 
     this.room = buildRoom(this.scene, { low });
     this.monopoly = new MonopolyTable(this.scene, board, TABLES.monopoly, this.renderer);
@@ -136,7 +151,11 @@ export class World {
     this.fpHand = this.buildFpHand();
 
     // Sound: table props report their own contacts; the fireplace crackles on its own.
-    this.monopoly.onSound = (name, at, opts) => sfx.play(name, { ...opts, at, ref: 1.2 });
+    this.monopoly.onSound = (name, at, opts) => {
+      sfx.play(name, { ...opts, at, ref: 1.2 });
+      const now = performance.now();
+      if (name === 'diceHit' && this.mySeat() && this.mySeat().table === 'monopoly' && now - (this.diceBuzz || -9999) > 1500) { this.diceBuzz = now; haptic('dice'); }
+    };
     this.fire = sfx.startFire(this.room.sounds.fire);
 
     // The bar: a bartender behind the counter. Drinks thrown or set down fly here until they land.
@@ -154,32 +173,80 @@ export class World {
     this.lines = null; // LinePlayer (voiceLines.js), set by main.js
     this.onAnnounce = null; // (text) => boolean
 
-    // Bloom (the glow on lamps, neon, embers). Its render target is multisampled, which also
-    // gives the scene antialiasing; without bloom the scene is drawn directly.
-    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: Q.msaa });
-    this.composer = new EffectComposer(this.renderer, rt);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.45, 0.4, 0.97);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
-    this.useBloom = Q.bloom;
-
+    // Surfaces: normal and roughness maps plus procedural noise on everything that has none yet.
+    [this.monopoly.root, this.poker.root, this.okey.root, this.darts.root].forEach((g) => { if (g) upgrade(g); });
     // Fewer draw calls: small props don't cast shadows; the tables' static parts are merged.
     [this.okey.statics, this.poker.statics].forEach((g) => { if (g) mergeStatic(g); });
     trimShadowCasters(this.scene);
     this.shadowLights = [];
     this.scene.traverse((o) => { if (o.isLight && o.castShadow) this.shadowLights.push(o); });
-    this.applyShadowSize(Q.shadowSize);
+
+    // Ambient occlusion, light in the air, floor reflection, bloom and tone mapping (postfx.js).
+    const air = this.room.atmosphere;
+    this.post = new PostFX(this.renderer, this.scene, this.camera, {
+      lamps: [...air.lamps, this.okey.lights[0][0]],
+      moon: air.moon,
+      glows: air.glows,
+      hideInMirror: [this.room.floor, this.poker.chipGroup, this.monopoly.objects],
+    });
+    this.applyShadows(Q);
+    this.post.configure(Q);
+
+    if (this.lite) this.makeLite();
 
     this.bindInput();
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
 
+  /** Phone graphics (lite.js): matte materials, few lights, painted shadows, blob shadows. */
+  makeLite() {
+    const air = this.room.atmosphere;
+    const fire = air.glows[air.glows.length - 1].light;
+    this.smoke.max = 160;
+    this.smoke.thin = true;
+    liteLights(this.scene, [...air.lamps, this.okey.lights[0][0], fire, this.shadowLights.find((l) => l.isDirectionalLight && l !== air.moon)].filter(Boolean));
+    liteMaterials(this.scene);
+    liteAvatar(this.bartender);
+    this.room.hemiBoost = 2.3;
+    const T = TABLES;
+    const warm = (x, z, r, a, color = '#ffb566') => ({ x, z, r, a, color });
+    this.baked = bakeRoom(this.scene, {
+      colliders: this.colliders,
+      seats: Object.values(this.tables).flatMap((t) => t.seats),
+      pools: [warm(T.monopoly.x, T.monopoly.z, 4.4, 0.16), warm(T.poker.x, T.poker.z, 4.8, 0.17), warm(T.okey.x, T.okey.z, 2.8, 0.13), warm(0, 9, 4.2, 0.2, '#ff7a28'),
+        warm(-9, -9.5, 4, 0.12), warm(9, -9.5, 4, 0.12), warm(9, 9.5, 4, 0.12), warm(0, -8, 5.5, 0.09, '#ff4f8a')],
+    });
+    this.blobs = new Blobs(this.scene);
+    this.shadowLights = [];
+  }
+
+  /** Shadows under characters and tokens, and the props of far tables left out. */
+  updateLite(now) {
+    if (!this.blobs) return;
+    const B = this.blobs;
+    B.begin();
+    const body = (g, seated) => B.add(g.position.x, 0.02, g.position.z, (seated ? 0.95 : 0.8) * Math.max(0.35, 1 - g.position.y * 0.5));
+    this.players.forEach((e) => body(e.avatar.group, Boolean(e.table)));
+    body(this.bartender.group, false);
+    const v = this.tmpV || (this.tmpV = new THREE.Vector3());
+    if (this.monopoly.objects.visible) this.monopoly.tokens.forEach((t) => { t.obj.getWorldPosition(v); B.add(v.x, MONO_TOP + 0.045, v.z, 0.17); });
+    B.end();
+    if (now < (this.propsAt || 0)) return;
+    this.propsAt = now + 400;
+    const seat = this.mySeat();
+    const near = (name) => (seat && seat.table === name) || Math.hypot(this.tables[name].center.x - this.camera.position.x, this.tables[name].center.z - this.camera.position.z) < 5.5;
+    this.monopoly.objects.visible = near('monopoly');
+    this.poker.chipGroup.visible = near('poker');
+    const okey = near('okey');
+    this.okey.racks.forEach((r) => { r.holder.visible = okey; });
+  }
+
   // ---------------- input ----------------
   bindInput() {
     const c = this.canvas;
     c.addEventListener('click', () => {
+      if (this.touchMode && this.touchMode()) return; // fingers: touch.js
       if (!this.mySeat() && !this.locked() && !this.inputBlocked) c.requestPointerLock();
     });
     c.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -211,6 +278,7 @@ export class World {
       this.camera.updateProjectionMatrix();
     }, { passive: true });
     window.addEventListener('keydown', (e) => {
+      this.lastInput = performance.now();
       if (this.inputBlocked || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
       this.keys.add(e.code);
       if (e.code === 'Space' && !this.mySeat()) e.preventDefault();
@@ -222,35 +290,72 @@ export class World {
   locked() { return document.pointerLockElement === this.canvas; }
   unlock() { if (this.locked()) document.exitPointerLock(); }
 
-  /** Graphics level from the Quality manager (perf.js): resolution, shadows, bloom. */
+  /** Graphics level from the Quality manager (perf.js). */
   applyQuality(Q) {
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, Q.ratio));
-    if (this.renderer.shadowMap.enabled !== Q.shadows) {
-      this.renderer.shadowMap.enabled = Q.shadows;
-      // Materials pick the change up once (a short hitch, only when the level changes).
-      this.scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
-    }
-    this.applyShadowSize(Q.shadowSize);
-    this.renderer.shadowMap.needsUpdate = true;
-    this.useBloom = Q.bloom;
-    [this.composer.renderTarget1, this.composer.renderTarget2].forEach((t) => { if (t.samples !== Q.msaa) { t.samples = Q.msaa; t.dispose(); } });
+    this.renderer.setPixelRatio(this.quality.ratio());
+    this.applyShadows(Q);
+    this.post.configure(Q);
     this.resize();
   }
 
-  applyShadowSize(size) {
-    (this.shadowLights || []).forEach((l) => {
-      if (l.shadow.mapSize.x === size) return;
-      l.shadow.mapSize.set(size, size);
+  /** Shadow type, resolution and softness, and whether the moon shines. */
+  applyShadows(Q) {
+    const map = this.renderer.shadowMap;
+    const type = Q.shadows === 'soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    if (map.enabled !== Boolean(Q.shadows) || map.type !== type) {
+      map.enabled = Boolean(Q.shadows);
+      map.type = type;
+      // Materials pick the change up once (a short hitch, only when the level changes).
+      this.scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
+    }
+    FX.uNoiseOn.value = Q.noise;
+    this.room.atmosphere.moon.visible = Q.moon; // without its shadow map it would shine through the walls
+    this.shadowLights.forEach((l) => {
+      l.shadow.radius = Q.shadows === 'soft' ? l.userData.soft || 30 : 2;
+      if (l.shadow.mapSize.x === Q.shadowSize) return;
+      l.shadow.mapSize.set(Q.shadowSize, Q.shadowSize);
       if (l.shadow.map) { l.shadow.map.dispose(); l.shadow.map = null; }
     });
+    map.needsUpdate = true;
+  }
+
+  /**
+   * What shiny things reflect: a picture of this very room (all six directions), taken once per
+   * theme. It also lights the shadows with the colours of the room.
+   */
+  captureSurroundings() {
+    if (!this.ready || this.low || this.mobile || this.quality.level === 'low') return;
+    const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
+    const eye = new THREE.CubeCamera(0.05, 40, rt);
+    eye.position.set(0, 1.9, 0.3);
+    const people = [...this.players.values()].map((e) => e.avatar.group).filter((g) => g.visible);
+    people.forEach((g) => { g.visible = false; });
+    this.renderer.shadowMap.needsUpdate = true;
+    eye.update(this.renderer, this.scene);
+    people.forEach((g) => { g.visible = true; });
+    const old = this.surroundings;
+    this.surroundings = this.pmrem.fromCubemap(rt.texture);
+    this.scene.environment = this.surroundings.texture;
+    this.scene.environmentIntensity = 1.3;
+    if (old) old.dispose();
+    rt.dispose();
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
     this.renderer.setSize(w, h, false);
-    if (this.composer) { this.composer.setPixelRatio(this.renderer.getPixelRatio()); this.composer.setSize(w, h); }
+    const px = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.post.setSize(px.x, px.y);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Draw one frame. */
+  renderFrame() {
+    if (!this.ready) return; // shaders are still compiling (warmUp)
+    if (this.post.level.post) this.post.render(this.clock.elapsedTime);
+    else this.renderer.render(this.scene, this.camera);
   }
 
   // ---------------- players ----------------
@@ -266,6 +371,7 @@ export class World {
       let e = this.players.get(p.id);
       if (!e) {
         const avatar = new Avatar(p.avatar, { name: p.name });
+        if (this.lite) liteAvatar(avatar);
         this.scene.add(avatar.group);
         this.attachSounds(avatar);
         const a = Math.random() * Math.PI * 2;
@@ -1120,13 +1226,13 @@ export class World {
   buildFpHand() {
     const skin = new THREE.MeshStandardMaterial({ color: '#e8b08f', roughness: 0.65 });
     const g = new THREE.Group();
-    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.035, 14, 10), skin);
+    const palm = new THREE.Mesh(Ball(0.035, 14, 10), skin);
     palm.scale.set(1, 1.2, 0.55);
     g.add(palm);
     const finger = (x, len) => {
       const f = new THREE.Group();
       f.position.set(x, 0.035, 0);
-      const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, len, 4, 8), skin);
+      const m = new THREE.Mesh(Pill(0.009, len, 4, 8), skin);
       m.position.y = len / 2 + 0.008;
       f.add(m);
       f.rotation.x = 1.1;
@@ -1137,7 +1243,7 @@ export class World {
     const middle = finger(-0.007, 0.042);
     finger(0.008, 0.04);
     finger(0.022, 0.032);
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.01, 0.03, 4, 8), skin);
+    const thumb = new THREE.Mesh(Pill(0.01, 0.03, 4, 8), skin);
     thumb.position.set(-0.03, 0.02, -0.015);
     thumb.rotation.set(0.9, 0, 0.9);
     g.add(thumb);
@@ -1228,6 +1334,7 @@ export class World {
   }
 
   powerAt(now) {
+    if (this.aim.drawn) return this.aim.drawn; // a finger pulling the dart back
     if (this.aim.pull < 0) return 0;
     const k = ((now - this.aim.t0) / 1000) / POWER_CYCLE;
     const m = k % 2;
@@ -1249,10 +1356,12 @@ export class World {
     this.aim.t0 = performance.now();
   }
 
-  release() {
-    if (this.aim.pull < 0) return;
+  /** Let go of the dart. `flick`: power 0..1 from a finger flick instead of the meter. */
+  release(flick = null) {
+    if (this.aim.pull < 0 && flick === null) return;
     const now = performance.now();
-    const power = this.powerAt(now);
+    if (flick !== null && (!this.stance || !this.myDartsTurn() || now - this.aim.lastThrow < 700)) return;
+    const power = flick === null ? this.powerAt(now) : flick;
     this.aim.pull = -1;
     this.aim.lastThrow = now;
     const eye = this.camera.position.clone();
@@ -1281,7 +1390,7 @@ export class World {
     this.handDart.visible = show;
     if (show) {
       const cam = this.camera;
-      const p = this.aim.pull >= 0 ? this.powerAt(now) : 0;
+      const p = this.powerAt(now);
       const off = new THREE.Vector3(0.1, -0.085, -0.3).lerp(new THREE.Vector3(0.12, -0.03, -0.14), p);
       this.handDart.position.copy(off.applyQuaternion(cam.quaternion)).add(cam.position);
       this.handDart.quaternion.copy(cam.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, -0.12 - p * 0.25)));
@@ -1445,6 +1554,7 @@ export class World {
     const T = this.room.setTheme(name);
     this.monopoly.setFelt(T.felt.monopoly);
     this.poker.setFelt(T.felt.poker);
+    this.captureSurroundings();
   }
 
   /** True while the dice or a token are still showing the last roll. */
@@ -1463,17 +1573,24 @@ export class World {
   warmUp() {
     const r = this.renderer;
     const done = () => {
+      if (this.ready) return;
       const seen = new Set();
       this.scene.traverse((o) => {
         [].concat(o.material || []).forEach((m) => {
           Object.values(m).forEach((v) => { if (v && v.isTexture && !seen.has(v)) { seen.add(v); try { r.initTexture(v); } catch { /* skip */ } } });
         });
       });
+      this.ready = true;
+      this.captureSurroundings();
     };
+    // Shaders depend on where they draw to: compile them for the HDR target the frames use.
+    if (this.post.level.post) r.setRenderTarget(this.post.sceneRT);
     try {
-      if (r.compileAsync && r.extensions.has('KHR_parallel_shader_compile')) r.compileAsync(this.scene, this.camera).then(done, done);
+      // On the driver's own threads where possible. Nothing is drawn until they're done (or 15 s have passed).
+      if (r.compileAsync && r.extensions.has('KHR_parallel_shader_compile')) { r.compileAsync(this.scene, this.camera).then(done, done); setTimeout(done, 15000); }
       else { r.compile(this.scene, this.camera); done(); }
-    } catch { /* not critical */ }
+    } catch { done(); }
+    r.setRenderTarget(null);
   }
 
   start() {
@@ -1482,10 +1599,17 @@ export class World {
     const loop = () => {
       requestAnimationFrame(loop);
       const t0 = performance.now();
-      const dt = Math.min(0.05, this.clock.getDelta());
+      // Phones: a steady 30 (or 60) frames; less when saving battery and nobody touches the screen.
+      let cap = this.mobile && this.quality.checked !== undefined ? frameCap() : 0;
+      if (cap && prefs.saver && t0 - this.lastInput > 8000 && !this.isBusy()) cap = 20;
+      if (cap) {
+        if (t0 < this.nextFrame - 2) return;
+        this.nextFrame = Math.max((this.nextFrame || t0) + 1000 / cap, t0); // even pacing on any screen (60, 90, 120 Hz)
+      }
+      const dt = Math.min(0.1, this.clock.getDelta());
       this.update(dt);
       if (this.renderer.shadowMap.enabled && this.quality.shadowFrame()) this.renderer.shadowMap.needsUpdate = true;
-      if (this.useBloom) this.composer.render(); else this.renderer.render(this.scene, this.camera);
+      this.renderFrame();
       this.quality.sample(t0 - last);
       last = t0;
     };
@@ -1511,6 +1635,7 @@ export class World {
     this.chalk.update(now);
     this.updatePrompt();
     this.updateHover();
+    this.updateLite(now);
     if (this.onFrame) this.onFrame(dt);
   }
 
@@ -1530,6 +1655,22 @@ export class World {
       av.update(Math.min(0.12, av.skipDt));
       av.skipDt = 0;
     };
+    if (this.lite) {
+      if (this.avFrame % 10 === 1 || !this.avEvery) this.avEvery = tuneAvatars(this.players, this.localId, cam);
+      let i = 0;
+      this.players.forEach((e, id) => {
+        const av = e.avatar;
+        i++;
+        this.avSphere.center.copy(av.group.position).setY(av.group.position.y + 1);
+        const seen = id === this.localId || av.action || this.frustum.intersectsSphere(this.avSphere);
+        const every = seen ? this.avEvery.get(id) || 1 : 4;
+        av.skipDt = (av.skipDt || 0) + dt;
+        if (every > 1 && this.avFrame % every !== i % every) return;
+        av.update(Math.min(0.15, av.skipDt));
+        av.skipDt = 0;
+      });
+      return;
+    }
     let k = 0;
     this.players.forEach((e, id) => {
       const av = e.avatar;
@@ -1566,9 +1707,18 @@ export class World {
     }
     if (!seat && !this.stance) {
       const k = this.keys;
-      const fwd = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
-      const str = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
-      const target = (fwd || str) ? (k.has('ShiftLeft') || k.has('ShiftRight') ? RUN : WALK) : 0;
+      let fwd = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+      let str = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+      let target = (fwd || str) ? (k.has('ShiftLeft') || k.has('ShiftRight') ? RUN : WALK) : 0;
+      if (this.stick) {
+        // Joystick: a little push walks slowly, pushing past the ring runs.
+        fwd = -this.stick.y; str = this.stick.x;
+        const push = Math.min(1, Math.hypot(fwd, str));
+        target = push < 0.08 ? 0 : this.stick.run ? RUN : WALK * Math.max(0.35, push);
+      }
+      if (fwd || str) this.stopRoute();
+      const step = this.route && this.followRoute(dt);
+      if (step) { fwd = 0; str = 0; target = step; }
       me.speed += (target - me.speed) * Math.min(1, dt * 10);
       if (fwd || str) {
         const len = Math.hypot(fwd, str);
@@ -1615,7 +1765,7 @@ export class World {
     if (av.tag) av.tag.visible = overview;
 
     const now = performance.now();
-    if (now - this.lastSend > 66) {
+    if (now - this.lastSend > (this.mobile ? 98 : 66)) { // phones: 10 a second
       const t = { x: +me.x.toFixed(3), y: +me.y.toFixed(3), z: +me.z.toFixed(3), ry: +me.yaw.toFixed(3), rx: +me.pitch.toFixed(3), m: +Math.min(2, me.speed / 3).toFixed(2) };
       const L = this.lastMove;
       const moved = !L || Math.abs(t.x - L.x) > 0.004 || Math.abs(t.z - L.z) > 0.004 || Math.abs(t.y - L.y) > 0.004
@@ -1629,12 +1779,141 @@ export class World {
     }
   }
 
+  /** Can a person stand here? */
+  canStand(x, z) {
+    if (Math.abs(x) > ROOM.halfX - RADIUS || Math.abs(z) > ROOM.halfZ - RADIUS) return false;
+    return !this.colliders.some((c) => x > c.minX - RADIUS && x < c.maxX + RADIUS && z > c.minZ - RADIUS && z < c.maxZ + RADIUS);
+  }
+
+  // ---------------- tap to walk ----------------
+  /** Walk to (x, z) around the furniture, then call onArrive. Shows the way as dots on the floor. */
+  walkTo(x, z, onArrive, { reach = 0.15 } = {}) {
+    this.stopRoute();
+    const points = findPath(this.me, { x, z }, (px, pz) => this.canStand(px, pz), ROOM);
+    if (!points) return false;
+    this.route = { points, onArrive, reach, goal: { x, z }, stuck: 0 };
+    this.drawRoute(points);
+    return true;
+  }
+
+  stopRoute() {
+    if (this.routeDots) this.routeDots.count = 0;
+    this.route = null;
+  }
+
+  drawRoute(points) {
+    if (!this.routeDots) {
+      this.routeDots = new THREE.InstancedMesh(new THREE.CircleGeometry(0.045, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffd35e', transparent: true, opacity: 0.8, depthWrite: false }), 80);
+      this.routeDots.frustumCulled = false;
+      this.routeDots.renderOrder = 3;
+      this.scene.add(this.routeDots);
+    }
+    const m = new THREE.Matrix4();
+    let n = 0;
+    let a = this.me;
+    let left = 0.35;
+    points.forEach((b) => {
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      for (let d = left; d < len && n < 79; d += 0.3) { m.makeTranslation(a.x + ((b.x - a.x) * d) / len, 0.024, a.z + ((b.z - a.z) * d) / len); this.routeDots.setMatrixAt(n++, m); left = 0.3 - (len - d); }
+      a = b;
+    });
+    m.makeScale(2.6, 1, 2.6).setPosition(a.x, 0.024, a.z);
+    this.routeDots.setMatrixAt(n++, m);
+    this.routeDots.count = n;
+    this.routeDots.instanceMatrix.needsUpdate = true;
+  }
+
+  /** One frame along the route. Returns the walking speed (moveDir is set), or 0 when it's over. */
+  followRoute(dt) {
+    const R = this.route;
+    const me = this.me;
+    while (R.points.length && Math.hypot(R.points[0].x - me.x, R.points[0].z - me.z) < (R.points.length === 1 ? R.reach : 0.2)) R.points.shift();
+    const moved = R.last ? Math.hypot(me.x - R.last.x, me.z - R.last.z) : 1;
+    R.last = { x: me.x, z: me.z };
+    R.stuck = moved < 0.2 * dt ? R.stuck + dt : 0;
+    if (!R.points.length || R.stuck > 0.8) {
+      const arrive = R.points.length ? null : R.onArrive;
+      this.stopRoute();
+      if (arrive) arrive();
+      return 0;
+    }
+    const p = R.points[0];
+    const dx = p.x - me.x, dz = p.z - me.z;
+    const len = Math.hypot(dx, dz) || 1;
+    this.moveDir = { x: dx / len, z: dz / len };
+    // Look where you're going.
+    me.yaw += wrap(Math.atan2(-dx, -dz) - me.yaw) * Math.min(1, dt * 4);
+    me.pitch += (-0.08 - me.pitch) * Math.min(1, dt * 2);
+    return WALK * 1.15;
+  }
+
+  /**
+   * What is under this point of the screen that you can use? The nearest of: free chairs, the bar,
+   * the cigarette machine, the darts line, other players.
+   * → { type, dist, x, z, … } (dist: metres from you along the floor) or null
+   */
+  pick(clientX, clientY) {
+    const ray = this.rayAt(clientX, clientY);
+    const me = this.me;
+    const out = [];
+    const hit = (type, t, x, z, extra) => { if (t !== null) out.push({ type, t, x, z, dist: Math.hypot(x - me.x, z - me.z), ...extra }); };
+    const at = new THREE.Vector3();
+    const ball = (x, y, z, r) => { const p = ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(x, y, z), r), at); return p ? p.distanceTo(ray.origin) : null; };
+    const box = (a, b) => { const p = ray.intersectBox(new THREE.Box3(new THREE.Vector3(...a), new THREE.Vector3(...b)), at); return p ? p.distanceTo(ray.origin) : null; };
+    this.players.forEach((e, id) => {
+      if (id === this.localId || !e.connected) return;
+      const p = e.avatar.group.position;
+      const ts = (e.table ? [0.7, 1.15] : [0.5, 1.0, 1.55]).map((y) => ball(p.x, y, p.z, 0.3)).filter((t) => t !== null);
+      hit('player', ts.length ? Math.min(...ts) : null, p.x, p.z, { id });
+    });
+    if (!this.mySeat()) {
+      const taken = new Set([...this.players.values()].filter((p) => p.table).map((p) => `${p.table}:${p.seat}`));
+      Object.entries(this.tables).forEach(([table, tb]) => tb.seats.forEach((s, seat) => {
+        if (!taken.has(`${table}:${seat}`)) hit('seat', ball(s.x, 0.6, s.z, 0.42), s.x, s.z, { table, seat });
+      }));
+      const inside = (z, x, y) => [THREE.MathUtils.clamp(x, z.minX + 0.3, z.maxX - 0.3), THREE.MathUtils.clamp(y, z.minZ + 0.3, z.maxZ - 0.3)];
+      const bz = this.bar.zone;
+      hit('bar', box([bz.minX, 0, bz.minZ - 2.4], [bz.maxX, 2.6, bz.minZ + 0.1]), ...inside(bz, me.x, me.z));
+      const mz = this.machine.zone;
+      hit('machine', box([mz.minX, 0, mz.minZ - 0.1], [mz.maxX, 2.1, mz.minZ + 0.9]), (mz.minX + mz.maxX) / 2, mz.maxZ - 0.5);
+      const P = DARTS.PLACE;
+      const board = box([P.board.x - 0.3, P.board.y - 0.8, P.board.z - 0.8], [P.board.x + 0.3, P.board.y + 0.8, P.board.z + 0.8]);
+      const line = box([P.ocheX - 0.35, 0, P.board.z - P.laneHalf], [P.ocheX + 0.35, 0.06, P.board.z + P.laneHalf]);
+      hit('darts', board ?? line, WAIT_SPOT.x, WAIT_SPOT.z);
+    }
+    return out.sort((a, b) => a.t - b.t)[0] || null;
+  }
+
+  rayAt(clientX, clientY) {
+    const r = this.canvas.getBoundingClientRect();
+    this.raycaster.setFromCamera(new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1), this.camera);
+    return this.raycaster.ray;
+  }
+
+  /** The Monopoly space under this point of the screen, or -1. */
+  spaceAt(clientX, clientY) { this.rayAt(clientX, clientY); return this.monopoly.hoverSpace(this.raycaster); }
+
+  /** Where a point in the room is on the screen: { x, y } in CSS pixels, or null (behind you). */
+  onScreen(v) {
+    const p = v.clone().project(this.camera);
+    if (p.z > 1) return null;
+    const r = this.canvas.getBoundingClientRect();
+    return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height };
+  }
+
+  look(dx, dy) {
+    this.me.yaw -= dx;
+    this.me.pitch = THREE.MathUtils.clamp(this.me.pitch - dy, -1.45, 1.45);
+  }
+  zoom(k) {
+    this.camera.fov = THREE.MathUtils.clamp(this.camera.fov / k, 24, 80);
+    this.camera.updateProjectionMatrix();
+  }
+  jump() { if (this.me.grounded && !this.mySeat() && !this.stance) { this.me.vy = 4.6; this.me.grounded = false; } }
+
   moveWithCollision(dx, dz) {
     const me = this.me;
-    const ok = (nx, nz) => {
-      if (Math.abs(nx) > ROOM.halfX - RADIUS || Math.abs(nz) > ROOM.halfZ - RADIUS) return false;
-      return !this.colliders.some((c) => nx > c.minX - RADIUS && nx < c.maxX + RADIUS && nz > c.minZ - RADIUS && nz < c.maxZ + RADIUS);
-    };
+    const ok = (nx, nz) => this.canStand(nx, nz);
     if (ok(me.x + dx, me.z)) me.x += dx;
     if (ok(me.x, me.z + dz)) me.z += dz;
   }
@@ -1765,6 +2044,7 @@ export class World {
   }
 
   updateHover() {
+    if (this.touchMode && this.touchMode()) return; // fingers: touch.js shows the card on a long press
     const seat = this.mySeat();
     if (!seat || seat.table !== 'monopoly' || this.locked() || this.dragging || !this.mouseOverCanvas) {
       this.monopoly.highlight.visible = false;

@@ -1,4 +1,5 @@
 import * as audio from './audio.js';
+import { prefs, onCellular } from './device.js';
 
 /**
  * Proximity voice chat: full-mesh WebRTC audio (up to 16 players) with each remote
@@ -17,7 +18,7 @@ function tuneOpus(sdp) {
   const m = /a=rtpmap:(\d+) opus\/48000[^\r\n]*/i.exec(sdp);
   if (!m) return sdp;
   const pt = m[1];
-  const want = { useinbandfec: '1', stereo: '0', maxaveragebitrate: '32000' };
+  const want = { useinbandfec: '1', stereo: '0', maxaveragebitrate: onCellular() ? '16000' : '32000' };
   const re = new RegExp(`a=fmtp:${pt} ([^\r\n]*)`);
   if (re.test(sdp)) {
     return sdp.replace(re, (_, params) => {
@@ -71,7 +72,8 @@ export class Voice {
       this.stream = null; // listen-only
     }
     this.enabled = true;
-    this.socket.emit('voice', true);
+    if (prefs.ptt && this.stream) this.toggleMute(true);
+    this.announce();
     this.reconcile(this.roomPlayers);
     this.emitState();
     return { listenOnly: !this.stream, micError };
@@ -89,9 +91,12 @@ export class Voice {
     this.emitState();
   }
 
-  toggleMute() {
+  /** Tell the lobby I'm in voice (and whether only with my own table). */
+  announce() { this.socket.emit('voice', this.enabled ? { on: true, tableOnly: Boolean(prefs.voiceTable) } : false); }
+
+  toggleMute(force) {
     if (!this.stream) return this.muted;
-    this.muted = !this.muted;
+    this.muted = typeof force === 'boolean' ? force : !this.muted;
     this.stream.getAudioTracks().forEach((t) => { t.enabled = !this.muted; });
     this.emitState();
     return this.muted;
@@ -105,7 +110,11 @@ export class Voice {
   reconcile(players) {
     this.roomPlayers = players || [];
     if (!this.enabled) return;
-    const want = new Set(this.roomPlayers.filter((p) => p.id !== this.myId && p.voice && p.connected).map((p) => p.id));
+    // "My table only" works both ways: both sides work out the same answer, so nobody waits for a
+    // call that never comes. People who are walking around count as one group.
+    const me = this.roomPlayers.find((p) => p.id === this.myId) || {};
+    const together = (p) => !(p.voiceTable || prefs.voiceTable) || (p.table || null) === (me.table || null);
+    const want = new Set(this.roomPlayers.filter((p) => p.id !== this.myId && p.voice && p.connected && together(p)).map((p) => p.id));
     [...this.peers.keys()].forEach((id) => { if (!want.has(id)) this.closePeer(id); });
     want.forEach((id) => {
       if (!this.peers.has(id) && this.myId < id) this.call(id);
@@ -124,7 +133,7 @@ export class Voice {
         try {
           const params = sender.getParameters();
           if (!params.encodings || !params.encodings.length) params.encodings = [{}];
-          params.encodings.forEach((e) => { e.maxBitrate = 40000; e.networkPriority = 'high'; e.priority = 'high'; });
+          params.encodings.forEach((e) => { e.maxBitrate = onCellular() ? 20000 : 40000; e.networkPriority = 'high'; e.priority = 'high'; });
           sender.setParameters(params).catch(() => {});
         } catch { /* older browsers */ }
       });

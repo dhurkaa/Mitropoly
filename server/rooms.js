@@ -6,6 +6,7 @@ const { DartsGame } = require('./game/darts');
 const { OkeyTable, OKEY_SEATS } = require('./game/okey');
 const DB = require('./game/dartsBoard');
 const SPOTS = require('./game/roomSpots');
+const { sendState } = require('./diff');
 const { SessionBoard } = require('./session');
 const { publicStats } = require('./store');
 const B = require('./game/board');
@@ -13,7 +14,7 @@ const B = require('./game/board');
 const MAX_PLAYERS = 8 + 8 + 4; // every table full
 const MONOPOLY_SEATS = 8;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const LOBBY_GRACE_MS = 60 * 1000;
+const LOBBY_GRACE_MS = 3 * 60 * 1000; // a phone call, a locked screen: the seat waits this long
 const EMPTY_ROOM_TTL_MS = 30 * 60 * 1000;
 const MAX_IMAGE_CHARS = 200 * 1024;
 const MONOPOLY_AROUND = [0, 1, 6, 7, 4, 5, 2, 3]; // turn order goes around the table
@@ -198,7 +199,7 @@ class Room {
   publicPlayers() {
     return [...this.players.values()].map((p) => ({
       id: p.id, name: p.name, avatar: p.avatar, imageVersion: p.imageVersion,
-      connected: p.connected, voice: p.voice, table: p.table, seat: p.seat,
+      connected: p.connected, voice: p.voice, voiceTable: Boolean(p.voiceTable), table: p.table, seat: p.seat,
       drink: p.drink ? { type: p.drink.type, sips: p.drink.sips, cloudy: Boolean(p.drink.cloudy) } : null,
       smoke: p.smoke ? { age: this.now() - p.smoke.since, puffs: p.smoke.puffs, finishing: Boolean(p.smoke.finishAt) } : null,
       lines: Object.fromEntries(Object.entries(p.lines || {}).map(([k, v]) => [k, v.v])),
@@ -213,10 +214,32 @@ class Room {
     };
   }
 
+  /** The players' sockets that asked for patches instead of whole states (phones, see diff.js). */
+  diffSockets() {
+    const all = this.io.sockets && this.io.sockets.sockets;
+    if (!all) return [];
+    return [...this.players.values()].filter((p) => p.connected).map((p) => all.get(p.socketId)).filter((s) => s && s.data.diffs);
+  }
+
+  /** Same state for everybody in the lobby. */
+  broadcast(name, state) {
+    const phones = this.diffSockets();
+    if (!phones.length) { this.io.to(this.channel).emit(name, state); return; }
+    this.io.to(this.channel).except(phones.map((s) => s.id)).emit(name, state);
+    phones.forEach((s) => sendState(s, name, state));
+  }
+
+  /** A state only this player may see. */
+  push(p, name, state) {
+    const all = this.io.sockets && this.io.sockets.sockets;
+    const s = all && all.get(p.socketId);
+    if (s && s.data.diffs) sendState(s, name, state); else this.io.to(p.socketId).emit(name, state);
+  }
+
   broadcastRoom() {
     const scoreboard = this.scoreboard();
     this.boardKey = JSON.stringify(scoreboard.rows);
-    this.io.to(this.channel).emit('room', {
+    this.broadcast('room', {
       code: this.code,
       hostId: this.hostId,
       settings: this.settings,
@@ -228,21 +251,21 @@ class Room {
     this.players.forEach((p) => this.sendWallet(p.id));
   }
 
-  broadcastDarts() { this.io.to(this.channel).emit('darts', this.darts.snapshot()); }
+  broadcastDarts() { this.broadcast('darts', this.darts.snapshot()); }
 
   /** Okey snapshots are per player: each client only gets its own rack. */
   broadcastOkey() {
-    this.players.forEach((p) => { if (p.connected) this.io.to(p.socketId).emit('okey', this.okey.snapshot(p.id)); });
+    this.players.forEach((p) => { if (p.connected) this.push(p, 'okey', this.okey.snapshot(p.id)); });
   }
 
   broadcastMonopoly() {
-    this.io.to(this.channel).emit('monopoly', this.monopoly ? this.monopoly.snapshot() : null);
+    this.broadcast('monopoly', this.monopoly ? this.monopoly.snapshot() : null);
   }
 
   /** Poker snapshots are per player (hole cards and your own bankroll stats are private). */
   broadcastPoker() {
     this.players.forEach((p) => {
-      if (p.connected) this.io.to(p.socketId).emit('poker', this.pokerView(p.id));
+      if (p.connected) this.push(p, 'poker', this.pokerView(p.id));
     });
     // The chalkboard only changes when a hand ends, someone rebuys or sits: send it with the room data.
     if (JSON.stringify(this.scoreboard().rows) !== this.boardKey) this.broadcastRoom();

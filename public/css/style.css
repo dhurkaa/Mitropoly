@@ -408,6 +408,9 @@ kbd { background: rgba(255,255,255,.1); border: 1px solid var(--line); border-bo
 .vol { display: grid; grid-template-columns: 1fr 160px 44px; align-items: center; gap: 10px; font-size: 13px; }
 .vol input { accent-color: var(--gold); width: 100%; }
 .vol b { text-align: right; font-weight: 600; color: var(--muted); }
+.gfx-row { grid-template-columns: 1fr 214px; }
+.gfx-row select { background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; outline: none; }
+.gfx-row option { background: #1b1b22; }
 .check-row { display: flex; gap: 8px; align-items: center; font-size: 13px; margin-top: 12px; cursor: pointer; }
 .drink-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 10px; }
 .drink-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px 6px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255,255,255,.05); cursor: pointer; transition: transform .12s, background .15s, border-color .15s; }

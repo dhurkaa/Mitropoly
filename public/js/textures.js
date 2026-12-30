@@ -6,14 +6,44 @@ let seed = 1337;
 export const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 const FONT = '"Segoe UI", system-ui, sans-serif';
 
+/** Phones: no texture larger than this (the picture is painted at full size, then scaled down). */
+let maxSize = Infinity;
+export function setTextureCap(n) { maxSize = n; }
+export function capCanvas(c, max = maxSize) {
+  const k = Math.min(1, max / Math.max(c.width, c.height));
+  if (k >= 1) return c;
+  const s = document.createElement('canvas');
+  s.width = Math.round(c.width * k); s.height = Math.round(c.height * k);
+  const g = s.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(c, 0, 0, s.width, s.height);
+  c.width = c.height = 0; // give the big one's memory back now
+  return s;
+}
+
 export function canvasTex(w, h, draw, { repeat, srgb = true, aniso = 8 } = {}) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   draw(c.getContext('2d'), w, h, c);
-  const t = new THREE.CanvasTexture(c);
+  const t = new THREE.CanvasTexture(capCanvas(c));
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
-  t.anisotropy = aniso;
+  t.anisotropy = maxSize < 2048 ? Math.min(2, aniso) : aniso;
+  return t;
+}
+
+/**
+ * A texture that knows what it shows (materials.js turns it into normal and roughness maps).
+ * The picture is painted once per key; every further use shares it, only the repeat differs.
+ */
+const painted = new Map();
+function material(kind, key, w, h, draw, repeat) {
+  const id = `${kind}|${key}`;
+  if (!painted.has(id)) painted.set(id, canvasTex(w, h, draw, { repeat }));
+  const t = painted.get(id).clone();
+  t.repeat.set(repeat[0], repeat[1]);
+  t.userData = { kind };
+  t.needsUpdate = true;
   return t;
 }
 
@@ -47,16 +77,16 @@ export const woodFloor = () => canvasTex(1024, 1024, (g, W, H) => {
   }
 }, { repeat: [7, 5] });
 
-export const plankFloor = () => canvasTex(512, 512, (g, W, H) => {
+export const plankFloor = () => material('plank', '', 512, 512, (g, W, H) => {
   for (let i = 0; i < 8; i++) {
     const s = 0.8 + rand() * 0.3;
     grain(g, 0, (i * H) / 8, W, H / 8, `rgb(${Math.floor(140 * s)},${Math.floor(92 * s)},${Math.floor(55 * s)})`, 60);
     g.fillStyle = 'rgba(0,0,0,0.4)'; g.fillRect(0, (i * H) / 8, W, 2);
     g.fillRect((i * 151) % W, (i * H) / 8, 2, H / 8);
   }
-}, { repeat: [4, 4] });
+}, [4, 4]);
 
-export const darkWood = (rep = [1, 1]) => canvasTex(512, 512, (g, W, H) => {
+export const darkWood = (rep = [1, 1]) => material('wood', '', 512, 512, (g, W, H) => {
   grain(g, 0, 0, W, H, '#3b2416', 120);
   for (let i = 0; i < 40; i++) {
     g.strokeStyle = `rgba(20,10,4,${0.15 + rand() * 0.2})`;
@@ -64,9 +94,9 @@ export const darkWood = (rep = [1, 1]) => canvasTex(512, 512, (g, W, H) => {
     const y = rand() * H;
     g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(W / 3, y + rand() * 20 - 10, (2 * W) / 3, y + rand() * 20 - 10, W, y); g.stroke();
   }
-}, { repeat: rep });
+}, rep);
 
-export const wallpaper = () => canvasTex(256, 256, (g, W, H) => {
+export const wallpaper = () => material('wallpaper', '', 256, 256, (g, W, H) => {
   g.fillStyle = '#2f4a3e'; g.fillRect(0, 0, W, H);
   g.fillStyle = 'rgba(255,255,255,0.05)';
   for (let x = 0; x < W; x += 32) g.fillRect(x, 0, 2, H);
@@ -82,9 +112,9 @@ export const wallpaper = () => canvasTex(256, 256, (g, W, H) => {
     g.restore();
   };
   motif(64, 64); motif(192, 192); motif(192, 64 - 64 + 0); motif(64, 192 + 64 - 64 - 128 + 128);
-}, { repeat: [10, 2] });
+}, [10, 2]);
 
-export const brick = () => canvasTex(512, 512, (g, W, H) => {
+export const brick = () => material('brick', '', 512, 512, (g, W, H) => {
   g.fillStyle = '#4a2a20'; g.fillRect(0, 0, W, H);
   const bh = 32, bw = 96;
   for (let r = 0; r < H / bh; r++) {
@@ -95,15 +125,15 @@ export const brick = () => canvasTex(512, 512, (g, W, H) => {
       g.fillRect(x + 3, r * bh + 3, bw - 6, bh - 6);
     }
   }
-}, { repeat: [2, 2] });
+}, [2, 2]);
 
-export const fabric = (color, rep = [3, 3]) => canvasTex(128, 128, (g, W, H) => {
+export const fabric = (color, rep = [3, 3]) => material('fabric', color, 128, 128, (g, W, H) => {
   g.fillStyle = color; g.fillRect(0, 0, W, H);
   for (let y = 0; y < H; y += 2) { g.fillStyle = `rgba(0,0,0,${0.04 + rand() * 0.05})`; g.fillRect(0, y, W, 1); }
   for (let x = 0; x < W; x += 2) { g.fillStyle = `rgba(255,255,255,${rand() * 0.04})`; g.fillRect(x, 0, 1, H); }
-}, { repeat: rep });
+}, rep);
 
-export const marble = () => canvasTex(512, 512, (g, W, H) => {
+export const marble = () => material('marble', '', 512, 512, (g, W, H) => {
   g.fillStyle = '#1d1d22'; g.fillRect(0, 0, W, H);
   for (let i = 0; i < 26; i++) {
     g.strokeStyle = `rgba(220,220,230,${0.05 + rand() * 0.15})`; g.lineWidth = 0.5 + rand() * 2;
@@ -111,7 +141,7 @@ export const marble = () => canvasTex(512, 512, (g, W, H) => {
     while (y < H) { x += rand() * 40 - 20; y += 20 + rand() * 30; g.lineTo(x, y); }
     g.stroke();
   }
-}, { repeat: [3, 1] });
+}, [3, 1]);
 
 export const felt = (color, logo, sub) => canvasTex(1024, 640, (g, W, H) => {
   const grad = g.createRadialGradient(W / 2, H / 2, 40, W / 2, H / 2, W * 0.6);
@@ -128,10 +158,10 @@ export const felt = (color, logo, sub) => canvasTex(1024, 640, (g, W, H) => {
   }
 });
 
-export const leather = (color) => canvasTex(256, 256, (g, W, H) => {
+export const leather = (color) => material('leather', color, 256, 256, (g, W, H) => {
   g.fillStyle = color; g.fillRect(0, 0, W, H);
   for (let i = 0; i < 3000; i++) { g.fillStyle = `rgba(0,0,0,${rand() * 0.12})`; g.beginPath(); g.arc(rand() * W, rand() * H, rand() * 2, 0, Math.PI * 2); g.fill(); }
-}, { repeat: [6, 1] });
+}, [6, 1]);
 
 /** Emissive neon sign text. */
 export const neon = (text, color, sub) => canvasTex(1024, 256, (g, W, H) => {

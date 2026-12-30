@@ -1,4 +1,13 @@
 import { World } from './world.js';
+import { LEVELS } from './perf.js';
+import { surfacesOn } from './materials.js';
+import { setDetail } from './geo.js';
+import { prefs, setPref, onPref, isMobile, isTablet, isPhone, tip, haptic, onCellular, touchDevice, isIOS, isInstalled } from './device.js';
+import * as shell from './appShell.js';
+import { TouchControls } from './touch.js';
+import { MobileHud } from './mobileHud.js';
+import { Overview } from './overlay.js';
+import { patch } from './diff.js';
 import { AvatarStage } from './preview.js';
 import { Hud } from './hud.js';
 import { PokerHud } from './pokerHud.js';
@@ -73,6 +82,8 @@ const app = {
 };
 
 // ======================= MENU =======================
+// Phones: fewer polygons from the start (the menu's character and the room share their shapes).
+if (isMobile() && touchDevice()) setDetail(isPhone() ? 0.8 : 1);
 const stage = new AvatarStage($('#preview'));
 const refreshStage = () => stage.set(app.profile.avatar, app.profile.image);
 refreshStage();
@@ -90,7 +101,7 @@ const requireName = () => {
 };
 const joinPayload = (extra = {}) => ({
   ...extra, clientId: app.session.clientId, secret: app.session.secret,
-  name: app.profile.name.trim() || 'Player', avatar: app.profile.avatar, image: app.profile.image,
+  diffs: isMobile(), name: app.profile.name.trim() || 'Player', avatar: app.profile.avatar, image: app.profile.image,
 });
 
 $('#btn-create').onclick = () => { sfx.unlockAudio(); if (requireName()) openHostSetup(); };
@@ -192,11 +203,14 @@ function enterRoom(res) {
 
   $('#menu').classList.add('hidden');
   $('#hud').classList.remove('hidden');
+  document.documentElement.classList.add('in-room');
   stage.stop();
+  app.lines.lazy = isMobile();
 
   app.world = new World($('#scene'), {
     board: res.board,
     low: LOW,
+    mobile: isMobile() && touchDevice() || new URLSearchParams(location.search).has('phonegfx') ? { tablet: isTablet() } : null,
     onHover: (i, x, y) => app.hud && app.hud.hover(i, x, y),
     onLocalMove: (t) => app.socket.volatile.emit('move', t),
     onPrompt: (html) => { const el = $('#sit-prompt'); el.innerHTML = html || ''; el.classList.toggle('hidden', !html); },
@@ -206,7 +220,8 @@ function enterRoom(res) {
     board: res.board, me: app.session.clientId, act, emit, onEditCharacter: openCharacterEditor, onLeave: leave, onSitAny: sitAny,
     onGift: (id) => openGift(id, true), onDarts: () => openDartsPanel(), onHouseRules: () => openHouseRules(),
   });
-  app.okey = new OkeyHud({ me: app.session.clientId, emit, toast, onRack: (rows) => app.world.okey.setMyRack(rows), onStand: () => stand() });
+  app.okey = new OkeyHud({ me: app.session.clientId, emit, toast, onRack: (rows) => app.world.okey.setMyRack(rows), onStand: () => stand(),
+    onSetup: () => app.mobile.openPanel('okey'), onConfirm: (title, html, yes) => app.hud.confirm(title, html, yes, { ok: 'Finish', kind: 'primary' }) });
   app.hud.onModal = (open) => { app.world.inputBlocked = open; if (open) app.world.unlock(); };
   app.poker = new PokerHud({
     me: app.session.clientId, currency: res.board.currency, emit, toast,
@@ -219,8 +234,9 @@ function enterRoom(res) {
   app.world.onDartThrow = (data) => {
     app.socket.emit('darts', { type: 'throw', data }, (r) => { if (!r.ok) toast(`⚠️ ${esc(r.error)}`, 'err'); });
   };
-  app.world.onDartsTurn = () => { sfx.play('turn'); toast('🎯 Your throw! Step up to the line (<kbd>E</kbd>).', 'good'); };
+  app.world.onDartsTurn = () => { sfx.play('turn'); haptic('turn'); if (!app.world.stance) toast(tip('🎯 Your throw! Step up to the line (<kbd>E</kbd>).', '🎯 Your throw! Tap the darts line.'), 'good'); };
   app.voice = new Voice({ socket: app.socket, world: app.world, myId: app.session.clientId, onState: renderVoiceButton });
+  setupMobile();
   // Every frame the listener follows your head; voices follow their speakers.
   app.world.onFrame = () => { audio.update(app.world.listenerPose()); app.voice.update(); flushHud(); renderDartMeter(); };
   setInterval(() => { renderDartsHud(); }, 500);
@@ -239,7 +255,135 @@ function enterRoom(res) {
   uploadVoiceLines();
   app.world.start();
   setInterval(() => app.hud.setSpeaking(app.voice.speakingIds()), 400);
-  setTimeout(() => toast('👋 Walk up to a table and press <kbd>E</kbd> to sit. Press <kbd>1</kbd>–<kbd>6</kbd> for emotes.'), 800);
+  setTimeout(() => toast(tip('👋 Walk up to a table and press <kbd>E</kbd> to sit. Press <kbd>1</kbd>–<kbd>6</kbd> for emotes.', '👋 Tap a chair to walk there and sit down.')), isMobile() ? 2500 : 800);
+}
+
+// ======================= PHONES =======================
+/** Touch controls, the phone HUD, "tap to start", and what happens when the app goes to the background. */
+function setupMobile() {
+  app.overview = new Overview(app);
+  const useHit = (h) => {
+    const w = app.world;
+    if (h.type === 'player') {
+      if (h.dist <= 2.2 || myTable()) { openGift(h.id); return; }
+      if (h.dist < 6) w.walkTo(h.x, h.z, () => openGift(h.id), { reach: 1.4 });
+      return;
+    }
+    if (h.dist > 4.6) { toast('👣 A bit closer, then tap it.'); return; }
+    haptic('tap');
+    const act = {
+      seat: () => sitAt(h.table, h.seat),
+      bar: () => (myDrink() ? openShop('bar') : openDrinkMenu()),
+      machine: () => openShop('machine'),
+      darts: () => dartsKey(),
+    }[h.type];
+    const there = h.type === 'seat' ? h.dist < 1.2 : h.dist < 0.4;
+    if (there || !w.walkTo(h.x, h.z, act)) act();
+  };
+  app.mobile = new MobileHud({
+    app, overview: app.overview, emote, closeFloat, menu: openMenu, useNearby,
+    voice: () => toggleVoice(), talk: (on) => app.voice.toggleMute(!on),
+    drink: (op) => drink(op), smoke: (op) => emit('smoke', { op }),
+    giveNearby: () => { const id = app.world.lookTarget(3); if (id) openGift(id); else toast('🤝 Tap somebody to give them a cigarette.'); },
+    stepBack: () => app.world.setStance(false), steady: () => app.world.steady(),
+    chat: (text) => emit('chat', text),
+    drinkEmoji: () => { const d = myDrink(); return d ? DRINKS[d.type].emoji : null; },
+    smoking: () => amSmoking(),
+  });
+  app.hud.onChatLine = (m) => app.mobile.addChat(m.sys ? '' : m.name, m.text);
+  app.touch = new TouchControls(app.world, {
+    use: useHit,
+    hold: (space, x, y) => app.hud.hover(space, x, y),
+    holdEnd: () => app.hud.hover(-1),
+    doubleTap: () => toggleView(),
+    seatedTap: (x, y) => {
+      if (myTable() !== 'okey') return false;
+      const O = app.world.okey;
+      const me = O.mySeat;
+      const near = (v, r) => { const p = v && app.world.onScreen(v); return p && Math.hypot(p.x - x, p.y - y) < r; };
+      const spot = (k) => O.root.localToWorld(O.discardSpot(k));
+      if (near(O.pileWorld(), 60)) return app.okey.tableTap('pile');
+      const left = [1, 2, 3].map((k) => (me - k + 4) % 4).find((k) => app.okey.state.round && app.okey.state.round.active.includes(k));
+      if (left !== undefined && near(spot(left), 44)) return app.okey.tableTap('left');
+      if (me >= 0 && near(spot(me), 44)) return app.okey.tableTap('discard');
+      return false;
+    },
+    topSwipe: () => app.overview.show(),
+    anyTouch: () => app.mobile.anyTouch(),
+  });
+  app.world.quality.onThermal = () => toast('❄️ Lowered graphics to keep your phone cool');
+  $('#darts-hud').addEventListener('click', () => { if (isMobile()) $('#darts-hud').classList.toggle('full'); });
+  app.checkRotate = shell.watchOrientation();
+  if (isMobile()) shell.tapToStart({ ready: () => app.world.ready, onStart: () => { sfx.unlockAudio(); audio.unlock(); } });
+  shell.watchVisibility({
+    onHide: () => { if (isMobile() && !(app.voice && app.voice.enabled)) audio.pause(); },
+    onShow: (away) => { audio.resume(); if (away > 4000) checkConnection(); },
+  });
+}
+
+/** Back from the background: a phone may have quietly dropped the connection. Ask, and reconnect if nobody answers. */
+function checkConnection() {
+  const s = app.socket;
+  if (!s.connected) { s.connect(); return; }
+  const timer = setTimeout(() => { s.disconnect(); s.connect(); }, 2500);
+  s.emit('hello', null, () => clearTimeout(timer));
+}
+
+/** ☰ on phones: everything that isn't needed all the time. */
+function openMenu() {
+  const table = myTable();
+  const w = app.wallet || {};
+  const cigs = (w.cigarettes || 0) + (w.packs || 0) * 20;
+  const V = app.voice;
+  const item = (id, icon, label, cls = '') => `<button class="mm-item ${cls}" data-m="${id}"><span>${icon}</span>${label}</button>`;
+  const f = openFloat('menu', `
+    <div class="mm-head"><div><b>${esc(app.room.settings.lobbyName)}</b><span class="muted">Code <b class="code">${app.code}</b>${w.maka !== undefined && w.maka !== null ? ` · 👛 ${Number(w.maka).toLocaleString('en-US')} · 🚬 ${cigs}` : ''}</span></div><button class="btn primary" data-m="invite">Invite</button></div>
+    <div class="mm-grid">
+      ${table ? item('stand', '🚶', 'Stand up') : ''}
+      ${table === 'poker' ? item('panel-poker', '♠', 'Poker table') : table === 'okey' ? item('panel-okey', '🀄', 'Okey table') : table === 'monopoly' && app.hud.game ? item('panel-monopoly', '🎲', 'Monopoly players') : ''}
+      ${table ? item('view', '🗺️', app.world.tableView ? 'Seat view' : 'View from above') : ''}
+      ${item('panel-lobby', '👥', 'Players & tables')}
+      ${item('voice', V.enabled ? '🔇' : '🎤', V.enabled ? 'Leave voice' : 'Join voice')}
+      ${!amSmoking() ? item('light', '🚬', 'Light up') : ''}
+      ${table ? '' : item('character', '🎨', 'Character')}
+      ${item('panel-log', '📜', 'Chat & log')}
+      ${table === 'monopoly' ? item('cam', '🎥', `Dice camera ${app.world.autoCam ? 'on' : 'off'}`) : ''}
+      ${item('settings', '⚙️', 'Settings')}
+      ${item('help', '❔', 'Help')}
+      ${item('leave', '🚪', 'Leave', 'danger')}
+    </div>`);
+  const go = {
+    invite: async () => {
+      const url = `${location.origin}/?room=${app.code}`;
+      try { if (navigator.share) await navigator.share({ title: 'MITROPOLY', text: `Join my game night, code ${app.code}`, url }); else { await navigator.clipboard.writeText(url); toast('📋 Invite link copied'); } } catch { /* closed the share sheet */ }
+    },
+    stand: () => stand(), view: () => toggleView(), light: () => smokeKey(), character: () => openCharacterEditor(),
+    voice: () => (V.enabled ? V.disable() : toggleVoice()),
+    cam: () => $('#btn-cam').click(), settings: () => openSettings(), help: () => app.hud.showHelp(), leave: () => $('#btn-leave').click(),
+  };
+  f.el.querySelectorAll('[data-m]').forEach((b) => {
+    b.onclick = () => {
+      const m = b.dataset.m;
+      closeFloat();
+      if (m.startsWith('panel-')) app.mobile.openPanel(m.slice(6)); else go[m]();
+    };
+  });
+}
+
+/** The nearest thing you can use (E on a keyboard, the round button on a phone). */
+function useNearby() {
+  const w = app.world;
+  if (w.nearSeat) sitAt(w.nearSeat.table, w.nearSeat.seat);
+  else if (w.nearBar) openDrinkMenu();
+  else if (w.nearMachine) openShop('machine');
+  else if (w.nearOche || w.stance) dartsKey();
+  else return false;
+  return true;
+}
+function dartsKey() {
+  const g = dartsGame();
+  if (g && g.state === 'playing' && g.turn === app.session.clientId) app.world.setStance(true);
+  else openDartsPanel();
 }
 
 function myTable() {
@@ -272,7 +416,11 @@ function onRoom(room) {
   renderWallet();
   app.voice.reconcile(room.players);
   if (myTable() !== 'poker') setPeek(false);
-  if (myTable() === 'poker' && tableBefore !== 'poker') askForVoiceLines();
+  if (myTable() === 'poker' && tableBefore !== 'poker') {
+    app.lines.warm(room.players.filter((p) => p.table === 'poker').map((p) => p.id));
+    if (!isMobile()) askForVoiceLines(); // phones: in Settings, so nothing pops up over the table
+  }
+  if (myTable() === 'okey' && tableBefore !== 'okey' && isMobile()) app.world.me.pitch = -0.78; // the table above the rack
 }
 
 function onMonopoly(state) {
@@ -335,7 +483,7 @@ function setPeek(on) {
 function drink(op, type) {
   app.socket.emit('drink', { op, type }, (res) => {
     if (!res.ok) { toast(`⚠️ ${esc(res.error)}`, 'err'); return; }
-    if (op === 'get') toast(`${DRINKS[type].emoji} Cheers! <kbd>G</kbd> to sip · <kbd>X</kbd> to put it down`, 'good');
+    if (op === 'get') toast(`${DRINKS[type].emoji} Cheers! ${tip('<kbd>G</kbd> to sip · <kbd>X</kbd> to put it down', 'Tap it to sip, hold it to put it down')}`, 'good');
   });
 }
 function myDrink() {
@@ -344,12 +492,12 @@ function myDrink() {
 }
 
 function openDrinkMenu() {
-  if (myDrink()) { openShop('bar'); toast('One drink at a time (<kbd>X</kbd> puts yours down). The bartender sells cigarettes too.'); return; }
+  if (myDrink()) { openShop('bar'); toast(tip('One drink at a time (<kbd>X</kbd> puts yours down). The bartender sells cigarettes too.', 'One drink at a time. The bartender sells cigarettes too.')); return; }
   openFloat('drinks', `
     <div class="fp-head"><h3>🍸 The bar</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
     <p class="muted small">Drinks are on the house. One at a time.</p>
     <div class="drink-grid">${Object.entries(DRINKS).map(([k, d]) => `<button class="drink-btn" data-drink="${k}"><span class="de">${d.emoji}</span><b>${d.name}</b><span class="muted small">${d.note}</span></button>`).join('')}</div>
-    <p class="muted small"><kbd>G</kbd> sip · <kbd>X</kbd> put it down or throw it away · take it to a table and it waits in front of your seat</p>
+    ${tip('<p class="muted small"><kbd>G</kbd> sip · <kbd>X</kbd> put it down or throw it away · take it to a table and it waits in front of your seat</p>', '')}
     <div class="shop-row"><div><b>🚬 Cigarettes</b><div class="muted small">Pack of 20 from the bartender</div></div><button class="btn" id="bar-cigs">${app.room.settings.cigPrice ?? 50} ${esc(app.board.currency)}</button></div>`);
   app.float.el.querySelectorAll('[data-drink]').forEach((b) => { b.onclick = () => { closeFloat(); drink('get', b.dataset.drink); }; });
   $('#bar-cigs', app.float.el).onclick = () => openShop('bar');
@@ -433,11 +581,11 @@ function openShop(where) {
     <div class="fp-head"><h3>🚬 ${where === 'bar' ? 'From the bartender' : 'Cigarette machine'}</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
     <div class="shop-row"><div><b>Pack of 20</b><div class="muted small">MAKA Filters · a lighter comes free</div></div><button class="btn primary" id="shop-buy">${price} ${esc(app.board.currency)}</button></div>
     <p class="muted small">You have 👛 ${w.maka ?? '…'} ${esc(app.board.currency)} · 🚬 ${(w.cigarettes || 0) + (w.packs || 0) * 20}. Paid from your saved bankroll.</p>
-    <p class="muted small"><kbd>C</kbd> light up / take a drag · <kbd>C</kbd><kbd>C</kbd> put it out · <kbd>F</kbd> offer one to the player you're looking at</p>`);
+    <p class="muted small keys"><kbd>C</kbd> light up / take a drag · <kbd>C</kbd><kbd>C</kbd> put it out · <kbd>F</kbd> offer one to the player you're looking at</p>`);
   $('#shop-buy', f.el).onclick = () => {
     app.socket.emit('cigs', null, (res) => {
       if (!res.ok) { toast(`⚠️ ${esc(res.error)}`, 'err'); return; }
-      toast(`🚬 A fresh pack of 20 (−${res.price} ${esc(app.board.currency)}). Press <kbd>C</kbd> to light up.`, 'good');
+      toast(`🚬 A fresh pack of 20 (−${res.price} ${esc(app.board.currency)}). ${tip('Press <kbd>C</kbd> to light up.', 'Light up from the ☰ menu.')}`, 'good');
       closeFloat();
     });
   };
@@ -476,6 +624,7 @@ function giftKey() {
 /** Someone offers you something: a small card with Accept / No thanks (hidden with "Show smoking" off). */
 function onGiftOffer({ id, name, kind }) {
   if (!showSmoking()) return; // they'll see it run out
+  haptic('gift');
   const box = document.createElement('div');
   box.className = 'gift-card';
   box.innerHTML = `<div>🚬 <b>${esc(name)}</b> offers you ${GIFT_LABEL[kind] || 'something'}</div>
@@ -509,6 +658,7 @@ function onDarts(state) {
   fresh.forEach((ev) => {
     if (ev.t === 'dart' && ev.id === app.session.clientId) {
       const d = ev.dart;
+      if (d.bust) setTimeout(() => haptic('bust'), (d.flight || 0.4) * 1000);
       setTimeout(() => toast(d.where === 'board' ? `🎯 <b>${d.label === 'MISS' ? 'Off the scoring area' : d.label}</b>${d.score ? ` · ${d.score}` : ''}${d.bust ? ' · <b>BUST</b>' : ''}` : d.where === 'wall' ? '🎯 Into the wall!' : '🎯 On the floor…', d.bust ? 'err' : ''), (d.flight || 0.4) * 1000);
     }
   });
@@ -533,6 +683,7 @@ function renderDartsHud() {
   el.innerHTML = `
     <div class="dh-head"><b>🎯 ${g.mode === '501' ? `501${g.doubleOut ? ' · double out' : ''}` : 'Around the Clock'}</b>${g.fee ? `<span class="muted small"> · pot ${g.pot}</span>` : ''}</div>
     ${g.state === 'lobby' ? `<div class="muted small">${g.players.length} waiting · ${g.creator === app.session.clientId ? 'you start it (E at the line)' : 'the creator starts it'}</div>` : ''}
+    ${g.state === 'playing' && cur ? `<div class="dh-need">${g.mode === '501' ? cur.score : cur.target > 20 ? 'Bull' : cur.target}</div>` : ''}
     ${g.state === 'playing' ? `<div class="dh-turn ${mine ? 'mine' : ''}">${mine ? '<b>Your throw</b>' : `<b>${esc(cur ? cur.name : '')}</b> to throw`} <span class="darts-left">${'<i class="dart-ico"></i>'.repeat(Math.max(0, left))}${'<i class="dart-ico used"></i>'.repeat(3 - Math.max(0, left))}</span></div>
       <div class="dh-darts">${g.darts.map((d) => `<span class="${d.bust ? 'bad' : ''}">${d.label}</span>`).join(' ') || '&nbsp;'}</div>` : ''}
     ${g.state === 'over' ? `<div>🏆 <b>${esc((g.players.find((p) => p.id === g.winner) || {}).name || '')}</b> wins!</div>` : ''}
@@ -567,7 +718,7 @@ function renderDartsPanel() {
       ${joined && g.state === 'lobby' && g.creator === me ? `<button class="btn primary" id="dg-start">▶ Start (${g.players.length} player${g.players.length === 1 ? '' : 's'})</button>` : ''}
       ${joined ? `<button class="btn ghost" id="dg-leave">Leave${g.state === 'playing' && g.fee ? ' (fee stays in the pot)' : ''}</button>` : ''}
     </div>
-    <p class="muted small">Throwing: stand at the line, aim with the mouse, hold <kbd>left</kbd> to wind up and release to throw. Power sets how high it lands. Hold <kbd>right</kbd> to steady your hand for a moment.</p>`;
+    <p class="muted small">Throwing: stand at the line, ${tip('aim with the mouse, hold <kbd>left</kbd> to wind up and release to throw. Power sets how high it lands. Hold <kbd>right</kbd> to steady your hand for a moment.', 'drag to aim, pull down and flick up to throw. The flick speed is the power: harder lands higher. 🫁 steadies your hand. Settings has an easier way to throw.')}</p>`;
   const b = (id, fn) => { const x = $(id, body); if (x) x.onclick = fn; };
   b('#dg-join', () => dartsAct('join'));
   b('#dg-start', () => dartsAct('start', null, () => { closeFloat(); if (app.world.nearOche || Math.hypot(app.world.me.x - 12.5, app.world.me.z + 0.8) < 4.5) app.world.setStance(true); }));
@@ -596,12 +747,16 @@ function renderDartMeter() {
   el.classList.toggle('hidden', !on);
   if (!on) return;
   const now = performance.now();
-  const p = w.powerAt(now);
+  const flick = isMobile() && !prefs.easyAim;
+  const shown = app.touch && app.touch.lastFlick && now - app.touch.lastFlick.at < 900 ? app.touch.lastFlick.power : null;
+  const p = shown ?? w.powerAt(now);
+  el.classList.toggle('flick', flick);
+  if (flick) $('.dm-arc path.v', el).style.strokeDashoffset = String(100 - (shown ?? 0) * 100);
   $('.dm-fill', el).style.height = `${p * 100}%`;
   el.classList.toggle('winding', w.aim.pull >= 0);
   const steady = now < w.aim.steadyUntil;
   const ready = now >= w.aim.steadyReady;
-  $('.dm-steady', el).textContent = steady ? '🫁 steady…' : ready ? '🫁 right mouse: steady' : '🫁 catching your breath';
+  $('.dm-steady', el).textContent = steady ? '🫁 steady…' : isMobile() ? (w.aim.drawn ? 'Flick up!' : prefs.easyAim ? 'Hold, then let go' : 'Pull down, flick up') : ready ? '🫁 right mouse: steady' : '🫁 catching your breath';
 }
 
 // ======================= OKEY =======================
@@ -712,6 +867,49 @@ function openScoreboard() {
 }
 
 // ======================= SETTINGS =======================
+/** Controls and, on phones, the HUD and battery settings (device.js keeps them). */
+function deviceSettingsHtml() {
+  const sel = (key, label, options) => `<label class="vol gfx-row"><span>${label}</span><select data-pref="${key}">${options.map(([v, l]) => `<option value="${v}" ${String(prefs[key]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
+  const check = (key, label) => `<label class="check-row"><input type="checkbox" data-pref="${key}" ${prefs[key] ? 'checked' : ''}> ${label}</label>`;
+  const range = (key, label, min, max, step) => `<label class="vol"><span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" data-pref="${key}" value="${prefs[key]}"><b>${Math.round(prefs[key] * 100)}%</b></label>`;
+  const M = isMobile();
+  return `<h4>Controls</h4><div class="vol-grid">
+      ${sel('controls', 'Controls', [['auto', 'Automatic'], ['desktop', 'Desktop (mouse & keyboard)'], ['mobile', 'Mobile (touch)']])}
+      ${M ? `${range('look', 'Look sensitivity', 0.4, 2.2, 0.05)}
+      ${sel('hudSize', 'Button size', [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']])}
+      ${range('hudOpacity', 'Button opacity', 0.4, 1, 0.05)}
+      ${sel('fpsCap', 'Frame rate', [[0, `Automatic (${isTablet() ? 60 : 30})`], [30, '30 per second'], [60, '60 per second']])}` : ''}
+    </div>
+    ${M ? `${check('saver', 'Battery saver (30 frames, half resolution)')}${check('lefty', 'Left-handed (joystick on the right)')}${isIOS() ? '' : check('haptics', 'Vibrate')}${check('easyAim', 'Darts: easy aim (hold to fill the meter, let go to throw)')}` : ''}
+    ${check('faceUp', 'Poker: my cards always face up (only I see them)')}${check('ptt', M ? 'Hold the microphone button to talk' : 'Hold M to talk')}${check('voiceTable', 'Voice: my table only')}`;
+}
+function bindDeviceSettings(root) {
+  root.querySelectorAll('[data-pref]').forEach((el) => {
+    const key = el.dataset.pref;
+    const read = () => (el.type === 'checkbox' ? el.checked : el.type === 'range' || key === 'fpsCap' ? Number(el.value) : el.value);
+    el[el.type === 'range' ? 'oninput' : 'onchange'] = () => { setPref(key, read()); if (el.type === 'range') el.nextElementSibling.textContent = `${Math.round(prefs[key] * 100)}%`; };
+  });
+}
+onPref((key) => {
+  if (!app.world) return;
+  if (key === 'saver') app.world.quality.setScale(app.world.quality.scale);
+  if (key === 'faceUp') app.poker.render();
+  if (key === 'voiceTable' && app.voice.enabled) { app.voice.announce(); app.voice.reconcile(app.room.players); }
+  if (key === 'ptt' && app.voice.enabled) app.voice.toggleMute(prefs.ptt);
+  if (key === 'controls') {
+    // Everything redraws in the new layout; phone graphics start with the next visit to a room.
+    app.world.unlock();
+    app.world.stopRoute();
+    app.touch.reset();
+    app.mobile.actKey = null;
+    app.poker.mobileHtml = null;
+    app.hud.actionsHtml = null;
+    app.poker.render(); app.okey.render(); app.hud.setRoom(app.room);
+    if (app.checkRotate) app.checkRotate();
+    closeFloat();
+  }
+});
+
 function openSettings() {
   const f = openFloat('settings', `
     <div class="fp-head"><h3>⚙️ Settings</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
@@ -719,6 +917,10 @@ function openSettings() {
     <div class="vol-grid">${VOLUMES.map(([k, label]) => `
       <label class="vol"><span>${label}</span><input type="range" min="0" max="1" step="0.05" data-vol="${k}" value="${app.volumes[k]}"><b>${Math.round(app.volumes[k] * 100)}%</b></label>`).join('')}
     </div>
+    ${deviceSettingsHtml()}
+    <h4>Graphics</h4>
+    <label class="vol gfx-row"><span>Quality</span><select id="set-gfx">${[['auto', 'Auto (keeps it smooth)'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra (strong graphics cards)']].filter(([k]) => k === 'auto' || app.world.quality.levels[k]).map(([k, l]) => `<option value="${k}" ${app.world.quality.mode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <div class="muted small" id="gfx-now"></div>
     <label class="check-row"><input type="checkbox" id="set-ann" ${announcerEnabled() ? 'checked' : ''}> Poker announcer reads out actions for lines nobody recorded</label>
     <label class="check-row"><input type="checkbox" id="set-smoke" ${showSmoking() ? 'checked' : ''}> Show smoking (cigarettes, smoke and offers; only on your screen)</label>
     <h4>🎙️ My poker voice lines</h4>
@@ -732,6 +934,18 @@ function openSettings() {
       localStorage.setItem(VOLUME_KEY, JSON.stringify(app.volumes));
     };
   });
+  bindDeviceSettings(f.el);
+  const gfxNow = () => {
+    const Q = app.world.quality;
+    if (Q.mobile) {
+      $('#gfx-now', f.el).textContent = `Now: ${Q.levels[Q.level].label}, ${Math.round((Q.ratio() / (window.devicePixelRatio || 1)) * 100)}% resolution. It adjusts itself to stay smooth and cool.`;
+      return;
+    }
+    const what = { low: 'no shadows or effects, fastest', medium: 'shadows, ambient occlusion, light in the air, glow', high: '+ soft shadows, moonlight, floor reflections', ultra: '+ sharper everything' };
+    $('#gfx-now', f.el).textContent = `${Q.mode === 'auto' ? `Now: ${LEVELS[Q.level].label}. ` : ''}${LEVELS[Q.level].label}: ${what[Q.level]}.${Q.level !== 'low' && !surfacesOn() ? ' Reload the page to get the detailed surfaces too.' : ''}`;
+  };
+  gfxNow();
+  $('#set-gfx', f.el).onchange = (e) => { app.world.quality.setMode(e.target.value); gfxNow(); };
   $('#set-ann', f.el).onchange = (e) => setAnnouncer(e.target.checked);
   $('#set-smoke', f.el).onchange = (e) => { localStorage.setItem(SMOKING_KEY, e.target.checked ? 'on' : 'off'); app.world.setShowSmoking(e.target.checked); };
   const rec = mountRecorder($('.fp-rec', f.el), { onChange: sendVoiceLine });
@@ -739,9 +953,15 @@ function openSettings() {
 }
 
 const S = app.socket;
-S.on('room', onRoom);
-S.on('monopoly', onMonopoly);
-S.on('poker', onPoker);
+/** Table states come whole, or (phones) as patches against the last one: "poker~". */
+const states = {};
+function onState(name, handler) {
+  S.on(name, (s) => { states[name] = s; handler(s); });
+  S.on(`${name}~`, (p) => { if (states[name]) { states[name] = patch(states[name], p); handler(states[name]); } });
+}
+onState('room', onRoom);
+onState('monopoly', onMonopoly);
+onState('poker', onPoker);
 S.on('move', (t) => app.world && app.world.applyMove(t.id, t));
 S.on('emote', ({ id, name }) => app.world && app.world.playEmote(id, name));
 S.on('images', (list) => list.forEach(({ id, image }) => { app.images.set(id, image); app.world && app.world.setImage(id, image); }));
@@ -753,8 +973,8 @@ S.on('chatHistory', (list) => {
 });
 S.on('playerLeft', ({ id }) => app.world && app.world.removePlayer(id));
 S.on('drinkFx', (fx) => app.world && app.world.drinkFx(fx));
-S.on('darts', onDarts);
-S.on('okey', onOkey);
+onState('darts', onDarts);
+onState('okey', onOkey);
 S.on('wallet', (w) => { app.wallet = w; if (app.hud) renderWallet(); });
 S.on('smokeFx', (fx) => {
   if (!app.world) return;
@@ -785,7 +1005,7 @@ S.on('connect', () => {
   if (!app.code) return;
   S.emit('join', joinPayload({ code: app.code }), (res) => {
     if (!res.ok) { toast(`⚠️ ${esc(res.error)}`, 'err'); return; }
-    if (app.voice && app.voice.enabled) S.emit('voice', true);
+    if (app.voice && app.voice.enabled) app.voice.announce();
     uploadVoiceLines();
   });
 });
@@ -819,12 +1039,20 @@ function toggleView() {
   $('#btn-view').classList.toggle('on', app.world.toggleTableView());
 }
 
-async function toggleVoice() {
+async function toggleVoice(sure = false) {
   const v = app.voice;
+  if (!v.enabled && isMobile() && !sure && !sessionStorage.getItem('mitropoly.voiceData')) {
+    const cell = onCellular();
+    if (cell || (cell === null && isPhone())) {
+      sessionStorage.setItem('mitropoly.voiceData', '1');
+      app.hud.confirm('🎙️ Join voice chat?', `${cell ? 'You are on mobile data.' : 'If you are on mobile data:'} Voice uses about 30 MB an hour for each person you talk with. “Voice: my table only” in Settings uses less.`, () => toggleVoice(true));
+      return;
+    }
+  }
   if (!v.enabled) {
     try {
       const r = await v.enable();
-      toast(r.listenOnly ? '🎧 No microphone access — you can listen but not talk.' : '🎙️ Voice on. Press M to mute.', r.listenOnly ? 'err' : '');
+      toast(r.listenOnly ? '🎧 No microphone access — you can listen but not talk.' : prefs.ptt ? tip('🎙️ Voice on. Hold M to talk.', '🎙️ Voice on. Hold the microphone to talk.') : tip('🎙️ Voice on. Press M to mute.', '🎙️ Voice on. Tap the microphone to mute.'), r.listenOnly ? 'err' : '');
     } catch (err) { toast(`⚠️ Voice failed: ${esc(err.message)}`, 'err'); }
   } else if (v.stream) v.toggleMute();
   else v.disable();
@@ -834,6 +1062,7 @@ function renderVoiceButton(s) {
   const b = $('#btn-voice');
   b.classList.toggle('on', s.enabled && !s.muted);
   b.classList.toggle('speaking', Boolean(s.speaking));
+  if (app.mobile) app.mobile.setVoice(s);
   b.textContent = !s.enabled ? '🎤 Join voice' : s.listenOnly ? '🎧 Listening' : s.muted ? '🔇 Muted' : '🎙️ Voice on';
 }
 
@@ -872,6 +1101,7 @@ function openCharacterEditor() {
 window.addEventListener('keydown', (e) => {
   if (!app.hud) return;
   const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+  if (e.key === 'Tab' && !typing && app.overview) { e.preventDefault(); if (!e.repeat) app.overview.show(); return; }
   if (e.key === 'Escape' && app.hud.modalKind) { app.hud.closeModal(); return; }
   if (e.key === 'Escape' && app.float) { closeFloat(); return; }
   if (typing || app.hud.modalKind) return;
@@ -890,25 +1120,19 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyF' && !e.repeat && !pokerTurn) { giftKey(); return; }
   if (e.code === 'KeyX' && !e.repeat && myDrink()) { drink('drop'); return; }
   if (e.key === 'Enter') { e.preventDefault(); app.world.unlock(); $('#chat-input').focus(); return; }
-  if (e.code === 'KeyM' && app.voice.enabled) { app.voice.toggleMute(); return; }
+  if (e.code === 'KeyM' && app.voice.enabled) { if (prefs.ptt) { if (!e.repeat) app.voice.toggleMute(false); } else app.voice.toggleMute(); return; }
   if (e.code === 'KeyV') { toggleView(); return; }
   const n = Number(e.key);
   if (n >= 1 && n <= EMOTE_KEYS.length) { emote(EMOTE_KEYS[n - 1]); return; }
   const table = myTable();
-  if (!table && e.code === 'KeyE' && app.world.nearSeat) { sitAt(app.world.nearSeat.table, app.world.nearSeat.seat); return; }
-  if (!table && e.code === 'KeyE' && app.world.nearBar) { openDrinkMenu(); return; }
-  if (!table && e.code === 'KeyE' && app.world.nearMachine) { openShop('machine'); return; }
-  if (!table && e.code === 'KeyE' && (app.world.nearOche || app.world.stance)) {
-    if (app.world.myDartsTurn() || (dartsGame() && dartsGame().state === 'playing' && dartsGame().turn === app.session.clientId)) app.world.setStance(true);
-    else if (dartsGame() && dartsGame().state === 'lobby' && dartsGame().creator === app.session.clientId && !app.float) openDartsPanel();
-    else openDartsPanel();
-    return;
-  }
+  if (!table && e.code === 'KeyE' && useNearby()) return;
   if (table && e.code === 'KeyQ') { stand(); return; }
   if (table === 'poker' && app.poker.hotkey(e.code)) return;
   if (table === 'monopoly') app.hud.hotkey(e.code);
 });
 window.addEventListener('keyup', (e) => {
+  if (e.key === 'Tab' && app.overview) app.overview.close();
+  if (e.code === 'KeyM' && prefs.ptt && app.voice && app.voice.enabled) app.voice.toggleMute(true);
   if (e.code !== 'Space' || !app.hud) return;
   if (app.peeking) setPeek(false);
   if (myTable() && document.activeElement && document.activeElement.tagName === 'BUTTON') e.preventDefault();
@@ -918,5 +1142,10 @@ document.addEventListener('pointerlockchange', () => {
   $('#crosshair').classList.toggle('hidden', !app.world || !app.world.locked());
   $('#click-hint').classList.toggle('dim', Boolean(app.world && app.world.locked()));
 });
+
+shell.registerWorker({ inRoom: () => Boolean(app.world) });
+if (isMobile() && !app.code) setTimeout(shell.showInstallHint, 1200);
+// The code field opens the letter keyboard, in capitals.
+$('#join-code').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
 
 window.__app = app; // handy for debugging in the console

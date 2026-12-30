@@ -1,4 +1,7 @@
 import * as sfx from './sfx.js';
+import { isMobile, haptic } from './device.js';
+import { openKeypad } from './keypad.js';
+import { touchHelpHtml } from './touchHelp.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -72,12 +75,33 @@ export class Hud {
   dot(id) { const g = this.gp(id); return g ? `<i class="dot" style="background:${g.color}"></i>` : ''; }
 
   toast(msg, kind = '') {
+    if (isMobile()) { this.toastSmall(msg, kind); return; }
     const t = document.createElement('div');
     t.className = `toast-item ${kind}`;
     t.innerHTML = msg;
     this.el.toast.appendChild(t);
     setTimeout(() => t.classList.add('out'), 2800);
     setTimeout(() => t.remove(), 3300);
+  }
+
+  /** Phones: small, at the top, one at a time, 2 seconds. An old one makes room when more are waiting. */
+  toastSmall(msg, kind) {
+    this.toasts = this.toasts || [];
+    if (this.toasts.some((t) => t.msg === msg)) return;
+    this.toasts.push({ msg, kind });
+    if (this.toasts.length > 4) this.toasts.splice(0, this.toasts.length - 4);
+    if (this.toasting) return;
+    const next = () => {
+      const t = this.toasts.shift();
+      this.toasting = Boolean(t);
+      if (!t) return;
+      const el = document.createElement('div');
+      el.className = `toast-item ${t.kind}`;
+      el.innerHTML = t.msg;
+      this.el.toast.replaceChildren(el);
+      setTimeout(() => { el.remove(); next(); }, this.toasts.length > 1 ? 1200 : 2000);
+    };
+    next();
   }
 
   // ---------------- feed (log + chat) ----------------
@@ -90,6 +114,7 @@ export class Hud {
     this.el.feed.scrollTop = this.el.feed.scrollHeight;
   }
   addChat(msg) {
+    if (this.onChatLine) this.onChatLine(msg);
     if (msg.sys) { this.addFeed(esc(msg.text), 'chat sys'); return; }
     this.addFeed(`${this.dot(msg.id)}<b>${esc(msg.name)}:</b> ${esc(msg.text)}`, 'chat');
   }
@@ -160,7 +185,7 @@ export class Hud {
         ${seated ? '' : '<button class="btn small ghost" id="btn-edit">🎨 Edit character</button>'}
         ${isHost ? '<button class="btn small ghost" id="btn-rules">🏠 House rules</button>' : ''}
       </div>
-      <p class="muted small">Walk up to a chair and press <kbd>E</kbd>, or use “Take a seat”. Share the code <b>${room.code}</b> to invite friends.</p>`;
+      <p class="muted small">${isMobile() ? 'Tap a chair in the room to walk there and sit, or use “Take a seat”.' : 'Walk up to a chair and press <kbd>E</kbd>, or use “Take a seat”.'} Share the code <b>${room.code}</b> to invite friends.</p>`;
     const edit = $('#btn-edit', this.el.lobby);
     if (edit) edit.onclick = () => this.onEditCharacter();
     const close = $('#lp-close', this.el.lobby);
@@ -245,14 +270,14 @@ export class Hud {
         this.showCard(ev);
         break;
       case 'turn':
-        if (mine) { sfx.play('turn'); this.toast('🎲 Your turn!', 'good'); }
+        if (mine) { sfx.play('turn'); haptic('turn'); this.toast('🎲 Your turn!', 'good'); }
         break;
       case 'pay': if (ev.from === this.me || ev.to === this.me) sfx.play(ev.to === this.me ? 'coin' : 'pay'); break;
       case 'jail': if (mine) this.toast('⛓️ You went to Jail!', 'err'); break;
       case 'trade': if (ev.to === this.me) { sfx.play('turn'); this.toast(`🤝 ${esc(this.nameOf(ev.from))} sent you a trade offer`); } break;
       case 'win': sfx.play('win'); break;
       case 'rentAsk':
-        if (ev.owner === this.me) { sfx.play('turn'); this.toast(`💰 ${esc(this.nameOf(ev.pid))} owes you rent: collect or let it slide?`, 'good'); }
+        if (ev.owner === this.me) { sfx.play('turn'); haptic('turn'); this.toast(`💰 ${esc(this.nameOf(ev.pid))} owes you rent: collect or let it slide?`, 'good'); }
         break;
       case 'waive':
         this.toast(ev.auto ? `🤝 ${esc(this.nameOf(ev.owner))} doesn't charge ${esc(this.nameOf(ev.pid))} rent (${this.money(ev.amount)})` : `🤝 ${esc(this.nameOf(ev.owner))} let ${esc(this.nameOf(ev.pid))} off the hook (${this.money(ev.amount)})`, 'good');
@@ -322,7 +347,11 @@ export class Hud {
   renderActions() {
     const g = this.game;
     const bar = this.el.actions;
+    const M = isMobile();
+    const PROPS = ['manage', M ? '🏠' : '🏠 Properties', M ? 'icon' : ''];
+    const TRADE = ['trade', M ? '🤝' : '🤝 Trade', M ? 'icon' : ''];
     if (!g) {
+      this.actionsHtml = null;
       const atM = this.room ? this.room.players.filter((p) => p.table === 'monopoly' && p.connected).length : 0;
       bar.innerHTML = `<div class="status">🎲 You're at the Monopoly table. ${atM < 2 ? 'Waiting for at least one more player to sit down…' : `${atM} players seated.`}</div>
         <div class="btns"><button class="btn primary" data-a="startMonopoly" ${atM < 2 ? 'disabled' : ''}>▶ Start Monopoly</button><button class="btn ghost" data-a="stand">🚶 Stand up</button></div>`;
@@ -330,7 +359,7 @@ export class Hud {
       return;
     }
     const meP = this.gp(this.me);
-    if (!meP) { bar.innerHTML = '<div class="status">Spectating</div>'; return; }
+    if (!meP) { this.actionsHtml = null; bar.innerHTML = '<div class="status">Spectating</div>'; return; }
     const myTurn = g.current === this.me;
     const cur = this.gp(g.current);
     const buttons = [];
@@ -345,13 +374,13 @@ export class Hud {
       const d = this.myDebt();
       status = `You owe <b>${this.money(d.amount)}</b> to ${d.creditor ? esc(this.nameOf(d.creditor)) : 'the bank'} (${esc(d.reason)}). Raise money by selling or mortgaging.`;
       buttons.push(['payDebt', `Pay ${this.money(d.amount)}`, 'primary', meP.cash < d.amount]);
-      buttons.push(['manage', '🏠 Properties'], ['trade', '🤝 Trade'], ['bankrupt', '💀 Declare bankruptcy', 'danger']);
+      buttons.push(PROPS, TRADE, ['bankrupt', M ? '💀' : '💀 Declare bankruptcy', M ? 'danger icon' : 'danger']);
     } else if (g.debts.length) {
       status = `Waiting for ${g.debts.map((d) => esc(this.nameOf(d.debtor))).join(', ')} to pay their debt…`;
-      buttons.push(['manage', '🏠 Properties'], ['trade', '🤝 Trade']);
+      buttons.push(PROPS, TRADE);
     } else if (g.phase === 'auction') {
       status = 'Auction in progress';
-      buttons.push(['manage', '🏠 Properties']);
+      buttons.push(PROPS);
     } else if (g.phase === 'rent' && g.rent) {
       const r = g.rent;
       const what = `<span class="chip-color" style="background:${this.groupColor(r.space)}"></span><b>${esc(this.label(r.space))}</b>`;
@@ -360,10 +389,10 @@ export class Hud {
         buttons.push(['collectRent', `💰 Collect ${this.money(r.amount)}`, 'primary'], ['waiveRent', '🤝 Let it slide']);
       } else if (r.payer === this.me) {
         status = `You landed on ${esc(this.nameOf(r.owner))}'s ${what}: rent <b>${this.money(r.amount)}</b>. Waiting for them to decide…`;
-        buttons.push(['manage', '🏠 Properties']);
+        buttons.push(PROPS);
       } else {
         status = `${esc(this.nameOf(r.owner))} is deciding on ${esc(this.nameOf(r.payer))}'s rent (${this.money(r.amount)})…`;
-        buttons.push(['manage', '🏠 Properties']);
+        buttons.push(PROPS);
       }
     } else if (myTurn) {
       if (g.phase === 'roll') {
@@ -374,28 +403,31 @@ export class Hud {
           if (meP.goojf.length) buttons.push(['useCard', '🃏 Use Get Out of Jail card']);
         } else {
           status = g.extraRoll ? 'Doubles! Roll again.' : 'Your turn — roll the dice.';
-          buttons.push(['roll', '🎲 Roll dice', 'primary']);
+          buttons.push(['roll', M ? '🎲 Roll' : '🎲 Roll dice', 'primary']);
         }
       } else if (g.phase === 'buy') {
         const s = this.space(g.pendingBuy);
         status = `<span class="chip-color" style="background:${this.groupColor(g.pendingBuy)}"></span><b>${esc(s.name)}</b> is for sale — ${this.money(s.price)}`;
-        buttons.push(['buy', `Buy for ${this.money(s.price)}`, 'primary', meP.cash < s.price]);
+        buttons.push(['buy', M ? `Buy ${this.money(s.price)}` : `Buy for ${this.money(s.price)}`, 'primary', meP.cash < s.price]);
         buttons.push(['auction', '🔨 Auction']);
       } else if (g.phase === 'end') {
         status = 'Done? End your turn.';
         buttons.push(['endTurn', '➡️ End turn', 'primary']);
       }
-      buttons.push(['manage', '🏠 Properties'], ['trade', '🤝 Trade']);
+      buttons.push(PROPS, TRADE);
     } else {
       status = `${this.dot(g.current)}Waiting for <b>${esc(cur ? cur.name : '')}</b>…`;
-      buttons.push(['manage', '🏠 Properties'], ['trade', '🤝 Trade']);
+      buttons.push(PROPS, TRADE);
     }
 
-    bar.innerHTML = `
+    const html = `
       <div class="status">${status}</div>
       ${g.phase === 'rent' && g.rent ? '<div class="rent-timer"><div class="bar"></div></div>' : ''}
       <div class="me-cash">${this.dot(this.me)}${this.money(meP.cash)}</div>
-      <div class="btns">${buttons.map(([a, label, cls = '', disabled]) => `<button class="btn ${cls}" data-a="${a}" ${disabled ? 'disabled' : ''}>${label}</button>`).join('')}</div>`;
+      <div class="btns">${buttons.map(([a, label, cls = '', disabled]) => `<button class="btn ${cls}" data-a="${a}" ${disabled ? 'disabled' : ''} ${a === 'manage' ? 'aria-label="Properties"' : a === 'trade' ? 'aria-label="Trade"' : ''}>${label}</button>`).join('')}</div>`;
+    if (html === this.actionsHtml && bar.firstChild) return; // nothing new: don't swap a button under a finger
+    this.actionsHtml = html;
+    bar.innerHTML = html;
     bar.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => this.handle(b.dataset.a); });
   }
 
@@ -447,6 +479,7 @@ export class Hud {
         <div class="auc-controls">
           <div class="quick">${[1, 10, 50, 100].map((n) => `<button class="btn small" data-inc="${n}">+${n}</button>`).join('')}</div>
           <div class="custom"><input type="number" min="1" id="auc-input" placeholder="Amount"><button class="btn small primary" id="auc-bid">Bid</button></div>
+          <button class="btn small" id="auc-pad">🔢 Amount</button>
           <button class="btn small ghost" id="auc-pass">Pass</button>
         </div>
         <div class="auc-status muted small"></div>`;
@@ -457,6 +490,19 @@ export class Hud {
         $('#auc-input', el).value = '';
       };
       $('#auc-input', el).addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') $('#auc-bid', el).click(); });
+      $('#auc-pad', el).onclick = () => openKeypad({
+        title: `Bid for ${s.name}`, value: this.game.auction.highBid + 10, step: 10,
+        chips: [50, 100, 200].map((n) => [`+${n}`, this.game.auction.highBid + n]),
+        check: (t) => {
+          const now = this.game && this.game.auction;
+          const v = Number(t) || 0;
+          if (!now) return { ok: false, error: 'The auction is over' };
+          if (v <= now.highBid) return { ok: false, error: `More than ${this.money(now.highBid)}`, label: 'Bid' };
+          if (v > this.gp(this.me).cash) return { ok: false, error: `You only have ${this.money(this.gp(this.me).cash)}`, label: 'Bid' };
+          return { ok: true, label: `Bid ${v}` };
+        },
+        onOk: (v) => this.act('bid', { amount: v }),
+      });
       $('#auc-pass', el).onclick = () => this.act('pass');
     }
     $('.auc-bid', el).innerHTML = a.highBidder
@@ -549,6 +595,24 @@ export class Hud {
       <p class="muted small">Receiving a mortgaged property costs 10% interest. Properties in a set with buildings can't be traded.</p>
       <div class="modal-btns"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="t-send">Send offer</button></div>`);
     const box = this.el.modalBox;
+    if (isMobile()) {
+      // Amounts are typed on our own number pad: the phone's keyboard would cover everything.
+      box.querySelectorAll('[data-cash], [data-cards]').forEach((input) => {
+        input.readOnly = true;
+        input.inputMode = 'none';
+        const max = Number(input.max);
+        const cash = Boolean(input.dataset.cash);
+        input.onclick = () => {
+          input.blur();
+          openKeypad({
+            title: cash ? 'Cash in the trade' : 'Jail cards', value: input.value, step: cash ? 10 : 1,
+            chips: cash ? [['0', 0], ['50', Math.min(50, max)], ['100', Math.min(100, max)], ['500', Math.min(500, max)]] : [['0', 0], ['All', max]],
+            check: (t) => ((Number(t) || 0) > max ? { ok: false, error: `At most ${cash ? this.money(max) : max}`, label: 'OK' } : { ok: true, label: 'OK' }),
+            onOk: (v) => { input.value = v; },
+          });
+        };
+      });
+    }
     $('#t-target', box).onchange = (e) => this.openTrade(e.target.value);
     $('#t-send', box).onclick = () => {
       const read = (key) => ({
@@ -598,7 +662,7 @@ export class Hud {
           const p = g.props[i];
           const houses = p.houses === 5 ? '🏨' : '🏠'.repeat(p.houses);
           const canBuild = s.type === 'street' && full && !p.mortgaged && p.houses < 5;
-          return `<div class="m-row ${p.mortgaged ? 'mort' : ''}">
+          return `<div class="m-row ${p.mortgaged ? 'mort' : ''}" style="--c:${info.color}">
             <div class="m-name">${esc(s.name)} <span class="houses">${houses}</span>${p.mortgaged ? ' <span class="tag">MORTGAGED</span>' : ''}</div>
             <div class="m-rent muted small">Rent: ${typeof this.rentNow(i) === 'number' ? this.money(this.rentNow(i)) : this.rentNow(i)}</div>
             <div class="m-btns">
@@ -612,11 +676,14 @@ export class Hud {
         }).join('')}
       </div>`;
     }).join('') : '<p class="muted">You don\'t own any properties yet.</p>';
+    const old = $('.m-list', this.el.modalBox);
+    const at = old ? old.scrollLeft : 0;
     this.el.modalBox.innerHTML = `
       <h2>🏠 Your properties <span class="muted small">Cash ${this.money(meP ? meP.cash : 0)}</span></h2>
       <div class="m-list">${body}</div>
       <p class="muted small">Build evenly across a full colour set. Mortgage = half the price; unmortgage costs +10%.</p>
       <div class="modal-btns"><button class="btn" data-close>Close</button></div>`;
+    $('.m-list', this.el.modalBox).scrollLeft = at; // stay on the card you were looking at
     this.el.modalBox.querySelectorAll('[data-m]').forEach((b) => { b.onclick = () => this.act(b.dataset.m, { space: Number(b.dataset.i) }); });
     this.bindClose();
   }
@@ -704,6 +771,12 @@ export class Hud {
     }
     tip.classList.remove('hidden');
     const w = tip.offsetWidth, h = tip.offsetHeight;
+    if (isMobile()) {
+      // Beside the finger, never under it.
+      tip.style.left = x > window.innerWidth / 2 ? `${Math.max(10, Math.min(x - w - 50, window.innerWidth / 2 - w / 2))}px` : `${Math.min(window.innerWidth - w - 10, Math.max(x + 50, window.innerWidth / 2 - w / 2))}px`;
+      tip.style.top = `${Math.max(8, (window.innerHeight - h) / 2 - 20)}px`;
+      return;
+    }
     tip.style.left = `${Math.min(window.innerWidth - w - 10, x + 18)}px`;
     tip.style.top = `${Math.min(window.innerHeight - h - 10, Math.max(10, y - h / 2))}px`;
   }
@@ -725,8 +798,8 @@ export class Hud {
     this.el.modalBox.innerHTML = '';
     this.onModal && this.onModal(false);
   }
-  confirm(title, text, yes) {
-    this.openModal('confirm', `<h2>${title}</h2><p>${text}</p><div class="modal-btns"><button class="btn ghost" data-close>Cancel</button><button class="btn danger" id="c-yes">Confirm</button></div>`);
+  confirm(title, text, yes, { ok = 'Confirm', kind = 'danger' } = {}) {
+    this.openModal('confirm', `<h2>${title}</h2><p>${text}</p><div class="modal-btns"><button class="btn ghost" data-close>Cancel</button><button class="btn ${kind}" id="c-yes">${ok}</button></div>`);
     $('#c-yes', this.el.modalBox).onclick = () => { this.closeModal(); yes(); };
   }
 
@@ -752,6 +825,7 @@ export class Hud {
     this.openModal('help', `
       <h2>How to play</h2>
       <div class="help">
+        ${touchHelpHtml(isMobile())}
         <h4>Walking around</h4>
         <p>Click the 3D view to look around. <kbd>W A S D</kbd> move · <kbd>Shift</kbd> run · <kbd>Space</kbd> jump · <kbd>Esc</kbd> free the mouse.</p>
         <p>Walk up to a chair and press <kbd>E</kbd> to sit. <kbd>Q</kbd> stands you up again.</p>
@@ -771,6 +845,8 @@ export class Hud {
         <h4>Okey</h4>
         <p>The table in the corner by the bookshelves, 2–4 players. Turns go to the right: take the top of the pile or the tile your left neighbour just threw away, then discard one to your right. Finish with 14 tiles in runs (same colour, in a row; 12-13-1 is fine, 13-1-2 isn't) and sets (same number, different colours), or seven identical pairs; the okey (one above the face-up indicator, same colour) is wild, the ★ tiles count as the okey. Drag tiles to sort your rack (gaps split groups), or use <b>Arrange runs</b> / <b>Arrange pairs</b>. Click the pile or drag your left neighbour's tile to draw; drag a tile to <b>Discard</b> to throw it, or onto 🏁 to finish. Holding the indicator's twin? Show it on your first turn. 20 seconds a turn.</p>
         <p><b>Classic:</b> 20 points each; a finish costs the others 2 (okey finish or pairs 4, pairs with the okey 8); first to 0 ends it. <b>Okey Plus:</b> every round is played for Maka: the winner takes the bets, special finishes pay ×2 / ×4, showing the indicator earns 25% of the bet from each player.</p>
+        <h4>Overview</h4>
+        <p>Hold <kbd>Tab</kbd> to see everybody in the room and the standings at every table.</p>
         <h4>Voice</h4>
         <p>Click <b>Join voice</b> and allow your microphone. Voices are positional: people closer to you are louder. <kbd>M</kbd> mutes. Mouths move when people talk!</p>
         <h4>Rules</h4>

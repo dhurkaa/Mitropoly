@@ -176,16 +176,24 @@ export class LinePlayer {
       if (cur && cur.v === v) return;
       const entry = { v, buffer: null };
       this.clips.set(key, entry);
-      fetch(`/api/voice/${encodeURIComponent(code)}/${encodeURIComponent(p.id)}/${line}?v=${v}`)
-        .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-        .then((buf) => A.context().decodeAudioData(buf))
-        .then((buffer) => { if (this.clips.get(key) === entry) entry.buffer = buffer; })
-        .catch((err) => console.warn(`[voice lines] could not load ${line} for ${p.id}:`, err.message || err));
+      entry.load = () => { entry.load = null; this.load(entry, key, code, p.id, line, v); };
+      if (!this.lazy) entry.load(); // phones fetch a line the first time it's needed
     }));
     [...this.clips.keys()].forEach((k) => { if (!keep.has(k)) this.clips.delete(k); });
   }
 
-  get(id, line) { const c = this.clips.get(`${id}:${line}`); return c ? c.buffer : null; }
+  /** Fetch every line of these players now (you sat down at the poker table with them). */
+  warm(ids) { this.clips.forEach((c, key) => { if (c.load && ids.includes(key.slice(0, key.lastIndexOf(':')))) c.load(); }); }
+
+  load(entry, key, code, id, line, v) {
+      fetch(`/api/voice/${encodeURIComponent(code)}/${encodeURIComponent(id)}/${line}?v=${v}`)
+        .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+        .then((buf) => A.context().decodeAudioData(buf))
+        .then((buffer) => { if (this.clips.get(key) === entry) entry.buffer = buffer; })
+        .catch((err) => console.warn(`[voice lines] could not load ${line} for ${id}:`, err.message || err));
+  }
+
+  get(id, line) { const c = this.clips.get(`${id}:${line}`); if (c && c.load) c.load(); return c ? c.buffer : null; }
 }
 
 // ---------------- table announcer ----------------

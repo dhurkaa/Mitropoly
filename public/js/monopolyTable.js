@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { TurnedSmooth, Box, Rounded, Cushion } from './geo.js';
 import { createToken } from './avatar.js';
 import * as TX from './textures.js';
+import { enhance, surface } from './materials.js';
 import { simulateThrow } from './dicePhysics.js';
 import {
   paintBoard, BOARD_SIZE, tokenSpot, houseSpots, ownerSpot, spaceCenter, worldToSpace, spaceRect, TEX, CORNER, CELL,
@@ -32,6 +33,9 @@ function dieFace(n) {
 }
 
 export class MonopolyTable {
+  /** Board texture size; phones with little memory use 1024 (world.js). */
+  static boardPixels = 2048;
+
   constructor(scene, board, center, renderer) {
     this.board = board;
     this.center = new THREE.Vector3(center.x, 0, center.z);
@@ -64,30 +68,30 @@ export class MonopolyTable {
   buildTable(renderer) {
     const r = this.root;
     const wood = new THREE.MeshStandardMaterial({ map: TX.darkWood([2, 2]), roughness: 0.35, metalness: 0.05 });
-    const top = new THREE.Mesh(new RoundedBoxGeometry(TABLE_HALF * 2, 0.1, TABLE_HALF * 2, 4, 0.04), wood);
+    const top = new THREE.Mesh(Rounded(TABLE_HALF * 2, 0.1, TABLE_HALF * 2, 4, 0.04), wood);
     top.position.y = TABLE_TOP - 0.05;
     top.castShadow = top.receiveShadow = true;
     r.add(top);
-    const felt = new THREE.Mesh(new THREE.BoxGeometry(TABLE_HALF * 2 - 0.36, 0.012, TABLE_HALF * 2 - 0.36), new THREE.MeshStandardMaterial({ map: TX.fabric('#1b5e20', [6, 6]), roughness: 1 }));
+    const felt = new THREE.Mesh(Box(TABLE_HALF * 2 - 0.36, 0.012, TABLE_HALF * 2 - 0.36), new THREE.MeshStandardMaterial({ map: TX.fabric('#1b5e20', [6, 6]), roughness: 1 }));
     felt.position.y = TABLE_TOP;
     felt.receiveShadow = true;
     r.add(felt);
     this.feltMat = felt.material;
     // Apron + turned legs
     [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(([x, z]) => {
-      const ap = new THREE.Mesh(new THREE.BoxGeometry(x ? 0.06 : TABLE_HALF * 2 - 0.5, 0.16, z ? 0.06 : TABLE_HALF * 2 - 0.5), wood);
+      const ap = new THREE.Mesh(Box(x ? 0.06 : TABLE_HALF * 2 - 0.5, 0.16, z ? 0.06 : TABLE_HALF * 2 - 0.5), wood);
       ap.position.set(x * (TABLE_HALF - 0.28), TABLE_TOP - 0.17, z * (TABLE_HALF - 0.28));
       r.add(ap);
     });
     [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([x, z]) => {
       const pts = [[0.07, 0], [0.09, 0.05], [0.05, 0.12], [0.045, 0.35], [0.075, 0.45], [0.05, 0.55], [0.06, TABLE_TOP - 0.1], [0, TABLE_TOP - 0.1]].map(([a, b]) => new THREE.Vector2(a, b));
-      const leg = new THREE.Mesh(new THREE.LatheGeometry(pts, 16), wood);
+      const leg = new THREE.Mesh(TurnedSmooth(pts.map((p) => [p.x, p.y]), 20, 48), wood);
       leg.position.set(x * (TABLE_HALF - 0.3), 0, z * (TABLE_HALF - 0.3));
       leg.castShadow = true;
       r.add(leg);
     });
 
-    const boardTex = new THREE.CanvasTexture(paintBoard(document.createElement('canvas'), this.board));
+    const boardTex = new THREE.CanvasTexture(TX.capCanvas(paintBoard(document.createElement('canvas'), this.board), MonopolyTable.boardPixels));
     boardTex.colorSpace = THREE.SRGBColorSpace;
     boardTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
     this.boardMesh = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_SIZE, BOARD_SIZE), new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.75, envMapIntensity: 0.4 }));
@@ -96,7 +100,7 @@ export class MonopolyTable {
     this.boardMesh.receiveShadow = true;
     r.add(this.boardMesh);
     // Board edge (gives it thickness)
-    const edge = new THREE.Mesh(new THREE.BoxGeometry(BOARD_SIZE + 0.02, 0.01, BOARD_SIZE + 0.02), new THREE.MeshStandardMaterial({ color: '#1b1b1b' }));
+    const edge = new THREE.Mesh(Box(BOARD_SIZE + 0.02, 0.01, BOARD_SIZE + 0.02), new THREE.MeshStandardMaterial({ color: '#1b1b1b' }));
     edge.position.y = this.boardY - 0.006;
     r.add(edge);
 
@@ -111,31 +115,31 @@ export class MonopolyTable {
     // Money trays + card decks on the table rim for flavour
     const bills = ['#f8f8f8', '#f8bbd0', '#fff59d', '#a5d6a7', '#90caf9', '#ffcc80', '#ce93d8'];
     bills.forEach((c, i) => {
-      const stack = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.015 + i * 0.002, 0.08), new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 }));
+      const stack = new THREE.Mesh(Box(0.16, 0.015 + i * 0.002, 0.08), new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 }));
       stack.position.set(-0.6 + i * 0.2, TABLE_TOP + 0.01, TABLE_HALF - 0.12);
       r.add(stack);
     });
   }
 
   buildChairs() {
-    const wood = new THREE.MeshStandardMaterial({ color: '#4e2f1c', roughness: 0.5 });
-    const cushion = new THREE.MeshStandardMaterial({ map: TX.leather('#7a1d1d'), roughness: 0.55 });
+    const wood = new THREE.MeshStandardMaterial({ map: TX.darkWood([1, 1]), color: new THREE.Color('#ffd9b8').multiplyScalar(1.9), roughness: 0.45 });
+    const cushion = enhance(surface(new THREE.MeshStandardMaterial({ map: TX.leather('#7a1d1d'), roughness: 0.55 })), { noise: 0.35, scale: 24, rim: 0.12 });
     this.seats.forEach((seat) => {
       const chair = new THREE.Group();
-      const seatMesh = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.07, 0.6, 2, 0.02), wood);
+      const seatMesh = new THREE.Mesh(Rounded(0.62, 0.07, 0.6, 2, 0.02), wood);
       seatMesh.position.y = 0.42;
-      const pad = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.08, 0.54, 3, 0.035), cushion);
+      const pad = new THREE.Mesh(Cushion(0.56, 0.08, 0.54, { r: 0.035, puff: 0.035 }), cushion);
       pad.position.y = 0.48;
-      const back = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.9, 0.08, 2, 0.03), wood);
+      const back = new THREE.Mesh(Rounded(0.62, 0.9, 0.08, 2, 0.03), wood);
       back.position.set(0, 0.9, 0.3);
       back.rotation.x = 0.08;
-      const backPad = new THREE.Mesh(new RoundedBoxGeometry(0.48, 0.55, 0.05, 3, 0.02), cushion);
+      const backPad = new THREE.Mesh(Cushion(0.48, 0.55, 0.05, { r: 0.022, puff: 0.03, tufts: { face: 'z', sign: -1, cols: 3, rows: 3, depth: 0.03 } }), cushion);
       backPad.position.set(0, 0.95, 0.26);
       backPad.rotation.x = 0.08;
       chair.add(seatMesh, pad, back, backPad);
       [[-0.27, -0.26], [0.27, -0.26], [-0.27, 0.26], [0.27, 0.26]].forEach(([x, z]) => {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.022, 0.42, 8), wood);
-        leg.position.set(x, 0.21, z);
+        const leg = new THREE.Mesh(TurnedSmooth([[0, 0], [0.018, 0], [0.024, 0.03], [0.019, 0.07], [0.021, 0.2], [0.032, 0.3], [0.024, 0.34], [0.034, 0.38], [0.034, 0.42]], 12, 24), wood);
+        leg.position.set(x, 0, z);
         chair.add(leg);
       });
       chair.traverse((o) => { o.castShadow = true; o.receiveShadow = true; });
@@ -148,7 +152,7 @@ export class MonopolyTable {
   buildDice() {
     const mats = DIE_FACES.map((n) => new THREE.MeshStandardMaterial({ map: dieFace(n), roughness: 0.3 }));
     this.dice = [0, 1].map((k) => {
-      const d = new THREE.Mesh(new RoundedBoxGeometry(DIE_SIZE, DIE_SIZE, DIE_SIZE, 3, 0.025), mats);
+      const d = new THREE.Mesh(Rounded(DIE_SIZE, DIE_SIZE, DIE_SIZE, 3, 0.025), mats);
       d.castShadow = true;
       d.position.set(k ? 0.15 : -0.15, this.boardY + 0.075, 0);
       this.root.add(d);
@@ -335,7 +339,7 @@ export class MonopolyTable {
       if (!p || !p.owner) return;
       const o = ownerSpot(i);
       const col = colorOf.get(p.owner) || '#fff';
-      const marker = new THREE.Mesh(new THREE.BoxGeometry(cellW * 0.85, 0.012, 0.035), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.4 }));
+      const marker = new THREE.Mesh(Box(cellW * 0.85, 0.012, 0.035), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.4 }));
       marker.position.set(o.x, this.boardY + 0.006, o.z);
       marker.rotation.y = -o.rot;
       this.objects.add(marker);
@@ -351,11 +355,11 @@ export class MonopolyTable {
         houseSpots(i, p.houses).forEach((h) => {
           const g = new THREE.Group();
           if (p.houses === 5) {
-            const hotel = new THREE.Mesh(new RoundedBoxGeometry(0.15, 0.07, 0.07, 2, 0.008), hotelMat);
+            const hotel = new THREE.Mesh(Rounded(0.15, 0.07, 0.07, 2, 0.008), hotelMat);
             hotel.position.y = 0.035;
             g.add(hotel);
           } else {
-            const body = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.045, 0.055), houseMat);
+            const body = new THREE.Mesh(Box(0.055, 0.045, 0.055), houseMat);
             body.position.y = 0.0225;
             const roof = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.035, 4), roofMat);
             roof.position.y = 0.062;

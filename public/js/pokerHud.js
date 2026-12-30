@@ -1,6 +1,8 @@
 import * as sfx from './sfx.js';
 import { bestHand } from './pokerEval.js';
 import { validateBet, betLabel } from './betInput.js';
+import { isMobile, prefs, haptic } from './device.js';
+import { openKeypad } from './keypad.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -59,7 +61,7 @@ export class PokerHud {
     this.active = on;
     this.el.panel.classList.toggle('hidden', !on);
     this.el.bar.classList.toggle('hidden', !on);
-    if (!on) this.el.banner.classList.add('hidden');
+    if (!on) { this.el.banner.classList.add('hidden'); if (this.pad) this.pad.close(); }
     if (on && this.state) this.render();
   }
 
@@ -81,10 +83,11 @@ export class PokerHud {
     const me = this.mySeat();
     fresh.forEach((ev) => {
       // Cards and chips are heard in 3D from the table (world.js); these are personal cues.
+      if (ev.t === 'win' && ev.winners.some((w) => w.id === this.me)) haptic('win');
       if (ev.t === 'win') { sfx.play(ev.winners.some((w) => w.id === this.me) ? 'win' : 'pay'); this.showResults(); }
     });
     const h = state.hand;
-    if (h && me && h.toActSeat === me.seat && prevTurn !== me.seat) { sfx.play('turn'); this.betText = null; }
+    if (h && me && h.toActSeat === me.seat && prevTurn !== me.seat) { sfx.play('turn'); haptic('turn'); this.betText = null; }
     if (state.handNo !== prevHand) this.betText = null;
     this.render();
   }
@@ -114,7 +117,7 @@ export class PokerHud {
 
   peekHint() {
     if (this.peeking) return `<span class="hn">${esc(this.handName() || 'Your cards')}</span>`;
-    return 'Hold <kbd>SPACE</kbd> to peek';
+    return isMobile() ? 'Hold to peek' : 'Hold <kbd>SPACE</kbd> to peek';
   }
 
   handName() {
@@ -181,7 +184,7 @@ export class PokerHud {
 
     // ---- action bar ----
     const bar = this.el.bar;
-    if (!me) { bar.innerHTML = '<div class="status">Spectating</div>'; return; }
+    if (!me) { if (this.pad) this.pad.close(); bar.innerHTML = '<div class="status">Spectating</div>'; return; }
     // Keep typing in the bet box across re-renders (other players act while you type).
     const focused = document.activeElement && document.activeElement.id === 'p-bet' ? document.activeElement : null;
     const sel = focused ? [focused.selectionStart, focused.selectionEnd] : null;
@@ -190,8 +193,9 @@ export class PokerHud {
     let status = '';
     let controls = '';
     const hole = me.hole && me.hole.length ? me.hole : [];
-    const peekable = this.peekable();
+    const peekable = this.peekable() && !prefs.faceUp;
     this.betCtx = null;
+    const M = isMobile();
 
     if (me.chips === 0 && (!me.inHand || me.folded || s.phase !== 'playing')) {
       const wait = Math.max(0, (this.rebuyAt || 0) - performance.now());
@@ -228,7 +232,8 @@ export class PokerHud {
         ${toCall > 0
           ? `<button class="btn" data-p="call">${toCall >= me.chips ? 'Call all-in' : `Call ${toCall}`} <kbd>C</kbd></button>`
           : '<button class="btn" data-p="check">Check <kbd>C</kbd></button>'}
-        ${this.betCtx ? `
+        ${this.betCtx && M ? `<button class="btn primary" data-p="pad">${isBet ? 'Bet' : 'Raise'}</button>` : ''}
+        ${this.betCtx && !M ? `
         <div class="raise">
           <div class="quick">
             <button class="btn tiny ghost" data-q="${q(minTo)}">Min</button>
@@ -252,6 +257,11 @@ export class PokerHud {
     else if (peekable) cardsHtml = `${hole.map(flipCard).join('')}<div class="peek-hint">${this.peekHint()}</div>`;
     else cardsHtml = `${hole.map((c) => cardHtml(c, true)).join('')}${this.handName() && !me.folded ? `<div class="hand-name">${esc(this.handName())}</div>` : ''}`;
 
+    if (this.pad) {
+      // The raise pad is open while others act or my turn ends: keep it honest.
+      if (!this.betCtx) this.pad.close(); else this.pad.refresh({ check: this.padCheck() });
+    }
+    if (M) { this.renderMobile({ me, h, myTurn, status, controls, cardsHtml, peekable }); return; }
     bar.innerHTML = `
       <div class="p-cards ${peekable ? 'peekable' : ''} ${peekable && this.peeking ? 'peek' : ''}" ${peekable ? 'title="Hold SPACE (or press and hold here) to peek"' : ''}>${cardsHtml}</div>
       <div class="p-mid">
@@ -291,6 +301,48 @@ export class PokerHud {
       this.refreshBet();
     }
     this.tickTimer();
+  }
+
+  /** Phones: the cards in the corner; the bet strip only when there is something to decide. */
+  renderMobile({ me, h, myTurn, status, controls, cardsHtml, peekable }) {
+    const bar = this.el.bar;
+    const html = `
+      <div class="p-cards ${peekable ? 'peekable' : ''} ${me.folded ? 'folded' : ''}">${cardsHtml}</div>
+      <div class="p-strip ${controls ? 'on' : ''} ${myTurn ? 'mine' : ''}">
+        <div class="p-timer ${myTurn ? 'mine' : ''}"><div class="bar"></div></div>
+        <div class="status">${status}${h ? ` <span class="p-pot">Pot <b>${this.money(h.pot)}</b></span>` : ''} <span class="me-cash">${this.money(me.chips)}</span></div>
+        ${controls ? `<div class="p-controls">${controls.replace(/ <kbd>\w<\/kbd>/g, '')}</div>` : ''}
+      </div>`;
+    if (html !== this.mobileHtml || !bar.firstElementChild || !bar.querySelector('.p-strip')) {
+      this.mobileHtml = html;
+      bar.innerHTML = html;
+      const cards = $('.p-cards.peekable', bar);
+      if (cards) cards.onpointerdown = (e) => { e.preventDefault(); this.touchPeek = true; this.onPeek(true); };
+      bar.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => (b.dataset.p === 'pad' ? this.openPad() : this.act(b.dataset.p)); });
+    }
+    const cards = $('.p-cards', bar);
+    cards.classList.toggle('peek', Boolean(peekable && this.peeking));
+    this.tickTimer();
+  }
+
+  padCheck() {
+    const ctx = this.betCtx;
+    return (text) => { const r = validateBet(text, ctx); return { ...r, label: betLabel(r, ctx.isBet) }; };
+  }
+
+  /** Raise on a phone: our own number pad with Min / ½ Pot / Pot / Max and ± one big blind. */
+  openPad() {
+    const h = this.state.hand;
+    const { minTo, maxTo, isBet } = this.betCtx;
+    const lo = Math.min(minTo, maxTo);
+    const q = (v) => Math.min(maxTo, Math.max(lo, v));
+    this.pad = openKeypad({
+      title: isBet ? 'Bet' : 'Raise to', value: lo, step: this.state.blinds[1],
+      chips: [['Min', lo], ['½ Pot', q(h.currentBet + Math.round(h.pot / 2))], ['Pot', q(h.currentBet + h.pot)], ['Max', maxTo]],
+      check: this.padCheck(),
+      onOk: (v, r) => this.act(r.allIn ? 'allin' : 'raise', { to: v }),
+      onClose: () => { this.pad = null; },
+    });
   }
 
   /** Check the typed amount: red message, button label, disabled until valid. */

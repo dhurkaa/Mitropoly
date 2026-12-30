@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { Cyl, Ball, Pill, Ring3, TurnedSmooth, Box, Rounded, Cushion, Leaf, Drape } from './geo.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TX from './textures.js';
 import { wantedPoster, moviePoster, fightPoster } from './posters.js';
 import { mergeStatic } from './perf.js';
+import { enhance, surface, upgrade } from './materials.js';
 
 /**
  * The game room: a cosy club with a bar, fireplace lounge, bookshelves, posters, two game tables.
@@ -18,12 +19,68 @@ export const TABLES = {
 
 /** Table-room moods the host can pick. Light colours, intensity multipliers and felt colours. */
 export const ROOM_THEMES = {
-  classic: { label: 'Classic den', bg: '#120c08', hemi: ['#ffe9c9', '#2a1a10', 0.6], warm: ['#ffc27a', 1], spot: ['#ffe0ad', 1], fire: 1, felt: { monopoly: '#1b5e20', poker: '#1d7a3a' } },
-  night: { label: 'Midnight', bg: '#070a14', hemi: ['#9db8ff', '#0b0f1e', 0.38], warm: ['#7f9cff', 0.55], spot: ['#dfe8ff', 0.95], fire: 0.6, felt: { monopoly: '#1f3466', poker: '#22407a' } },
-  casino: { label: 'High roller', bg: '#12060a', hemi: ['#ffd3a8', '#2a0a10', 0.55], warm: ['#ff4f9a', 1.15], spot: ['#fff0c8', 1.1], fire: 0.9, felt: { monopoly: '#8a1626', poker: '#9a1a2c' } },
+  classic: { label: 'Classic den', bg: '#120c08', hemi: ['#ffeedd', '#3a2a20', 0.8], warm: ['#ffc27a', 1], spot: ['#ffe0ad', 1], fire: 1, felt: { monopoly: '#1b5e20', poker: '#1d7a3a' } },
+  night: { label: 'Midnight', bg: '#070a14', moon: 1.6, hemi: ['#9db8ff', '#10162a', 0.65], warm: ['#7f9cff', 0.55], spot: ['#dfe8ff', 0.95], fire: 0.6, felt: { monopoly: '#1f3466', poker: '#22407a' } },
+  casino: { label: 'High roller', bg: '#12060a', hemi: ['#ffd3a8', '#3a1018', 0.85], warm: ['#ff4f9a', 1.15], spot: ['#fff0c8', 1.1], fire: 0.9, felt: { monopoly: '#8a1626', poker: '#9a1a2c' } },
 };
 
 const M = (color, rough = 0.7, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, ...extra });
+
+/** Windows on the east wall (z of their middle); 2.4 × 1.8 m, middle at y = 2.2. */
+const WINDOWS = [-6.5, 7];
+
+/**
+ * Two directional lights with soft shadows:
+ *   fill – the room's own light, straight down from just under the ceiling, so everybody has a
+ *          soft shadow at their feet, wherever they stand
+ *   moon – moonlight that comes in through the windows and falls across the floor
+ */
+function directionalLights(root, low) {
+  const { halfX: HX, halfZ: HZ, height: H } = ROOM;
+  const shadowBox = (l, w, h, near, far) => {
+    const c = l.shadow.camera;
+    c.left = -w; c.right = w; c.top = h; c.bottom = -h; c.near = near; c.far = far;
+    c.updateProjectionMatrix();
+    l.shadow.mapSize.set(2048, 2048);
+    l.castShadow = !low;
+    root.add(l, l.target);
+  };
+  const fill = new THREE.DirectionalLight('#ffe2bd', 1.7);
+  fill.position.set(0, H - 0.02, 0);
+  fill.target.position.set(0, 0, 0);
+  fill.shadow.bias = -0.004;
+  fill.userData.soft = 26;
+  shadowBox(fill, HX + 0.5, HZ + 0.5, 0, H + 0.2);
+
+  const moon = new THREE.DirectionalLight('#9fb9ff', 1.7);
+  moon.target.position.set(4, 0, 0);
+  moon.position.copy(moon.target.position).add(new THREE.Vector3(1, 0.56, 0.1).normalize().multiplyScalar(24));
+  moon.shadow.bias = -0.0012;
+  moon.shadow.normalBias = 0.02;
+  moon.userData.soft = 14;
+  shadowBox(moon, 14, 14, 1, 52);
+  moon.shadow.camera.bottom = -7; // the room isn't centred in its view
+  moon.shadow.camera.updateProjectionMatrix();
+  // Only its shadow map needs to know where the walls are: the shell of the house, with the windows cut out.
+  const shell = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.FrontSide });
+  const block = (w, h, d, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), shell);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.userData.dynamic = true;
+    m.userData.shell = true;
+    root.add(m);
+  };
+  const T = 0.3;
+  block(HX * 2 + 2, T, HZ * 2 + 2, 0, H + T / 2 + 0.05, 0);
+  [-1, 1].forEach((s) => block(HX * 2 + 2, H + 1, T, 0, H / 2, s * (HZ + T / 2 + 0.05)));
+  const ex = HX + T / 2 + 0.05;
+  block(T, 1.3 + 0.5, HZ * 2 + 2, ex, 0.4, 0);        // below the windows
+  block(T, H - 3.1 + 0.5, HZ * 2 + 2, ex, (3.1 + H + 0.5) / 2, 0); // above them
+  const edges = [-HZ - 1, ...WINDOWS.flatMap((z) => [z - 1.2, z + 1.2]), HZ + 1];
+  for (let i = 0; i < edges.length; i += 2) block(T, 1.8, edges[i + 1] - edges[i], ex, 2.2, (edges[i] + edges[i + 1]) / 2);
+  return { fill, moon, moonBase: moon.intensity };
+}
 
 export function buildRoom(scene, { low = false } = {}) {
   const { halfX: HX, halfZ: HZ, height: H } = ROOM;
@@ -39,8 +96,8 @@ export function buildRoom(scene, { low = false } = {}) {
     parent.add(mesh);
     return mesh;
   };
-  const box = (w, h, d, material, x, y, z, opts) => add(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material), x, y, z, opts);
-  const rbox = (w, h, d, r, material, x, y, z, opts) => add(new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, r), material), x, y, z, opts);
+  const box = (w, h, d, material, x, y, z, opts) => add(new THREE.Mesh(Box(w, h, d), material), x, y, z, opts);
+  const rbox = (w, h, d, r, material, x, y, z, opts) => add(new THREE.Mesh(Rounded(w, h, d, 3, r), material), x, y, z, opts);
   const collide = (minX, maxX, minZ, maxZ) => colliders.push({ minX, maxX, minZ, maxZ });
 
   // ---------- materials ----------
@@ -54,8 +111,9 @@ export function buildRoom(scene, { low = false } = {}) {
   const velvet = new THREE.MeshStandardMaterial({ map: TX.fabric('#1f3b5a'), roughness: 0.95 });
 
   // ---------- shell ----------
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(HX * 2, HZ * 2), new THREE.MeshStandardMaterial({ map: TX.plankFloor(), roughness: 0.55, color: '#d9c2a8' }));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(HX * 2, HZ * 2), new THREE.MeshStandardMaterial({ map: TX.plankFloor(), roughness: 0.55, color: '#bdb0a4' }));
   floor.material.map.repeat.set(8, 6);
+  enhance(surface(floor.material), { noise: 0.3, scale: 30, reflect: true }); // varnished: postfx.js draws the reflection
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   root.add(floor);
@@ -85,7 +143,7 @@ export function buildRoom(scene, { low = false } = {}) {
     for (let i = 0; i < n; i++) {
       const fx = -w.len / 2 + (i + 0.5) * (w.len / n);
       [[1.0, 0.05, 0.03, 0, 1.0], [1.0, 0.05, 0.03, 0, 0.2], [0.05, 0.85, 0.03, -0.5, 0.6], [0.05, 0.85, 0.03, 0.5, 0.6]].forEach(([bw, bh, bd, ox, oy]) => {
-        const geo = new THREE.BoxGeometry(bw, bh, bd);
+        const geo = Box(bw, bh, bd);
         geo.translate(fx + ox, oy, 0.02);
         frames.push(geo);
       });
@@ -93,7 +151,7 @@ export function buildRoom(scene, { low = false } = {}) {
     g.add(new THREE.Mesh(mergeGeometries(frames), trim));
     // chair rail, baseboard, crown molding
     [[0.07, 0.06, WAIN], [0.16, 0.04, 0.08], [0.14, 0.12, H - 0.07]].forEach(([h, d, y]) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w.len, h, d), trim);
+      const m = new THREE.Mesh(Box(w.len, h, d), trim);
       m.position.set(0, y, d / 2);
       g.add(m);
     });
@@ -107,9 +165,11 @@ export function buildRoom(scene, { low = false } = {}) {
   for (let z = -8; z <= 8; z += 8) box(HX * 2, 0.22, 0.22, woodDark, 0, H - 0.4, z);
 
   // ---------- lighting ----------
-  const hemi = new THREE.HemisphereLight('#ffe9c9', '#2a1a10', 0.6);
+  const hemi = new THREE.HemisphereLight('#ffeedd', '#3a2a20', 0.8);
   scene.add(hemi);
-  const lights = { warm: [], spots: [] }; // for themes: [light, base intensity]
+  const sun = directionalLights(root, low);
+  const lights = { warm: [[sun.fill, sun.fill.intensity]], spots: [] }; // for themes: [light, base intensity]
+  const glows = []; // lights that also glow in the air (postfx.js)
   const warm = (x, y, z, intensity, dist) => {
     const p = new THREE.PointLight('#ffc27a', intensity, dist, 1.8);
     p.position.set(x, y, z);
@@ -123,21 +183,22 @@ export function buildRoom(scene, { low = false } = {}) {
     g.position.set(x, 2.45, z);
     g.rotation.y = ry;
     root.add(g);
-    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.03, 16), brass);
+    const plate = new THREE.Mesh(Cyl(0.08, 0.08, 0.03, 16), brass);
     plate.rotation.x = Math.PI / 2;
     plate.position.z = 0.02;
-    const armM = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.22, 8), brass);
+    const armM = new THREE.Mesh(Cyl(0.015, 0.015, 0.22, 8), brass);
     armM.rotation.x = Math.PI / 2; armM.position.set(0, 0, 0.12);
-    const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.13, 0.18, 20, 1, true), new THREE.MeshStandardMaterial({ color: '#f3e0b5', emissive: '#ffb860', emissiveIntensity: 1.4, side: THREE.DoubleSide, roughness: 0.8 }));
+    const shade = new THREE.Mesh(Cyl(0.08, 0.13, 0.18, 20, 1, true), new THREE.MeshStandardMaterial({ color: '#f3e0b5', emissive: '#ffb860', emissiveIntensity: 2.6, side: THREE.DoubleSide, roughness: 0.8 }));
     shade.position.set(0, 0.08, 0.24);
     g.add(plate, armM, shade);
   };
   [-11, -3, 3, 11].forEach((x) => { sconce(x, -HZ + 0.02, 0); sconce(x, HZ - 0.02, Math.PI); });
   [-7, 7].forEach((z) => { sconce(-HX + 0.02, z, Math.PI / 2); sconce(HX - 0.02, z, -Math.PI / 2); });
-  warm(-9, 2.6, -9.5, 6, 9); warm(9, 2.6, -9.5, 6, 9); warm(-9, 2.6, 9.5, 6, 9); warm(9, 2.6, 9.5, 6, 9);
+  [[-9, -9.5], [9, -9.5], [-9, 9.5], [9, 9.5]].forEach(([x, z]) => glows.push({ light: warm(x, 2.6, z, 6, 9), k: 0.0016 }));
 
   // Billiard-style lamp over each table (casts the shadows).
   // The poker lamp is softer and wider so the felt is evenly lit and card faces don't glare.
+  const lamps = [];
   const tableLamp = (cx, cz, wide) => {
     const spot = wide ? new THREE.SpotLight('#ffe6c0', 11, 12, 1.15, 0.75, 1.5) : new THREE.SpotLight('#ffe0ad', 11, 12, 0.95, 0.9, 1.5);
     spot.position.set(cx, 3.6, cz);
@@ -146,6 +207,8 @@ export function buildRoom(scene, { low = false } = {}) {
     spot.shadow.mapSize.set(2048, 2048);
     spot.shadow.bias = -0.0003;
     spot.shadow.normalBias = 0.02;
+    spot.userData.soft = 46; // lamp size, for the soft shadow edges
+    lamps.push(spot);
     root.add(spot, spot.target);
     lights.spots.push([spot, spot.intensity]);
     if (wide) {
@@ -156,24 +219,25 @@ export function buildRoom(scene, { low = false } = {}) {
       lights.spots.push([fill, fill.intensity]);
     }
     const glass = new THREE.MeshStandardMaterial({ color: '#0f5d2d', roughness: 0.25, metalness: 0.3, side: THREE.DoubleSide });
-    const glow = new THREE.MeshBasicMaterial({ color: '#fff1cf' });
+    glass.userData.plain = true; // enamel: no noise
+    const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffe2ae').multiplyScalar(5) }); // brighter than white: blooms
     const n = wide ? 3 : 1;
     for (let i = 0; i < n; i++) {
       const ox = (i - (n - 1) / 2) * 1.1;
-      const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.5, 0.32, 28, 1, true), glass);
+      const shade = new THREE.Mesh(Cyl(0.22, 0.5, 0.32, 28, 1, true), glass);
       shade.position.set(cx + ox, 3.15, cz);
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 10), glow);
+      const bulb = new THREE.Mesh(Ball(0.1, 16, 10), glow);
       bulb.position.set(cx + ox, 3.05, cz);
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.22, 0.06, 20), brass);
+      const cap = new THREE.Mesh(Cyl(0.06, 0.22, 0.06, 20), brass);
       cap.position.set(cx + ox, 3.33, cz);
       root.add(shade, bulb, cap);
     }
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, wide ? 2.6 : 0.5, 10), brass);
+    const bar = new THREE.Mesh(Cyl(0.025, 0.025, wide ? 2.6 : 0.5, 10), brass);
     bar.rotation.z = Math.PI / 2;
     bar.position.set(cx, 3.38, cz);
     root.add(bar);
     [-1, 1].forEach((s) => {
-      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, H - 3.38, 6), brass);
+      const chain = new THREE.Mesh(Cyl(0.008, 0.008, H - 3.38, 6), brass);
       chain.position.set(cx + s * (wide ? 1.1 : 0.2), (H + 3.38) / 2, cz);
       root.add(chain);
     });
@@ -203,7 +267,7 @@ export function buildRoom(scene, { low = false } = {}) {
   // The customers' side faces the room (+z); the bartender works between the counter and the back bar.
   rbox(bx1 - bx0, 1.05, 0.7, 0.03, woodDark, 0, 0.525, barZ, { cast: true });
   for (let x = bx0 + 0.5; x < bx1; x += 1) rbox(0.8, 0.75, 0.04, 0.01, woodMid, x, 0.55, barZ + 0.36);
-  rbox(bx1 - bx0 + 0.2, 0.06, 0.85, 0.02, new THREE.MeshStandardMaterial({ map: TX.marble(), roughness: 0.15, metalness: 0.1 }), 0, 1.08, barZ, { cast: true });
+  rbox(bx1 - bx0 + 0.2, 0.06, 0.85, 0.02, new THREE.MeshPhysicalMaterial({ map: TX.marble(), roughness: 0.15, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.06 }), 0, 1.08, barZ, { cast: true });
   box(bx1 - bx0, 0.05, 0.05, brass, 0, 0.12, barZ + 0.42); // foot rail
   collide(bx0 - 0.1, bx1 + 0.1, -HZ, barZ + 0.38); // counter + everything behind it
   // Stools
@@ -211,11 +275,12 @@ export function buildRoom(scene, { low = false } = {}) {
     const s = new THREE.Group();
     s.position.set(x, 0, barZ + 0.95);
     root.add(s);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.75, 10), chrome); pole.position.y = 0.38;
-    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 0.04, 20), chrome); foot.position.y = 0.02;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.015, 8, 24), chrome); ring.rotation.x = Math.PI / 2; ring.position.y = 0.3;
-    const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.19, 0.1, 24), leatherRed); seat.position.y = 0.78;
-    [pole, foot, ring, seat].forEach((m) => { m.castShadow = true; s.add(m); });
+    const pole = new THREE.Mesh(Cyl(0.035, 0.035, 0.75, 10), chrome); pole.position.y = 0.38;
+    const foot = new THREE.Mesh(TurnedSmooth([[0, 0], [0.235, 0], [0.245, 0.008], [0.2, 0.026], [0.09, 0.042], [0.045, 0.075], [0.035, 0.1]], 28), chrome);
+    const ring = new THREE.Mesh(Ring3(0.17, 0.015, 8, 24), chrome); ring.rotation.x = Math.PI / 2; ring.position.y = 0.3;
+    const seat = new THREE.Mesh(TurnedSmooth([[0, -0.05], [0.17, -0.05], [0.205, -0.035], [0.215, 0], [0.2, 0.04], [0.12, 0.062], [0, 0.068]], 28), leatherRed); seat.position.y = 0.78;
+    const band = new THREE.Mesh(Ring3(0.196, 0.009, 8, 32), chrome); band.rotation.x = Math.PI / 2; band.position.y = 0.742;
+    [pole, foot, ring, seat, band].forEach((m) => { m.castShadow = true; s.add(m); });
   }
   // Back bar: shelves, mirror, bottles
   const backZ = -HZ + 0.25;
@@ -226,26 +291,39 @@ export function buildRoom(scene, { low = false } = {}) {
   [1.35, 1.85, 2.35].forEach((y) => box(bx1 - bx0, 0.04, 0.3, woodDark, 0, y, -HZ + 0.17));
   // Bottles: merged per color group
   const bottleGeos = {};
+  const labelGeos = {};
   const bottleColors = ['#2e7d32', '#6d3b12', '#b0bec5', '#8e1c1c', '#c9a227', '#1a237e', '#004d40'];
   [1.37, 1.87, 2.37].forEach((y) => {
     for (let x = bx0 + 0.25; x < bx1 - 0.1; x += 0.22 + TX.rand() * 0.08) {
       const tall = 0.22 + TX.rand() * 0.14;
-      const pts = [[0, 0], [0.04, 0], [0.042, 0.02], [0.042, tall * 0.65], [0.018, tall * 0.85], [0.014, tall], [0, tall]].map(([r, h]) => new THREE.Vector2(r, h));
-      const geo = new THREE.LatheGeometry(pts, 12);
+      // Round-shouldered, square-shouldered or squat, with a lip and a cap.
+      const style = Math.floor(TX.rand() * 3);
+      const wide = 0.036 + TX.rand() * 0.01;
+      const shoulder = tall * [0.55, 0.68, 0.5][style];
+      const geo = TurnedSmooth([[0, 0], [wide * 0.92, 0], [wide, 0.006], [wide, shoulder * 0.5], [wide, shoulder], [wide * [0.6, 0.85, 0.7][style], shoulder + tall * 0.08], [0.015, tall * 0.84], [0.0135, tall * 0.94], [0.017, tall * 0.95], [0.017, tall], [0, tall]], 12, 16);
+      const label = Cyl(wide + 0.0008, wide + 0.0008, shoulder * 0.42, 14, 1, true, 0, Math.PI * 1.1);
+      label.rotateY(-Math.PI * 0.55);
       geo.translate(x, y + 0.02, -HZ + 0.17 + (TX.rand() - 0.5) * 0.1);
+      const at = geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox);
+      label.translate((at.min.x + at.max.x) / 2, y + 0.02 + shoulder * 0.45, (at.min.z + at.max.z) / 2);
+      const lc = ['#efe6cf', '#d9c08a', '#f4f4f0', '#7a1d1d'][Math.floor(TX.rand() * 4)];
+      (labelGeos[lc] = labelGeos[lc] || []).push(label);
       const c = bottleColors[Math.floor(TX.rand() * bottleColors.length)];
       (bottleGeos[c] = bottleGeos[c] || []).push(geo);
     }
   });
+  // Coloured glass: see-through in the middle, bright reflections, darker towards the edge.
   Object.entries(bottleGeos).forEach(([c, geos]) => {
-    root.add(new THREE.Mesh(mergeGeometries(geos), new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.08, metalness: 0, transmission: low ? 0 : 0.6, thickness: 0.05, transparent: true, opacity: 0.88, emissive: c, emissiveIntensity: 0.12 })));
+    const glass = new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.06, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, transparent: true, opacity: 0.86, emissive: c, emissiveIntensity: 0.14, envMapIntensity: 1.6 });
+    root.add(new THREE.Mesh(mergeGeometries(geos), enhance(glass, { sss: c, sssAmount: 1.6, rim: 0.8 })));
   });
+  Object.entries(labelGeos).forEach(([c, geos]) => root.add(new THREE.Mesh(mergeGeometries(geos), M(c, 0.85))));
   // Beer taps
   for (let i = 0; i < 4; i++) {
     const tap = new THREE.Group();
     tap.position.set(-0.6 + i * 0.4, 1.11, barZ + 0.15);
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.25, 10), chrome); base.position.y = 0.125;
-    const handle = new THREE.Mesh(new RoundedBoxGeometry(0.05, 0.18, 0.05, 2, 0.015), M(['#c62828', '#f9a825', '#2e7d32', '#1565c0'][i], 0.4)); handle.position.y = 0.33;
+    const base = new THREE.Mesh(Cyl(0.03, 0.03, 0.25, 10), chrome); base.position.y = 0.125;
+    const handle = new THREE.Mesh(Rounded(0.05, 0.18, 0.05, 2, 0.015), M(['#c62828', '#f9a825', '#2e7d32', '#1565c0'][i], 0.4)); handle.position.y = 0.33;
     tap.add(base, handle);
     root.add(tap);
   }
@@ -256,6 +334,7 @@ export function buildRoom(scene, { low = false } = {}) {
   root.add(neon);
   const neonLight = new THREE.PointLight('#ff3b7a', 5, 7, 2);
   neonLight.position.set(0, 3.3, -HZ + 0.8);
+  glows.push({ light: neonLight, k: 0.0035 });
   root.add(neonLight);
   animated.push((dt, t) => {
     const flick = (Math.sin(t * 37) > 0.995 || (t % 11 > 10.85)) ? 0.35 : 1;
@@ -273,7 +352,7 @@ export function buildRoom(scene, { low = false } = {}) {
   collide(-1.8, 1.8, fpZ - 1.1, HZ);
   // logs
   [[-0.3, 0.3], [0.25, -0.3], [0, 0]].forEach(([x, r], i) => {
-    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.9, 10), M('#3e2615', 1));
+    const log = new THREE.Mesh(Cyl(0.07, 0.08, 0.9, 10), M('#3e2615', 1));
     log.rotation.set(0, r, Math.PI / 2);
     log.position.set(x * 0.3, 0.17 + i * 0.07, fpZ - 0.38);
     root.add(log);
@@ -291,6 +370,7 @@ export function buildRoom(scene, { low = false } = {}) {
   let fireScale = 1;
   const fireLight = new THREE.PointLight('#ff8a2a', 9, 9, 1.6);
   fireLight.position.set(0, 0.8, fpZ - 1.0);
+  glows.push({ light: fireLight, k: 0.0042 });
   root.add(fireLight);
   animated.push((dt, t) => {
     flames.forEach(({ f, phase, base }) => {
@@ -308,22 +388,26 @@ export function buildRoom(scene, { low = false } = {}) {
     g.rotation.y = ry;
     root.add(g);
     const parts = [
-      [w, 0.42, 0.95, 0, 0.3, 0], [w, 0.75, 0.25, 0, 0.72, 0.38], [0.22, 0.62, 0.95, -w / 2, 0.5, 0], [0.22, 0.62, 0.95, w / 2, 0.5, 0],
+      [w, 0.42, 0.95, 0, 0.3, 0, { r: 0.05, puff: 0.012 }],
+      [w, 0.75, 0.25, 0, 0.72, 0.38, { r: 0.1, puff: 0.03, tufts: { face: 'z', sign: -1, cols: Math.max(2, Math.round(w * 2.4)), rows: 2, depth: 0.045 } }],
+      [0.24, 0.62, 0.95, -w / 2, 0.5, 0, { r: 0.1, puff: 0.02 }], [0.24, 0.62, 0.95, w / 2, 0.5, 0, { r: 0.1, puff: 0.02 }],
     ];
-    parts.forEach(([pw, ph, pd, px, py, pz]) => {
-      const m = new THREE.Mesh(new RoundedBoxGeometry(pw, ph, pd, 3, 0.06), leatherBrown);
+    parts.forEach(([pw, ph, pd, px, py, pz, soft]) => {
+      const geo = Cushion(pw, ph, pd, soft);
+      const m = new THREE.Mesh(geo, leatherBrown);
+      if (soft.tufts) geo.userData.buttons.forEach(([bx, by, bz]) => { const b = new THREE.Mesh(Ball(0.014, 10, 8), brass); b.position.set(px + bx, py + by, pz + bz); g.add(b); });
       m.position.set(px, py, pz); m.castShadow = true; m.receiveShadow = true;
       g.add(m);
     });
     const cushions = Math.max(1, Math.round(w / 0.9));
     for (let i = 0; i < cushions; i++) {
-      const c = new THREE.Mesh(new RoundedBoxGeometry(w / cushions - 0.08, 0.14, 0.75, 3, 0.06), leatherBrown);
+      const c = new THREE.Mesh(Cushion(w / cushions - 0.06, 0.16, 0.76, { r: 0.06, puff: 0.035 }), leatherBrown);
       c.position.set(-w / 2 + (i + 0.5) * (w / cushions), 0.58, -0.05);
       c.castShadow = true;
       g.add(c);
     }
     [[-w / 2 + 0.1, -0.4], [w / 2 - 0.1, -0.4], [-w / 2 + 0.1, 0.4], [w / 2 - 0.1, 0.4]].forEach(([fx, fz]) => {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.02, 0.1, 8), trim);
+      const leg = new THREE.Mesh(Cyl(0.03, 0.02, 0.1, 8), trim);
       leg.position.set(fx, 0.05, fz);
       g.add(leg);
     });
@@ -339,9 +423,9 @@ export function buildRoom(scene, { low = false } = {}) {
   rbox(1.6, 0.06, 0.8, 0.02, woodDark, 0, 0.45, HZ - 2.7, { cast: true });
   [[-0.7, -0.33], [0.7, -0.33], [-0.7, 0.33], [0.7, 0.33]].forEach(([x, z]) => box(0.05, 0.42, 0.05, trim, x, 0.21, HZ - 2.7 + z));
   collide(-0.85, 0.85, HZ - 3.15, HZ - 2.25);
-  const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.1, 16), M('#eeeeee', 0.3));
+  const mug = new THREE.Mesh(Cyl(0.045, 0.04, 0.1, 16), M('#eeeeee', 0.3));
   add(mug, 0.4, 0.53, HZ - 2.6, { cast: true });
-  const deck = new THREE.Mesh(new RoundedBoxGeometry(0.09, 0.04, 0.13, 2, 0.008), M('#b71c1c', 0.4));
+  const deck = new THREE.Mesh(Rounded(0.09, 0.04, 0.13, 2, 0.008), M('#b71c1c', 0.4));
   add(deck, -0.3, 0.5, HZ - 2.75, { ry: 0.4, cast: true });
   // Rug in the lounge
   const loungeRug = new THREE.Mesh(new THREE.CircleGeometry(2.6, 48), new THREE.MeshStandardMaterial({ map: TX.fabric('#5b2a1a', [4, 4]), roughness: 1 }));
@@ -356,16 +440,16 @@ export function buildRoom(scene, { low = false } = {}) {
     let map;
     let h = w * 1.333;
     if (p instanceof HTMLCanvasElement) {
-      map = new THREE.CanvasTexture(p);
+      h = w * (p.height / p.width);
+      map = new THREE.CanvasTexture(TX.capCanvas(p));
       map.colorSpace = THREE.SRGBColorSpace;
       map.anisotropy = 4;
-      h = w * (p.height / p.width);
     } else map = TX.posterTex(p);
     const g = new THREE.Group();
     g.position.set(x, 2.45, z);
     g.rotation.y = ry;
     root.add(g);
-    const frame = new THREE.Mesh(new RoundedBoxGeometry(w + 0.16, h + 0.16, 0.06, 2, 0.02), M('#1a120b', 0.35));
+    const frame = new THREE.Mesh(Rounded(w + 0.16, h + 0.16, 0.06, 2, 0.02), M('#1a120b', 0.35));
     frame.position.z = 0.03;
     const art = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map, roughness: 0.6 }));
     art.position.z = 0.065;
@@ -373,7 +457,7 @@ export function buildRoom(scene, { low = false } = {}) {
     glassP.position.z = 0.07;
     g.add(frame, art, glassP);
     // little brass picture light
-    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, w * 0.6, 12), brass);
+    const lamp = new THREE.Mesh(Cyl(0.03, 0.03, w * 0.6, 12), brass);
     lamp.rotation.z = Math.PI / 2;
     lamp.position.set(0, h / 2 + 0.18, 0.16);
     g.add(lamp);
@@ -398,18 +482,18 @@ export function buildRoom(scene, { low = false } = {}) {
     g.rotation.y = ry;
     root.add(g);
     const sides = [[0.06, 2.6, 0.45, -0.97, 1.3], [0.06, 2.6, 0.45, 0.97, 1.3], [2, 0.06, 0.45, 0, 2.6], [2, 0.06, 0.45, 0, 0.03], [2, 2.6, 0.03, 0, 1.3, -0.21]];
-    sides.forEach(([w, h, d, px, py, pz = 0]) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), woodDark); m.position.set(px, py, pz); m.castShadow = true; g.add(m); });
+    sides.forEach(([w, h, d, px, py, pz = 0]) => { const m = new THREE.Mesh(Box(w, h, d), woodDark); m.position.set(px, py, pz); m.castShadow = true; g.add(m); });
     const books = {};
     const colors = ['#8e1c1c', '#1b3a5c', '#2e5d32', '#7a5c1e', '#4a235a', '#b5651d', '#263238'];
     for (let r = 0; r < 5; r++) {
       const y = 0.06 + r * 0.51;
-      if (r > 0) { const sh = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.04, 0.42), woodDark); sh.position.y = y; g.add(sh); }
+      if (r > 0) { const sh = new THREE.Mesh(Box(1.9, 0.04, 0.42), woodDark); sh.position.y = y; g.add(sh); }
       let bxp = -0.9;
       while (bxp < 0.85) {
         const bw = 0.04 + TX.rand() * 0.05;
         const bh = 0.28 + TX.rand() * 0.14;
         const lean = TX.rand() < 0.08 ? 0.25 : 0;
-        const geo = new THREE.BoxGeometry(bw, bh, 0.28);
+        const geo = Box(bw, bh, 0.28);
         geo.rotateZ(lean);
         geo.translate(bxp + bw / 2, y + 0.02 + bh / 2, 0);
         const c = colors[Math.floor(TX.rand() * colors.length)];
@@ -424,16 +508,19 @@ export function buildRoom(scene, { low = false } = {}) {
   collide(-HX, -HX + 0.55, -9.7, -7.5);
   collide(-HX, -HX + 0.55, 7.5, 9.7);
 
+  const potMat = M('#7b4a2d', 0.75);
+  const leafMats = ['#2c6b2f', '#3b8040'].map((c) => enhance(M(c, 0.5, { side: THREE.DoubleSide }), { noise: 0.5, scale: 30, sss: '#a5d94a', sssAmount: 1.3 }));
   const plant = (x, z) => {
-    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.25, 0.6, 20), M('#7b4a2d', 0.6));
-    add(pot, x, 0.3, z, { cast: true });
-    for (let i = 0; i < 14; i++) {
-      const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), M(i % 2 ? '#2e7d32' : '#388e3c', 0.8));
-      leaf.scale.set(0.45, 1.6, 0.15);
-      const a = (i / 14) * Math.PI * 2;
-      leaf.position.set(x + Math.cos(a) * 0.15, 0.95 + (i % 3) * 0.12, z + Math.sin(a) * 0.15);
-      leaf.rotation.set(Math.sin(a) * 0.6, a, Math.cos(a) * 0.6);
+    const pot = new THREE.Mesh(TurnedSmooth([[0, 0], [0.22, 0], [0.24, 0.02], [0.29, 0.3], [0.31, 0.5], [0.345, 0.52], [0.345, 0.58], [0.31, 0.59], [0.29, 0.54], [0, 0.53]], 24), potMat);
+    add(pot, x, 0, z, { cast: true });
+    for (let i = 0; i < 26; i++) {
+      const ring = i / 26;
+      const leaf = new THREE.Mesh(Leaf(0.55 + TX.rand() * 0.35, 0.13 + TX.rand() * 0.05, 0.35 + ring * 1.25 + TX.rand() * 0.3), leafMats[i % 2]);
+      leaf.position.set(x, 0.53, z);
+      leaf.rotation.y = i * 2.399963;
+      leaf.translateZ(0.03 + ring * 0.07);
       leaf.castShadow = true;
+      leaf.receiveShadow = true;
       root.add(leaf);
     }
     collide(x - 0.4, x + 0.4, z - 0.4, z + 0.4);
@@ -455,7 +542,8 @@ export function buildRoom(scene, { low = false } = {}) {
       for (let k = 0; k < 14; k++) if (TX.rand() > 0.45) g.fillRect(bxp + 4 + TX.rand() * (bw - 10), h - bh + 8 + TX.rand() * (bh - 16), 4, 5);
     }
   });
-  [-6.5, 7].forEach((z) => {
+  const curtainMat = enhance(surface(new THREE.MeshPhysicalMaterial({ map: TX.fabric('#5c1a1a', [2, 4]), roughness: 0.95, side: THREE.DoubleSide, sheen: 1, sheenRoughness: 0.45, sheenColor: new THREE.Color('#c04a3a') })), { noise: 0.25, scale: 60 }); // velvet
+  WINDOWS.forEach((z) => {
     const g = new THREE.Group();
     g.position.set(HX - 0.02, 2.2, z);
     g.rotation.y = -Math.PI / 2;
@@ -464,19 +552,18 @@ export function buildRoom(scene, { low = false } = {}) {
     view.position.z = 0.01;
     g.add(view);
     [[2.6, 0.1, 0, 0.95], [2.6, 0.1, 0, -0.95], [0.1, 2, -1.25, 0], [0.1, 2, 1.25, 0], [0.06, 1.8, 0, 0], [2.4, 0.06, 0, 0]].forEach(([w, h, px, py]) => {
-      const f = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.08), trim);
+      const f = new THREE.Mesh(Box(w, h, 0.08), trim);
       f.position.set(px, py, 0.04);
+      f.castShadow = true;
       g.add(f);
     });
     [-1, 1].forEach((s) => {
-      const curtain = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 2.6, 8, 1), new THREE.MeshStandardMaterial({ map: TX.fabric('#5c1a1a', [2, 4]), roughness: 1, side: THREE.DoubleSide }));
-      const p = curtain.geometry.attributes.position;
-      for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * 18) * 0.04);
-      curtain.geometry.computeVertexNormals();
+      const curtain = new THREE.Mesh(Drape(0.6, 2.6), curtainMat);
+      curtain.castShadow = curtain.receiveShadow = true;
       curtain.position.set(s * 1.5, -0.1, 0.12);
       g.add(curtain);
     });
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 3.6, 8), brass);
+    const rod = new THREE.Mesh(Cyl(0.02, 0.02, 3.6, 8), brass);
     rod.rotation.z = Math.PI / 2;
     rod.position.set(0, 1.25, 0.14);
     g.add(rod);
@@ -487,9 +574,9 @@ export function buildRoom(scene, { low = false } = {}) {
   juke.position.set(HX - 0.6, 0, -9.6);
   juke.rotation.y = -Math.PI / 4;
   root.add(juke);
-  const jb = new THREE.Mesh(new RoundedBoxGeometry(1.0, 1.6, 0.6, 4, 0.12), M('#5d2a12', 0.35));
+  const jb = new THREE.Mesh(Rounded(1.0, 1.6, 0.6, 4, 0.12), M('#5d2a12', 0.35));
   jb.position.y = 0.8; jb.castShadow = true; juke.add(jb);
-  const arch = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 12, 32, Math.PI), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1, 0.2), toneMapped: false }));
+  const arch = new THREE.Mesh(Ring3(0.42, 0.06, 12, 32, Math.PI), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1, 0.2), toneMapped: false }));
   arch.position.set(0, 1.18, -0.31); arch.rotation.y = Math.PI;
   arch.userData.dynamic = true; // its colour cycles
   juke.add(arch);
@@ -507,9 +594,9 @@ export function buildRoom(scene, { low = false } = {}) {
   door.position.set(HX - 0.03, 0, 3.3);
   door.rotation.y = -Math.PI / 2;
   root.add(door);
-  const dslab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.3, 0.06), woodDark); dslab.position.y = 1.15; door.add(dslab);
-  [[1.3, 0.1, 0, 2.35], [0.1, 2.4, -0.6, 1.2], [0.1, 2.4, 0.6, 1.2]].forEach(([w, h, x, y]) => { const f = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.1), trim); f.position.set(x, y, 0.02); door.add(f); });
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), brass); knob.position.set(0.4, 1.05, 0.06); door.add(knob);
+  const dslab = new THREE.Mesh(Box(1.1, 2.3, 0.06), woodDark); dslab.position.y = 1.15; door.add(dslab);
+  [[1.3, 0.1, 0, 2.35], [0.1, 2.4, -0.6, 1.2], [0.1, 2.4, 0.6, 1.2]].forEach(([w, h, x, y]) => { const f = new THREE.Mesh(Box(w, h, 0.1), trim); f.position.set(x, y, 0.02); door.add(f); });
+  const knob = new THREE.Mesh(Ball(0.04, 12, 10), brass); knob.position.set(0.4, 1.05, 0.06); door.add(knob);
   const exitSign = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.16), new THREE.MeshBasicMaterial({ map: TX.neon('EXIT', '#43a047'), transparent: true, toneMapped: false, color: new THREE.Color(1.6, 1.6, 1.6) }));
   exitSign.position.set(0, 2.6, 0.05); door.add(exitSign);
 
@@ -521,12 +608,12 @@ export function buildRoom(scene, { low = false } = {}) {
   root.add(cb);
   const frameMat = new THREE.MeshStandardMaterial({ map: TX.darkWood([2, 1]), color: '#a0703f', roughness: 0.55 });
   [[CB.w + 0.24, 0.12, 0, CB.h / 2 + 0.06], [CB.w + 0.24, 0.12, 0, -CB.h / 2 - 0.06], [0.12, CB.h, -CB.w / 2 - 0.06, 0], [0.12, CB.h, CB.w / 2 + 0.06, 0]].forEach(([w, h, x, y]) => {
-    const f = new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.07, 2, 0.02), frameMat);
+    const f = new THREE.Mesh(Rounded(w, h, 0.07, 2, 0.02), frameMat);
     f.position.set(x, y, 0.035);
     f.castShadow = true;
     cb.add(f);
   });
-  const backing = new THREE.Mesh(new THREE.BoxGeometry(CB.w, CB.h, 0.02), M('#1e2321', 1));
+  const backing = new THREE.Mesh(Box(CB.w, CB.h, 0.02), M('#1e2321', 1));
   backing.position.z = 0.012;
   cb.add(backing);
   // The slate: world.js draws the chalk scoreboard onto this material's texture.
@@ -535,30 +622,31 @@ export function buildRoom(scene, { low = false } = {}) {
   slate.position.z = 0.024;
   cb.add(slate);
   // Ledge with chalk sticks and an eraser.
-  const ledge = new THREE.Mesh(new RoundedBoxGeometry(CB.w + 0.1, 0.035, 0.11, 2, 0.012), frameMat);
+  const ledge = new THREE.Mesh(Rounded(CB.w + 0.1, 0.035, 0.11, 2, 0.012), frameMat);
   ledge.position.set(0, -CB.h / 2 - 0.13, 0.07);
   ledge.castShadow = true;
   cb.add(ledge);
   [['#f4f1e8', -1.0, 0.2], ['#f4f1e8', -0.86, -0.3], ['#ffe27a', 0.55, 0.1], ['#ff9ec4', 0.7, -0.15], ['#9fd9ff', 1.1, 0.35]].forEach(([c, x, r]) => {
-    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0065, x < 0 ? 0.085 : 0.055, 8), M(c, 1));
+    const stick = new THREE.Mesh(Cyl(0.0065, 0.0065, x < 0 ? 0.085 : 0.055, 8), M(c, 1));
     stick.rotation.set(Math.PI / 2, 0, Math.PI / 2 + r);
     stick.position.set(x, -CB.h / 2 - 0.106, 0.08);
     cb.add(stick);
   });
   const eraser = new THREE.Group();
-  const eTop = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.035, 0.065, 2, 0.01), M('#8d5a32', 0.6));
-  const eFelt = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.018, 0.06), M('#3d3d3d', 1));
+  const eTop = new THREE.Mesh(Rounded(0.16, 0.035, 0.065, 2, 0.01), M('#8d5a32', 0.6));
+  const eFelt = new THREE.Mesh(Box(0.155, 0.018, 0.06), M('#3d3d3d', 1));
   eFelt.position.y = -0.026;
   eraser.add(eTop, eFelt);
   eraser.position.set(-0.25, -CB.h / 2 - 0.068, 0.075);
   eraser.rotation.y = 0.12;
   cb.add(eraser);
   // Picture lamp so the board reads from across the room.
-  const cbLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.6, 12), brass);
+  const cbLamp = new THREE.Mesh(Cyl(0.03, 0.03, 1.6, 12), brass);
   cbLamp.rotation.z = Math.PI / 2;
   cbLamp.position.set(0, CB.h / 2 + 0.22, 0.2);
   cb.add(cbLamp);
   const cbLight = new THREE.SpotLight('#fff2dc', 6, 5, 0.9, 0.85, 1.5);
+  cbLight.userData.keep = true; // phones keep this one: the chalkboard and the dartboard are read by it
   cbLight.position.set(HX - 0.45, CB.y + CB.h / 2 + 0.2, CB.z);
   cbLight.target.position.set(HX, CB.y - 0.3, CB.z);
   root.add(cbLight, cbLight.target);
@@ -568,11 +656,11 @@ export function buildRoom(scene, { low = false } = {}) {
   const cm = new THREE.Group();
   cm.position.set(-6.15, 0, -HZ + 0.36);
   root.add(cm);
-  const cmBody = new THREE.Mesh(new RoundedBoxGeometry(0.78, 1.72, 0.52, 3, 0.04), new THREE.MeshStandardMaterial({ map: TX.darkWood([1, 2]), color: '#7a3b1c', roughness: 0.45 }));
+  const cmBody = new THREE.Mesh(Rounded(0.78, 1.72, 0.52, 3, 0.04), new THREE.MeshStandardMaterial({ map: TX.darkWood([1, 2]), color: '#7a3b1c', roughness: 0.45 }));
   cmBody.position.y = 0.86;
   cmBody.castShadow = true;
   cm.add(cmBody);
-  const cmTop = new THREE.Mesh(new RoundedBoxGeometry(0.82, 0.08, 0.56, 2, 0.02), chrome);
+  const cmTop = new THREE.Mesh(Rounded(0.82, 0.08, 0.56, 2, 0.02), chrome);
   cmTop.position.y = 1.74;
   cm.add(cmTop);
   const cmPanelTex = TX.canvasTex(256, 320, (g, w, h) => {
@@ -600,10 +688,10 @@ export function buildRoom(scene, { low = false } = {}) {
   const cmKnobs = [];
   for (let i = 0; i < 6; i++) {
     const knob = new THREE.Group();
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.06, 8), chrome);
+    const stem = new THREE.Mesh(Cyl(0.012, 0.012, 0.06, 8), chrome);
     stem.rotation.x = Math.PI / 2;
     stem.position.z = 0.03;
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.02, 16), chrome);
+    const handle = new THREE.Mesh(Cyl(0.028, 0.028, 0.02, 16), chrome);
     handle.rotation.x = Math.PI / 2;
     handle.position.z = 0.065;
     knob.add(stem, handle);
@@ -612,7 +700,7 @@ export function buildRoom(scene, { low = false } = {}) {
     cm.add(knob);
     cmKnobs.push(knob);
   }
-  const tray = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 0.08), chrome);
+  const tray = new THREE.Mesh(Box(0.4, 0.1, 0.08), chrome);
   tray.position.set(0, 0.42, 0.27);
   cm.add(tray);
   collide(-6.6, -5.7, -HZ, -HZ + 0.66);
@@ -621,9 +709,9 @@ export function buildRoom(scene, { low = false } = {}) {
   const alarm = new THREE.Group();
   alarm.position.set(2, H - 0.025, 3);
   root.add(alarm);
-  const alarmBody = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.04, 24), M('#efefe8', 0.6));
+  const alarmBody = new THREE.Mesh(Cyl(0.075, 0.085, 0.04, 24), M('#efefe8', 0.6));
   alarm.add(alarmBody);
-  const alarmLed = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 0.05, 0.05), toneMapped: false }));
+  const alarmLed = new THREE.Mesh(Ball(0.008, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 0.05, 0.05), toneMapped: false }));
   alarmLed.position.set(0.04, -0.022, 0);
   alarmLed.userData.dynamic = true;
   alarm.add(alarmLed);
@@ -641,10 +729,10 @@ export function buildRoom(scene, { low = false } = {}) {
   });
   const cface = new THREE.Mesh(new THREE.CircleGeometry(0.4, 40), new THREE.MeshStandardMaterial({ map: face, roughness: 0.6 }));
   cface.position.z = 0.03;
-  const crim = new THREE.Mesh(new THREE.TorusGeometry(0.41, 0.035, 10, 40), brass);
+  const crim = new THREE.Mesh(Ring3(0.41, 0.035, 10, 40), brass);
   crim.position.z = 0.03;
   clock.add(cface, crim);
-  const hand = (len, w) => { const h = new THREE.Mesh(new THREE.BoxGeometry(w, len, 0.01), M('#111', 0.5)); h.geometry.translate(0, len / 2, 0); h.position.z = 0.05; h.userData.dynamic = true; clock.add(h); return h; };
+  const hand = (len, w) => { const h = new THREE.Mesh(Box(w, len, 0.01), M('#111', 0.5)); h.geometry.translate(0, len / 2, 0); h.position.z = 0.05; h.userData.dynamic = true; clock.add(h); return h; };
   const hh = hand(0.2, 0.03), mh = hand(0.3, 0.02), sh = hand(0.33, 0.008);
   sh.material = M('#c62828', 0.5);
   animated.push(() => {
@@ -661,13 +749,13 @@ export function buildRoom(scene, { low = false } = {}) {
   const fan = new THREE.Group();
   fan.position.set(0, H - 0.55, 0.5);
   root.add(fan);
-  const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.15, 0.2, 20), brass);
-  const rod2 = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.5, 8), brass); rod2.position.y = 0.3;
+  const motor = new THREE.Mesh(Cyl(0.18, 0.15, 0.2, 20), brass);
+  const rod2 = new THREE.Mesh(Cyl(0.025, 0.025, 0.5, 8), brass); rod2.position.y = 0.3;
   fan.add(motor, rod2);
   const blades = new THREE.Group();
   blades.userData.dynamic = true;
   for (let i = 0; i < 5; i++) {
-    const b = new THREE.Mesh(new RoundedBoxGeometry(0.9, 0.02, 0.2, 2, 0.01), woodDark);
+    const b = new THREE.Mesh(Rounded(0.9, 0.02, 0.2, 2, 0.01), woodDark);
     b.position.x = 0.6;
     const arm = new THREE.Group();
     arm.rotation.y = (i / 5) * Math.PI * 2;
@@ -683,19 +771,27 @@ export function buildRoom(scene, { low = false } = {}) {
   const rack = new THREE.Group();
   rack.position.set(HX - 0.6, 0, 5.2);
   root.add(rack);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 1.9, 10), woodDark); pole.position.y = 0.95;
-  const rbase = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.28, 0.05, 16), woodDark); rbase.position.y = 0.03;
+  const pole = new THREE.Mesh(Cyl(0.03, 0.04, 1.9, 10), woodDark); pole.position.y = 0.95;
+  const rbase = new THREE.Mesh(Cyl(0.25, 0.28, 0.05, 16), woodDark); rbase.position.y = 0.03;
   rack.add(pole, rbase);
-  for (let i = 0; i < 4; i++) { const hook = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.22, 6), brass); hook.position.set(Math.cos(i * 1.57) * 0.08, 1.8, Math.sin(i * 1.57) * 0.08); hook.rotation.set(Math.sin(i * 1.57) * 0.9, 0, -Math.cos(i * 1.57) * 0.9); rack.add(hook); }
-  const hoodie = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.4, 6, 12), velvet); hoodie.position.set(0.12, 1.45, 0); hoodie.rotation.z = 0.15; hoodie.castShadow = true; rack.add(hoodie);
+  for (let i = 0; i < 4; i++) { const hook = new THREE.Mesh(Cyl(0.012, 0.012, 0.22, 6), brass); hook.position.set(Math.cos(i * 1.57) * 0.08, 1.8, Math.sin(i * 1.57) * 0.08); hook.rotation.set(Math.sin(i * 1.57) * 0.9, 0, -Math.cos(i * 1.57) * 0.9); rack.add(hook); }
+  const hoodie = new THREE.Mesh(Pill(0.15, 0.4, 6, 12), velvet); hoodie.position.set(0.12, 1.45, 0); hoodie.rotation.z = 0.15; hoodie.castShadow = true; rack.add(hoodie);
   collide(HX - 0.9, HX - 0.3, 4.9, 5.5);
+
+  // Normal maps, roughness maps and procedural noise for everything that doesn't have its own yet.
+  [leatherRed, leatherBrown].forEach((m) => enhance(surface(m), { noise: 0.35, scale: 24, rim: 0.12 }));
+  upgrade(root);
+  root.traverse((o) => { if (o.isMesh && !o.userData.shell) o.receiveShadow = true; }); // (and fewer shader variants)
 
   // Everything that doesn't move becomes one mesh per material: hundreds of draw calls fewer.
   mergeStatic(root);
 
   return {
     root,
+    floor,
     colliders,
+    /** Lights that show in the air and in the shadows' quality (postfx.js, world.js). */
+    atmosphere: { lamps, moon: sun.moon, glows },
     /** Soft floor areas (footsteps sound muffled there). */
     rugs: [
       ...[TABLES.monopoly, TABLES.poker].map((t) => ({ x: t.x, z: t.z, hw: 4.3, hd: 3.7 })),
@@ -723,10 +819,11 @@ export function buildRoom(scene, { low = false } = {}) {
     setTheme(name) {
       const T = ROOM_THEMES[name] || ROOM_THEMES.classic;
       scene.background = new THREE.Color(T.bg);
-      hemi.color.set(T.hemi[0]); hemi.groundColor.set(T.hemi[1]); hemi.intensity = T.hemi[2];
+      hemi.color.set(T.hemi[0]); hemi.groundColor.set(T.hemi[1]); hemi.intensity = T.hemi[2] * (this.hemiBoost || 1);
       lights.warm.forEach(([l, base]) => { l.color.set(T.warm[0]); l.intensity = base * T.warm[1]; });
       lights.spots.forEach(([l, base]) => { l.color.set(T.spot[0]); l.intensity = base * T.spot[1]; });
       fireScale = T.fire;
+      sun.moon.intensity = sun.moonBase * (T.moon || 1);
       return T;
     },
   };
