@@ -3,7 +3,7 @@
 MAK PUB (formerly MITROPOLY) is a 3D first-person pub for friends, played in the browser. One room holds a **Monopoly table** (2–8 players), a **Texas Hold'em table** (2–8 players), an **Okey table** (2–4 players) and a **dartboard** (1–8 players). You walk around as a caricature character (big nose, bushy beard, floppy gnome hood, chunky sneakers), sit down at any table, and talk using proximity voice chat.
 
 Features:
-- Character editor with tabs for body, face, outfit and token, a randomize button, and your own picture on the hoodie.
+- Character editor with tabs for body, face, outfit and token, a randomize button, and your own picture on the hoodie. **🎨 Match my colours** (Outfit tab) takes the skin, hair and clothes colours from a picture; the picture never leaves your device.
 - Animated characters: they walk, breathe and blink, their hoods swing, their mouths move while they talk on voice, and they do six emotes (keys 1–6). They also react by themselves when they buy property, go to jail or win.
 - Dice rolls: the roller's character shakes the dice in their hand and throws them, and the camera swings over the board so everyone sees where the token lands.
 - A detailed club room: a bar with a neon sign, a fireplace lounge, bookshelves, a jukebox, a ceiling fan, a working clock, and the posters (Hama Makin, Pallm Dekqimi, Dhurim Pacovi).
@@ -59,16 +59,6 @@ A Render web service forgets its files on every restart and redeploy. To keep ev
 That's all: `npm install` generates the Prisma client, and the server creates the `PokerPlayer` table the first time it starts (and adds new columns to a table made by an older version). The same row holds the player's Maka, poker stats, rebuy cooldown, cigarettes and 21 personal bests; custom Monopoly boards go in a `MonopolyBoard` table it creates the same way. To create it by hand instead, run `npm run db:push` with `DATABASE_URL` set. If the database can't be reached, the server logs why and falls back to the JSON file, so the game keeps working.
 
 When the server is stopped or redeployed in the middle of a hand, everyone at the poker table keeps their chips, including what they had in the pot. Bets in an unfinished Okey Plus round and darts entry fees go back to the players.
-
-### Characters from a picture (optional, paid service)
-
-Players can upload a picture and play as that character. A 3D service builds the model, so you need an account and an API key with one of these: [Meshy](https://www.meshy.ai) (default) or [Tripo](https://www.tripo3d.ai). They charge you for every character made; check their current prices.
-
-1. Use a server with **at least 1 GB of memory, better 2 GB**. Looking at a picture takes about 550 MB, so on a smaller one (Render's free plan has 512 MB) the feature stays off.
-2. Set `IMG3D_PROVIDER` (`meshy` or `tripo`) and `IMG3D_API_KEY`.
-3. Give the 3D files a permanent place, or they are gone after the next deploy: a Render disk with `DATA_FILE` on it, or S3-compatible storage through the `CHARACTER_S3_…` variables.
-
-`IMG3D_DAILY_TOTAL` (50) caps what the whole server can make in 24 hours, and `IMG3D_DAILY_LIMIT` (5) what one player can. All settings are in `.env.example`. Without a key, the editor says so and offers **Match my colours** instead, which costs nothing.
 
 ### Voice chat behind strict networks (optional)
 
@@ -261,20 +251,6 @@ Your **Maka** is your saved poker bankroll; when you're not at a table it's show
 
 At the poker table **C** and **F** are still check/call and fold while it's your turn.
 
-## Characters from a picture
-
-**🎨 Character editor → 📷 From a picture.** Upload a photo, drawing, game or film character or figurine and play as it, in 3D, with every animation. The caricature stays the default.
-- **Best picture:** one character, whole body visible, plain background. You can add the left side, back and right side for a better result. If only the face or upper body is visible, the rest is drawn first and you say whether it's right.
-- **Generate** takes a few minutes. The steps and percentage are shown, and a small chip follows you while you play. A damaged result is tried once more by itself.
-- **Result:** turn it around and test Walk, Sit, Wave, Dance, Drink and Smoke, then **Use this character**, **Try again** or **Keep my caricature**.
-- **My characters:** keep up to 5 and switch whenever you're not at a table. Each has a name, a height (149–210 cm) and a name tag height, for horns and hats.
-- **Limits:** 5 tries in 24 hours. A try that fails comes back, except when the finished model turns out not to be human-shaped (two arms, two legs).
-- **In first person** you see the character's own sleeves, gloves or armour holding your glass, cigarette or dart. Faces don't move when they talk; the name tag gets a ring instead.
-- **Not for you?** The host can turn these characters off for a lobby (host setup or 🏠 House rules). 📷 next to a player's name shows that one player as their caricature, only on your screen.
-- **Pictures** are checked on the server first: nudity, violence and children are refused and never sent on. The check isn't perfect: it can refuse a young-looking adult, or miss something. Accepted pictures go to the 3D service, and the server deletes its copy when the job ends. Meshy is asked to delete its copy too; Tripo deletes it after 7 days.
-
-**Match my colours** gives your caricature the colours of a picture (and on a bigger server also hat, beard and glasses). That picture never leaves the server.
-
 ## The bar
 
 Walk up to the counter and press **E**. The bartender serves 🍺 Beer, 🍷 Wine, 🍸 Cocktail (martini with an olive), 🥃 Rakia, ☕ Coffee (it steams) and 🥤 Soda (straw and ice). Drinks are free and you can hold one at a time.
@@ -334,8 +310,6 @@ server/
   game/pokerEval.js Poker hand ranking
   game/darts.js     Darts games (301/501, Standard Cricket, 21, Around the Clock), turns, teams, round limit, coin flip, tiebreakers, entry fees, personal bests
   game/boards.js    Custom Monopoly boards: templates, checks, compiling a board for the engine and the browser
-  characters/       Characters from a picture: job queue (index.js), picture check (vision.mjs), 3D services (providers.js),
-                    model clean-up (clean.mjs, bones.mjs), animation test (check.mjs), files (files.js), records (store.js)
   boardStore.js     Saved boards (PostgreSQL or data/boards.json), share codes, owners
   game/dartsBoard.js Dartboard geometry, scoring, marks, throw physics, checkouts (shared with the browser)
   game/okey.js      Okey table engine (dealing, turns, timers, both scoring modes, private racks)
@@ -348,10 +322,6 @@ public/
   js/postfx.js      Floor reflection, ambient occlusion, light in the air, bloom, ACES tone mapping
   js/materials.js   Surface detail (normal and roughness maps, noise), skin, rim light, soft shadows
   js/geo.js         High-poly shapes: bevelled boxes, upholstery, turned legs
-  js/pictureCharacter.js The "From a picture" tab, the progress chip, my characters
-  js/modelBody.js   Loads a generated character, levels of detail, cross-fade from the caricature
-  js/rigPose.js     Puts the caricature's animations on any human skeleton (hands, feet, seats, capes)
-  js/fpArms.js      Your generated character's own arms in first person
   js/device.js      Phone, tablet or desktop, and the settings that belong to this device
   js/touch.js       Fingers on the 3D view: joystick, look, taps, pinch, dart flicks
   js/mobileHud.js   The phone screen: corners, bottom sheets, chat, emote wheel
@@ -389,6 +359,7 @@ public/
   js/dicePhysics.js Rigid-body dice throw, simulated up front and played back
   js/posters.js     Extra poster artwork (wanted, movie and fight posters)
   js/customizer.js  Character editor + image upload (cropped/compressed to 256px)
+  js/matchColours.js Reads the character's colours from a picture, in the browser
   js/main.js        App controller / socket wiring
 test/
   rules.js          Targeted rule checks (incl. collect / let it slide / timeout / owner offline / free rent / rent from cards)

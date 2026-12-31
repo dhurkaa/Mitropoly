@@ -42,28 +42,3 @@ model MonopolyBoard {
 
   @@index([owner])
 }
-
-// Characters made from a picture (server/characters/). Created by the server on startup if missing.
-// The 3D files are not in here: see server/characters/files.js.
-model GeneratedCharacter {
-  id        String  @id
-  owner     String // the player ID that made it
-  name      String
-  version   Int     @default(1)
-  height    Float   @default(1) // 0.85–1.2
-  tag       Float   @default(0) // name tag up or down, metres
-  thumb     Boolean @default(false)
-  createdAt BigInt // epoch ms
-
-  @@index([owner])
-}
-
-// One row per generation in the last 24 hours (the daily limit).
-model CharacterUse {
-  id    String  @id
-  owner String
-  at    BigInt // epoch ms
-  open  Boolean @default(true) // still running
-
-  @@index([at])
-}

@@ -23,8 +23,7 @@ npm run test:browser   # headless Chrome, a few minutes, local only for now
 | test/browser-games.mjs | cigarettes, gifts, flick, darts turn, rent waiver, full Okey round |
 | test/browser-immersive.mjs | the immersive HUD |
 | test/browser-darts.mjs | darts menu, Cricket, Cricket-Style 21 |
-| test/characters.mjs | characters from a picture: clean-up of six body shapes, all animations and chairs, job queue, limits, moderation, retries, storage, both services' calls (stand-ins) |
-| test/browser-characters.mjs | the whole player flow with a pretend 3D service, first-person arms, detail levels, host switch, hiding one player |
+| test/colours.mjs | match my colours: whole body, cut-out, head and shoulders, empty picture |
 | test/diff.mjs | phone state patches rebuild the exact state |
 | test/mobile.mjs | every game by touch on an emulated phone and iPad, screens checked for covered or tiny controls |
 | test/phone-load.mjs | phone with 16 players: load, frame rate, textures, memory, heat guard (`MINUTES=30` for a long run) |

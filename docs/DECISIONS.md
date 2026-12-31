@@ -16,8 +16,7 @@
 | 2026-12-09 | Host's "Passing GO" setting defaults to the board's own salary | The board now carries one; an explicit host value still overrides. |
 | 2026-12-09 | Okey: hide your own body in the seat view instead of trimming it | The camera sits over the rack; nothing of you is useful there. |
 | 2026-12-09 | Character LOD by rebuilding the rig with lower-poly shapes | Reuses the procedural rig; one rebuild a frame at most. |
-| 2026-12-31 | Generated characters are driven by the caricature's joints instead of animation clips | One animation system: grips, seats, table rules and new emotes work on every body. |
-| 2026-12-31 | Picture checks run on our server and block when they can't run | Nothing leaves the server unchecked, and no second paid service. Cost: about 550 MB of memory while checking, so small servers keep the feature off. |
+| 2026-12-31 | Characters made from a picture (image-to-3D) built, then taken out; only "Match my colours" stays | Every dependable 3D service costs money. The full version is on the branch `characters-from-a-picture`. |
 
 ## Open — need the owner
 1. **Maka faucet (SECURITY H2):** fixed starting balance and a minimum rebuy wait would change

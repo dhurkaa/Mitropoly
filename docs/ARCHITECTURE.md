@@ -31,12 +31,6 @@ Browser (ES modules, no build)                Node 18+ (CommonJS)
   best). In-memory cache, writes batched 250 ms later; JSON backend writes temp file + rename.
   `load(id, secret)` checks the key hash; `peek(id)` does not (use `Room.record`).
 
-- **characters/** — a picture becomes a rigged character. `index.js` runs the job (queue, limits, refunds),
-  `worker.mjs` does the heavy work in a thread that ends after a minute without work, `clean.mjs` turns any
-  rigged GLB into three small ones (KTX2, meshopt) plus `meta.json` (bones, hands, mouth, seat height), and
-  `check.mjs` plays every animation on it with the browser's own code. New service: add it to `MAKERS` in
-  `providers.js` (`fullBody`, `model`, `rig`, `forget`).
-
 ## Client
 - **world.js** owns the frame loop: `update(dt, real)` → local movement (sub-stepped with real
   time), remotes, avatars, room, tables, camera, props; then shadows every n-th frame and either
@@ -47,9 +41,6 @@ Browser (ES modules, no build)                Node 18+ (CommonJS)
   and bounce light; contact shadows; dust.
 - **perf.js** `LEVELS`/`ORDER`, the `Quality` auto-stepper, `mergeStatic`, `mergeChildren`,
   `trimShadowCasters`.
-- **modelBody.js / rigPose.js** — the caricature keeps animating, unseen; `RigPose` reads its joints each frame
-  and writes the bone matrices of the generated model (two-bone arms and legs, feet on the floor, trousers on
-  the seat). So a new emote or table move works on both without extra work.
 - HUD: `immersive.js` (default) or classic panels in `hud.js`; one HUD module per game.
 - Audio: one `AudioContext` with sfx / voice-over / voice channels (`audio.js`), all sounds
   synthesised (`sfx.js`), WebRTC mesh with HRTF panners (`voice.js`).
@@ -60,6 +51,6 @@ client `poker {type:'raise', data:{amount}}` → `safe` → `ctx` (must be in a 
 own filtered snapshot → clients animate. Chips reach the store when the hand ends.
 
 ## Constraints worth keeping
-No bundler, no framework, no binary assets (players' generated characters are data, not source): the whole game is ~1 MB of source and starts with
+No bundler, no framework, no binary assets: the whole game is ~1 MB of source and starts with
 `npm start`. Adding GLB assets (Blender) is allowed where a modelled asset clearly beats
 procedural geometry; they must be lazy-loaded and compressed.

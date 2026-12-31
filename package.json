@@ -6,8 +6,8 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node test/rules.js && node test/simulate.js && node test/poker.js && node test/persist.js && node test/scoreboard.js && node test/okey.js && node test/extras.js && node test/darts.js && node test/bets.mjs && node test/quality.mjs && node test/security.js && node test/boards.js && node test/diff.mjs && node test/characters.mjs",
-    "test:browser": "node test/browser-spawn.mjs && node test/browser.mjs && node test/browser-games.mjs && node test/browser-immersive.mjs && node test/browser-darts.mjs && node test/browser-okey-view.mjs && node test/browser-characters.mjs && node test/browser-perf.mjs",
+    "test": "node test/rules.js && node test/simulate.js && node test/poker.js && node test/persist.js && node test/scoreboard.js && node test/okey.js && node test/extras.js && node test/darts.js && node test/bets.mjs && node test/quality.mjs && node test/security.js && node test/boards.js && node test/diff.mjs && node test/colours.mjs",
+    "test:browser": "node test/browser-spawn.mjs && node test/browser.mjs && node test/browser-games.mjs && node test/browser-immersive.mjs && node test/browser-darts.mjs && node test/browser-okey-view.mjs && node test/browser-perf.mjs",
     "test:phone": "node test/mobile.mjs && node test/phone-load.mjs",
     "db:push": "prisma db push --skip-generate",
     "postinstall": "prisma generate --no-hints || exit 0"
@@ -15,16 +15,9 @@
   "author": "",
   "license": "UNLICENSED",
   "dependencies": {
-    "@gltf-transform/core": "^4.5.1",
-    "@gltf-transform/extensions": "^4.5.1",
-    "@gltf-transform/functions": "^4.5.1",
     "@prisma/client": "6.19.3",
     "express": "^4.22.3",
-    "ktx2-encoder": "^0.6.0",
-    "meshoptimizer": "^1.3.0",
-    "onnxruntime-web": "^1.31.1",
     "prisma": "6.19.3",
-    "sharp": "^0.35.6",
     "socket.io": "^4.8.4",
     "three": "^0.170.0"
   },

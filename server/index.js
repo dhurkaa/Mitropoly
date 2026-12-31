@@ -12,7 +12,6 @@ const { compressed, serviceWorker } = require('./shell');
 const { limiter } = require('./rateLimit');
 const BOARDS = require('./game/boards');
 const { BoardStore, BoardError } = require('./boardStore');
-const { CharacterService } = require('./characters');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = path.join(__dirname, '..');
@@ -105,8 +104,6 @@ app.get('/api/voice/:code/:id/:line', (req, res) => {
   res.set({ 'Content-Type': clip.type, 'Cache-Control': 'private, max-age=86400' });
   res.send(clip.buf);
 });
-/** Characters made from a picture: models, their data and thumbnails (they never change, so browsers keep them). */
-app.get('/api/characters/:id/:v/:file', (req, res) => characters.route()(req, res));
 app.get('/health', (_req, res) => res.json({ ok: true }));
 /** Ready once the player store is open (Render's health check can point here). */
 let ready = false;
@@ -122,11 +119,6 @@ const io = new Server(server, { maxHttpBufferSize: 3 * 1024 * 1024, pingInterval
 const store = new PlayerStore({ databaseUrl: process.env.DATABASE_URL, file: process.env.DATA_FILE });
 const rooms = new RoomManager(io, store);
 const boards = new BoardStore(store);
-const characters = new CharacterService(store, {
-  // Whoever has this player's editor open hears about the job; so do they after a reconnect (op 'list').
-  notify: (owner, job) => io.to(`char:${owner}`).emit('characterJob', job),
-  changed: (id, info) => rooms.rooms.forEach((room) => room.characterChanged(id, info)),
-});
 
 // ---------- Socket helpers ----------
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -215,16 +207,6 @@ function enterRoom(socket, room, payload) {
   return { code: room.code, you: clientId, board: room.boardView() };
 }
 
-/** The generated character they last played as (never swapped while they sit at a table). */
-async function wearSaved(room, id, payload) {
-  const p = room.players.get(id);
-  if (!p || p.table || payload.character === undefined || (p.character ? p.character.id : null) === (payload.character || null)) return;
-  const c = payload.character ? await characters.wearable(id, String(payload.character)).catch(() => null) : null;
-  if (!room.players.has(id) || p.table) return;
-  p.character = c;
-  room.broadcastRoom();
-}
-
 /** Take a socket out of its lobby as if it had disconnected. */
 function detach(socket) {
   const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
@@ -249,7 +231,6 @@ io.on('connection', (socket) => {
       throw err;
     }
     await room.loadWallet(res.you);
-    await wearSaved(room, res.you, payload);
     try { expelIfDenied(socket, room, res.you); } catch (err) { if (room.isEmpty()) rooms.rooms.delete(room.code); throw err; }
     return res;
   }));
@@ -262,7 +243,6 @@ io.on('connection', (socket) => {
     const res = enterRoom(socket, room, payload);
     await room.loadWallet(res.you); // your Maka wallet and cigarettes
     expelIfDenied(socket, room, res.you);
-    await wearSaved(room, res.you, payload);
     room.broadcastPoker();
     return res;
   }));
@@ -270,18 +250,11 @@ io.on('connection', (socket) => {
   // A phone coming back from the background checks that the line is still alive.
   socket.on('hello', safe(() => {}));
 
-  socket.on('avatar', safe(async (payload = {}) => {
+  socket.on('avatar', safe((payload = {}) => {
     const { room, player } = ctx(socket);
     throttle(socket, 'avatar');
     if (payload.name !== undefined && !player.table) player.name = sanitizeName(payload.name);
     if (payload.avatar) player.avatar = sanitizeAvatar(payload.avatar);
-    if (payload.character !== undefined) {
-      if (player.table) throw new Error('Stand up first to change your character');
-      const c = payload.character ? await characters.wearable(player.id, String(payload.character)) : null;
-      if (payload.character && !c) throw new Error('That character isn’t yours');
-      if (player.table) throw new Error('Stand up first to change your character');
-      player.character = c;
-    }
     if (payload.image !== undefined) {
       const img = sanitizeImage(payload.image);
       if (img === undefined) throw new Error('Image must be a JPG/PNG under 200 KB');
@@ -409,32 +382,6 @@ io.on('connection', (socket) => {
     }
     return clientId;
   };
-  // ---- characters made from a picture (works from the main menu too) ----
-  socket.on('characters', safe(async (payload = {}) => {
-    const op = String(payload.op || '');
-    throttle(socket, ['start', 'colours'].includes(op) ? 'pictures' : 'characters');
-    const owner = await boardOwner(payload);
-    socket.join(`char:${owner}`);
-    const id = String(payload.id || '');
-    switch (op) {
-      case 'list': return characters.list(owner);
-      case 'start': return { job: await characters.start(owner, payload) };
-      case 'answer': characters.answer(owner, id, payload.yes === true); return {};
-      case 'dismiss': await characters.dismiss(owner, id); return {};
-      case 'update': return { character: await characters.update(owner, id, { height: payload.height, tag: payload.tag, name: payload.title }) };
-      case 'thumb': await characters.setThumb(owner, id, payload.data); return {};
-      case 'colours': return { colours: await characters.colours(payload.data) };
-      case 'delete': {
-        const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
-        const p = room && room.players.get(owner);
-        if (p && p.table && p.character && p.character.id === id) throw new Error('Stand up first: you’re playing as this character');
-        await characters.remove(owner, id);
-        return {};
-      }
-      default: throw new Error('Unknown character action');
-    }
-  }));
-
   const loadBoard = async (from) => {
     if (from && from.template) {
       const spec = BOARDS.template(String(from.template));
@@ -600,7 +547,7 @@ io.on('connection', (socket) => {
   });
 });
 
-store.init().then(() => boards.init()).then(() => characters.init()).then(() => {
+store.init().then(() => boards.init()).then(() => {
   ready = true;
   server.listen(PORT, () => console.log(`MAK PUB running on http://localhost:${PORT}`));
 });
@@ -611,7 +558,6 @@ let stopping = false;
   if (stopping) return;
   stopping = true;
   const force = setTimeout(() => process.exit(0), 5000);
-  try { await characters.close(); } catch { /* unfinished tries are given back at the next start */ }
   try { await rooms.saveAll(); } catch (err) { console.error('[store] final save failed', err); }
   clearTimeout(force);
   process.exit(0);

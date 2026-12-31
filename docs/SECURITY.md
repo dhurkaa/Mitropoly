@@ -21,19 +21,6 @@ the secret is the only credential. All client input is untrusted.
   20 boards per player, `boards` events rate-limited. Socket buffer raised to 3 MB for that.
 - Open: a board with 2 MB of pictures is broadcast to the whole lobby when picked.
 
-## Characters from a picture (2026-12-31)
-- The provider key stays on the server. Starting a job is claimed before the first `await`, limited per player
-  (5 in 24 h), per server (`IMG3D_DAILY_TOTAL`, the spending ceiling) and per connection (`pictures` rate limit).
-- Every picture, extra angles included, is checked on our server before anything is sent. If the check can't run,
-  nothing is sent. Pictures live in memory only and are dropped when the job ends.
-- **The checks are statistical.** On 200 faces of known age the child check stopped every child under 10 and
-  about 5 in 6 teenagers, and also about 1 in 6 adults in their twenties. It looks at the main character: a
-  group photo with children in it got through once in testing. The 3D service's own moderation is on as well.
-- Characters belong to a player ID (`wearable`, `mine`); others only get id, version, height and tag. File
-  addresses contain a random 96-bit id and names from a fixed list. Anyone who was in the lobby can keep the file.
-- Since `clientId` is free to make, a stranger can get a new daily limit with a new ID: the server-wide total is
-  the real cap on cost.
-
 ## Open (from the server audit, 2026-12-08; verify before fixing — H2–L4 were traced by a sub-audit, not re-verified line by line)
 | ID | Finding | Suggested fix |
 |---|---|---|
@@ -57,5 +44,4 @@ fictional: no purchase, no cash-out, no paid random rewards, nothing pay-to-win.
 
 ## Privacy
 No accounts, no email. Voice is peer-to-peer WebRTC and never recorded; recorded voice lines are
-explicit uploads kept in memory per lobby. Pictures for characters: see above; only the finished model and a
-thumbnail of it are kept. Shirt images are sent to everyone in the lobby.
+explicit uploads kept in memory per lobby. Shirt images are sent to everyone in the lobby.

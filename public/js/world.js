@@ -18,8 +18,6 @@ import { PropertyFan } from './propertyFan.js';
 import { FX, installSoftShadows, upgrade, setSurfaces, cloneLook } from './materials.js';
 import { PostFX } from './postfx.js';
 import { setTextureCap } from './textures.js';
-import { wear } from './modelBody.js';
-import { FpArms } from './fpArms.js';
 import { liteMaterials, liteAvatar, PARTS_LAYER, liteLights, bakeRoom, Blobs, tuneAvatars } from './lite.js';
 import { findPath } from './pathfind.js';
 import { frameCap, prefs, haptic } from './device.js';
@@ -392,7 +390,6 @@ export class World {
     this.atmo.applyQuality(Q);
     this.applyReflections();
     this.smoke.particles = G.smoke;
-    this.players.forEach((_, id) => this.dress(id)); // (how detailed a character from a picture may be)
     this.resize();
   }
 
@@ -502,8 +499,6 @@ export class World {
       e.connected = p.connected;
       e.avatar.setName(p.name);
       e.avatar.setConfig(p.avatar);
-      e.character = p.character || null;
-      this.dress(p.id);
       e.avatar.seatKind = p.table || null;
       e.avatar.group.visible = p.connected || Boolean(p.table);
       if (p.id === this.localId) {
@@ -642,48 +637,6 @@ export class World {
     this.fades.delete(e.avatar.group);
     e.avatar.dispose();
     this.players.delete(id);
-  }
-
-  /**
-   * Characters made from a picture. Everybody sees the same one, unless you chose "Show as default
-   * character" for that player (only on your screen).
-   */
-  dress(id) {
-    const e = this.players.get(id);
-    if (!e) return;
-    const c = this.plainPlayers && this.plainPlayers.has(id) ? null : e.character;
-    wear(e.avatar, c, { renderer: this.renderer, lite: Boolean(this.lite), least: (this.gfx && this.gfx.characters === 'low') || (this.quality && this.quality.level === 'low') ? 1 : 0, compile: (g) => this.compileFor(g) }).catch(() => {});
-  }
-  setPlainPlayers(ids) { this.plainPlayers = new Set(ids); this.players.forEach((_, id) => this.dress(id)); }
-  /** Build a new character's shaders under the room's own lights, in the background. */
-  compileFor(object) { return this.renderer.compileAsync(object, this.camera, this.scene); }
-
-  /** First person: your character's own arms hold your glass, cigarette and dart. */
-  updateFpArms(dt, now) {
-    const e = this.mine();
-    const body = e && e.avatar.model;
-    const ready = body && body.ready && body.fade >= 1;
-    if (this.fpArms && (!ready || this.fpArms.body !== body || this.fpArms.level !== body.lod || this.fpArms.root.scale.x !== body.pose.scale)) { this.fpArms.dispose(); this.fpArms = null; }
-    if (!ready) return;
-    const seat = this.mySeat();
-    const want = { L: null, R: null };
-    if (!this.isOverview(now)) {
-      if (!seat) {
-        const d = e.drink && e.drink.view;
-        if (this.handDart.visible) want.R = { at: this.handDart.position, how: 'dart' };
-        else if (d) want.R = { at: d.group.localToWorld(new THREE.Vector3(0, d.height * 0.42, 0)), how: 'glass' };
-        if (this.fpHand.visible) { this.fpHand.visible = false; want.L = { at: this.fpHandTip || this.fpHand.position, how: 'flick', curl: this.fpHand.userData.middle.rotation.x < 0 ? 0.1 : 0.55 }; } else if (e.smoke && !e.smoke.leaving && this.showSmoking) want.L = { at: e.smoke.cig.group.position, how: 'cig' };
-      } else if (seat.table === 'okey') {
-        this.okeyHands.forEach((h, i) => { if (h.visible) { h.visible = false; want[i ? 'R' : 'L'] = { at: h.position, how: 'table' }; } });
-      }
-    }
-    if (!this.fpArms) {
-      if (!want.L && !want.R) return;
-      this.fpArms = new FpArms(body);
-      this.fpArms.level = body.lod;
-      this.scene.add(this.fpArms.root);
-    }
-    this.fpArms.update(want, this.camera, dt);
   }
 
   setImage(id, image) { const e = this.players.get(id); if (e) e.avatar.setImage(image); }
@@ -2101,7 +2054,6 @@ export class World {
     this.updateButts(dt, now);
     this.chalk.update(now);
     this.updateOkeyHands(now);
-    this.updateFpArms(dt, now);
     this.updateFades(dt);
     this.fan.update(dt, this.mouseOverCanvas && !this.locked() ? this.mouse : null);
     this.updatePrompt();
@@ -2404,19 +2356,13 @@ export class World {
   jump() { if (this.me.grounded && !this.mySeat() && !this.stance) { this.me.vy = 4.6; this.me.grounded = false; } }
 
   /** Can a player stand here without touching a wall or furniture? */
-  /** A bulky character made from a picture keeps a little more distance (never so much that a chair can't be reached). */
-  myRadius() {
-    const body = this.players.get(this.localId)?.avatar.model;
-    return body && body.ready ? THREE.MathUtils.clamp(body.meta.radius * body.pose.scale, 0.26, 0.34) : RADIUS;
-  }
   canStand(x, z) { return this.overlap(x, z) === 0; }
 
   /** How deep a player at (x, z) is stuck in walls and furniture (0 = free). */
   overlap(x, z) {
-    const r = this.myRadius();
-    let d = Math.max(0, Math.abs(x) - (ROOM.halfX - r)) + Math.max(0, Math.abs(z) - (ROOM.halfZ - r));
+    let d = Math.max(0, Math.abs(x) - (ROOM.halfX - RADIUS)) + Math.max(0, Math.abs(z) - (ROOM.halfZ - RADIUS));
     this.colliders.forEach((c) => {
-      const pen = Math.min(x - (c.minX - r), c.maxX + r - x, z - (c.minZ - r), c.maxZ + r - z);
+      const pen = Math.min(x - (c.minX - RADIUS), c.maxX + RADIUS - x, z - (c.minZ - RADIUS), c.maxZ + RADIUS - z);
       if (pen > 0) d += pen;
     });
     return d;
@@ -2505,7 +2451,7 @@ export class World {
         pos = e.avatar.headWorld(new THREE.Vector3()).add(new THREE.Vector3(-Math.sin(me.yaw), 0.02, -Math.cos(me.yaw)).multiplyScalar(0.12));
       } else {
         const bob = Math.sin(performance.now() * 0.011) * 0.025 * Math.min(1, me.speed / 3);
-        pos = new THREE.Vector3(me.x, (e ? e.avatar.eyeHeight() : STAND_EYE) + me.y + bob, me.z);
+        pos = new THREE.Vector3(me.x, STAND_EYE * (e ? e.avatar.cfg.height : 1) + me.y + bob, me.z);
       }
       quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(me.pitch, me.yaw, 0, 'YXZ'));
       if (this.stance && !seat) {

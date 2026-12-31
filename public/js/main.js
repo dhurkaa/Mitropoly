@@ -15,7 +15,6 @@ import { OkeyHud } from './okeyHud.js';
 import { Voice } from './voice.js';
 import { EMOTES } from './avatar.js';
 import { renderCustomizer, loadProfile, saveProfile } from './customizer.js';
-import { PictureCharacters } from './pictureCharacter.js';
 import * as sfx from './sfx.js';
 import * as audio from './audio.js';
 import { ROOM_THEMES } from './room.js';
@@ -93,28 +92,7 @@ if (isMobile() && touchDevice()) setDetail(isPhone() ? 0.8 : 1);
 const stage = new AvatarStage($('#preview'));
 const refreshStage = () => stage.set(app.profile.avatar, app.profile.image);
 refreshStage();
-const menuEditor = (tab = 'body') => renderCustomizer($('#customizer'), app.profile, (p) => { app.profile = p; saveProfile(p); refreshStage(); }, { stage, pictures: app.pictures, tab });
-
-/** Characters made from a picture: one controller for the menu's editor and the one in the room. */
-app.pictures = new PictureCharacters({
-  ask: (op, data) => new Promise((yes, no) => {
-    app.socket.emit('characters', { op, ...data, ...boardAuth() }, (res) => (res.ok ? yes(res) : no(new Error(res.error))));
-  }),
-  toast: (html, kind) => { if (app.hud) { toast(html, kind); if (kind === 'good') sfx.play('turn'); } },
-  current: () => app.profile.character,
-  offHere: () => (app.room && !app.room.settings.generated ? 'The host turned characters from pictures off in this lobby: everyone sees your caricature here.' : ''),
-  open: () => (app.world ? openCharacterEditor('picture') : menuEditor('picture')),
-  use: async (id) => {
-    if (app.world) {
-      await new Promise((yes, no) => { app.socket.emit('avatar', { character: id }, (res) => (res.ok ? yes() : no(new Error(res.error)))); });
-    }
-    app.profile = { ...app.profile, character: id };
-    saveProfile(app.profile);
-    if (app.pictures.onUse) app.pictures.onUse(id);
-  },
-});
-app.menuStage = stage;
-menuEditor(app.profile.character ? 'picture' : 'body');
+renderCustomizer($('#customizer'), app.profile, (p) => { app.profile = p; saveProfile(p); refreshStage(); }, { stage });
 
 const params = new URLSearchParams(location.search);
 if (params.get('room')) $('#join-code').value = params.get('room').toUpperCase();
@@ -129,7 +107,6 @@ const requireName = () => {
 const joinPayload = (extra = {}) => ({
   ...extra, clientId: app.session.clientId, secret: app.session.secret,
   diffs: isMobile(), name: app.profile.name.trim() || 'Player', avatar: app.profile.avatar, image: app.profile.image,
-  character: app.profile.character || null,
 });
 
 $('#btn-create').onclick = () => { sfx.unlockAudio(); if (requireName()) openHostSetup(); };
@@ -250,7 +227,6 @@ function openHostSetup() {
         <div class="hc-title">🎯 Darts · 🚬 Bar</div>
         <label class="field"><span>Darts entry fee</span><select id="h-darts">${opt([0, 25, 50, 100, 250], saved.dartsFee || 0, (v) => (v ? `${v} Maka` : 'Off'))}</select></label>
         <label class="field"><span>Pack of cigarettes</span><select id="h-cig">${opt([20, 50, 100, 200], saved.cigPrice || 50, (v) => `${v} Maka`)}</select></label>
-        <label class="gen-check"><input type="checkbox" id="h-generated" ${saved.generated === false ? '' : 'checked'}> <span>📷 Allow characters made from pictures</span></label>
       </div>
     </div>
     <div class="modal-btns"><button class="btn ghost" id="h-cancel">Cancel</button><button class="btn primary big" id="h-go">Create lobby</button></div>`;
@@ -268,7 +244,6 @@ function openHostSetup() {
       rebuyWaits: $('#h-waits').value.split(/[\s,;]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0),
       dartsFee: Number($('#h-darts').value),
       cigPrice: Number($('#h-cig').value),
-      generated: $('#h-generated').checked,
     };
     localStorage.setItem(HOST_KEY, JSON.stringify(settings));
     $('#h-go').disabled = true;
@@ -332,7 +307,6 @@ function enterRoom(res) {
   $('#menu').classList.add('hidden');
   $('#hud').classList.remove('hidden');
   document.documentElement.classList.add('in-room');
-  app.pictures.unmount();
   stage.stop();
   app.lines.lazy = isMobile();
 
@@ -345,11 +319,9 @@ function enterRoom(res) {
     onPrompt: (html) => { const el = $('#sit-prompt'); el.innerHTML = html || ''; el.classList.toggle('hidden', !html); },
   });
   app.world.setLocal(app.session.clientId);
-  app.world.setPlainPlayers(plainPlayers());
   app.hud = new Hud({
-    board: res.board, me: app.session.clientId, act, emit, onEditCharacter: () => openCharacterEditor(), onLeave: leave, onSitAny: sitAny,
+    board: res.board, me: app.session.clientId, act, emit, onEditCharacter: openCharacterEditor, onLeave: leave, onSitAny: sitAny,
     onGift: (id) => openGift(id, true), onDarts: () => openDartsPanel(), onHouseRules: () => openHouseRules(), onChangeBoard: () => openBoardPick(),
-    onPlain: (id) => togglePlain(id), isPlain: (id) => plainPlayers().includes(id),
   });
   app.okey = new OkeyHud({
     me: app.session.clientId, emit, toast, onRack: (rows) => app.world.okey.setMyRack(rows), onStand: () => stand(),
@@ -749,11 +721,8 @@ function openGift(targetId, viaLobby = false) {
       <button class="btn" data-g="cig" ${(w.cigarettes || 0) + (w.packs || 0) ? '' : 'disabled'}>🚬 Offer a cigarette</button>
       <button class="btn" data-g="pack" ${w.packs ? '' : 'disabled'}>📦 Offer a whole pack</button>
       ${viaLobby ? '' : `<button class="btn" data-g="light" ${t.smoke ? 'disabled' : ''}>🔥 Light their cigarette</button>`}
-      ${t.character ? `<button class="btn ghost" data-plain>${plainPlayers().includes(t.id) ? '📷 Show their own character' : '🧙 Show as default character'}</button>` : ''}
     </div>
     <p class="muted small">${esc(t.name)} gets to say yes or no.</p>`);
-  const plain = f.el.querySelector('[data-plain]');
-  if (plain) plain.onclick = () => { togglePlain(targetId); closeFloat(); };
   f.el.querySelectorAll('[data-g]').forEach((b) => {
     b.onclick = () => {
       app.socket.emit('gift', { to: targetId, kind: b.dataset.g, viaLobby }, (res) => {
@@ -763,18 +732,6 @@ function openGift(targetId, viaLobby = false) {
       });
     };
   });
-}
-
-/** "Show as default character": hides one player's generated character, on this screen only. */
-const PLAIN_KEY = 'mitropoly.plainPlayers';
-function plainPlayers() { try { const l = JSON.parse(localStorage.getItem(PLAIN_KEY)); return Array.isArray(l) ? l : []; } catch { return []; } }
-function togglePlain(id) {
-  const now = plainPlayers();
-  const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id].slice(-200);
-  localStorage.setItem(PLAIN_KEY, JSON.stringify(next));
-  app.world.setPlainPlayers(next);
-  if (app.room) app.hud.setRoom(app.room);
-  toast(next.includes(id) ? '🧙 You see them as their caricature now. Only on your screen.' : '📷 You see their own character again.');
 }
 
 function giftKey() {
@@ -1017,10 +974,9 @@ function openHouseRules() {
     <label class="field"><span>Pack of cigarettes (Maka)</span><input id="hr-cig" type="number" min="0" max="10000" value="${S.cigPrice ?? 50}"></label>
     <label class="field"><span>Darts entry fee (Maka, 0 = off)</span><input id="hr-darts" type="number" min="0" max="10000" value="${S.dartsFee || 0}"></label>
     <label class="field"><span>Who can change the Monopoly board</span><select id="hr-board">${['host', 'seated'].map((v) => `<option value="${v}" ${S.boardPicker === v ? 'selected' : ''}>${v === 'host' ? 'The host only' : 'Anyone seated at the table'}</option>`).join('')}</select></label>
-    <label class="gen-check"><input type="checkbox" id="hr-generated" ${S.generated === false ? '' : 'checked'}> <span>📷 Allow characters made from pictures (off: everyone is a caricature)</span></label>
     <div class="modal-btns"><button class="btn primary" id="hr-save">Save</button></div>`);
   $('#hr-save', f.el).onclick = () => {
-    emit('houseRules', { rebuyWaits: $('#hr-waits', f.el).value, cigPrice: Number($('#hr-cig', f.el).value), dartsFee: Number($('#hr-darts', f.el).value), boardPicker: $('#hr-board', f.el).value, generated: $('#hr-generated', f.el).checked }, (res) => {
+    emit('houseRules', { rebuyWaits: $('#hr-waits', f.el).value, cigPrice: Number($('#hr-cig', f.el).value), dartsFee: Number($('#hr-darts', f.el).value), boardPicker: $('#hr-board', f.el).value }, (res) => {
       if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); else { toast('🏠 House rules saved.', 'good'); closeFloat(); }
     });
   };
@@ -1346,9 +1302,7 @@ S.on('notice', ({ text }) => toast(`⚠️ ${esc(text)}`, 'err'));
 S.on('peek', ({ id, on }) => { if (app.world && id !== app.session.clientId) app.world.setPeek(id, on); });
 S.on('monopolyReset', () => { app.hudQueue = null; app.gotMonopoly = false; app.monoSeq = 0; if (app.hud) app.hud.closeModal(); });
 S.on('kicked', () => { localStorage.removeItem(LAST_ROOM_KEY); alert('The host removed you from the lobby.'); location.href = '/'; });
-S.on('characterJob', (job) => app.pictures.onJob(job));
 S.on('connect', () => {
-  if (app.pictures.data) app.pictures.load(); // what happened to the job while we were away
   if (!app.code) return;
   S.emit('join', joinPayload({ code: app.code }), (res) => {
     if (!res.ok) { toast(`⚠️ ${esc(res.error)}`, 'err'); return; }
@@ -1421,12 +1375,10 @@ function leave() {
 }
 
 // ======================= CHARACTER EDITOR (in room) =======================
-function openCharacterEditor(tab) {
-  // At a table you can still look after the character being made, but not change who you are.
-  const seated = Boolean(myTable());
-  if (seated && tab !== 'picture') { toast('Stand up first to change your character.', 'err'); return; }
+function openCharacterEditor() {
+  if (myTable()) { toast('Stand up first to change your character.', 'err'); return; }
   app.hud.openModal('character', `
-    <h2>🎨 Your character</h2>${seated ? '<p class="muted small">You’re at a table: stand up to change who you play as.</p>' : ''}
+    <h2>🎨 Your character</h2>
     <div class="editor small"><div class="stage-wrap"><canvas id="preview2"></canvas><span class="hint">drag to spin</span></div><div id="customizer2" class="customizer"></div></div>
     <div class="modal-btns"><button class="btn primary" data-close>Done</button></div>`);
   const st = new AvatarStage($('#preview2'));
@@ -1443,8 +1395,8 @@ function openCharacterEditor(tab) {
       if (p.image !== lastImage) { payload.image = p.image; lastImage = p.image; }
       emit('avatar', payload, (res) => !res.ok && toast(`⚠️ ${esc(res.error)}`, 'err'));
     }, 250);
-  }, { stage: st, pictures: app.pictures, tab: tab || (app.profile.character ? 'picture' : 'body'), only: seated ? 'picture' : null, showName: !seated });
-  app.hud.onModalClose = () => { app.pictures.unmount(); st.stop(); };
+  }, { stage: st });
+  app.hud.onModalClose = () => st.stop();
 }
 
 // ======================= KEYBOARD =======================

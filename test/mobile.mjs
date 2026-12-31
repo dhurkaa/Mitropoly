@@ -2,7 +2,7 @@
  * The whole game with touch only, on emulated phones and an iPad, with a desktop player in the same
  * lobby. Every group is independent (its own server and browser), so they can run side by side:
  *
- *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | character
+ *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet
  *
  * Without a group, all of them run, two at a time. SHOTS=<folder> saves screenshots.
  */
@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { start, sleep } from './phone.mjs';
 
-const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'character'];
+const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -94,6 +94,16 @@ await T.run(async () => {
     const tabs = await A(`document.querySelectorAll('.cz-tab').length`);
     for (let i = 0; i < Math.min(4, tabs); i++) { await A(`document.querySelectorAll('.cz-tab')[${i}].scrollIntoView({ inline: 'center' })`); await A.tap(`.cz-tab:nth-child(${i + 1})`); await screenCheck(A, `character editor, tab ${i + 1}`, { free: [] }); }
     await A.shot('menus-editor');
+    // "Match my colours": a picture of a figure, then a file that isn't a picture.
+    const match = (make) => A(`(async () => { const b = await (${make})(); const t = new DataTransfer(); t.items.add(new File([b], 'me.png', { type: 'image/png' })); const i = document.querySelector('#cz-match'); i.files = t.files; i.dispatchEvent(new Event('change')); })()`);
+    await A(`document.querySelector('.cz-tab[data-tab=outfit]').click()`);
+    await match(`() => new Promise((r) => { const c = document.createElement('canvas'); c.width = 200; c.height = 300; const g = c.getContext('2d'); [['#f0f0f0', 0, 0, 200, 300], ['#3c2414', 80, 20, 40, 16], ['#d9a27a', 80, 36, 40, 26], ['#2e6fb7', 65, 62, 70, 90], ['#3b3f4a', 70, 152, 60, 110], ['#7a3b1c', 66, 262, 68, 18]].forEach(([f, ...b]) => { g.fillStyle = f; g.fillRect(...b); }); c.toBlob(r); })`);
+    await A.until(`/Done/.test(document.querySelector('#cz-match-msg').innerText)`, 5000);
+    ok(await A(`__app.profile.avatar.top === '#2e6fb7' && __app.profile.avatar.pants === '#3b3f4a'`), 'match my colours dresses the character like the picture');
+    await A.shot('menus-colours');
+    await match(`async () => new Blob(['hello'])`);
+    await A.until(`document.querySelector('#cz-match-msg.error')?.innerText.length > 10`, 5000);
+    ok(true, 'a file that can’t be opened gets a visible answer');
     await A(`window.scrollTo(0, 0); document.querySelector('#menu').scrollTop = 0`);
     await A.setName('Ana');
     await A.tap('#btn-create'); await sleep(350);
@@ -422,7 +432,14 @@ await T.run(async () => {
     await A.drag(slot(0, c0), slot(0, c0 + 2), { lift: false }); ok(await A(`Boolean(document.querySelector('.ok-tile.lifted')) && [...document.querySelectorAll('.ok-rack .ok-tile')].some((e) => /translate/.test(e.style.transform))`), 'dragging lifts the tile and the others slide aside'); await A.shot('okey-drag'); await A.touch('touchEnd', []); await sleep(200); ok(await idAt(0, c0 + 2) === t0 && await idAt(0, c0 + 1) === t2, 'and it lands where you let go');
     // Tap, tap.
     await A.tap(slot(0, c0 + 2)); ok(await A(`Boolean(document.querySelector('.ok-tile.picked'))`), 'a tap picks a tile up'); await A.shot('okey-picked'); const empty = await A(`__app.okey.rows[1].lastIndexOf(null)`); await A.tap(slot(1, empty)); await sleep(150); ok(await idAt(1, empty) === t0, 'a tap on a gap puts it there');
-    for (const k of ['runs', 'pairs']) { const before = await A('JSON.stringify(__app.okey.rows)'); await A.tap(`[data-ok=${k}]`); await sleep(150); ok(await A('JSON.stringify(__app.okey.rows)') !== before || k === 'runs', `Arrange ${k} works`); }
+    for (const k of ['runs', 'pairs']) {
+      // Mixed up first: a hand without runs or pairs is laid out the same by both buttons.
+      const before = await A('(() => { const O = __app.okey; O.rows = O.rows.map((r) => [...r].reverse()); O.saveRack(); O.render(); return JSON.stringify(O.rows); })()');
+      await A.tap(`[data-ok=${k}]`); await sleep(150);
+      const after = await A('JSON.stringify(__app.okey.rows)');
+      const tiles = (j) => JSON.parse(j).flat().filter((t) => t !== null).sort().join();
+      ok(after !== before && tiles(after) === tiles(before), `Arrange ${k} works`);
+    }
     // Swipe up to discard.
     if (await turn(A) === 'draw') { await A.tap('.ok-zone.pile .ok-tile'); await A.until(`__app.okeyState.round.step === 'discard'`, 4000); }
     const n0 = await count(); const sc = await full(0); const sPos = await A.at(slot(0, sc)); await A.drag([sPos[0], sPos[1]], [sPos[0] + 6, sPos[1] - 70], { ms: 90, steps: 5 }); ok(await A.until(`__app.okeyState.round.rack.length === ${n0 - 1}`, 5000).catch(() => false), 'swiping a tile up discards it');
@@ -477,36 +494,6 @@ await T.run(async () => {
   }
 
   // ======================================================================
-  if (group === 'character') {
-    // A character from a picture, made and worn on a phone.
-    const { samplePicture } = await import('./sampleRigs.mjs');
-    const picture = `data:image/png;base64,${Buffer.from(await samplePicture({})).toString('base64')}`;
-    const A = await T.page('Ana', 'android', { upright: true });
-    await A.setName('Ana');
-    await A(`document.querySelector('.cz-tab[data-tab=picture]').scrollIntoView({ inline: 'center' })`); await sleep(200);
-    await A.tap('.cz-tab[data-tab=picture]');
-    await A.until(shown('.pc-slots'), 8000);
-    await A(`(async () => { const b = await (await fetch(${JSON.stringify(picture)})).blob(); const t = new DataTransfer(); t.items.add(new File([b], 'me.png', { type: 'image/png' })); const i = document.querySelector('[data-pic=front]'); i.files = t.files; i.dispatchEvent(new Event('change')); })()`);
-    await A.until(shown('.pc-slot.has'), 8000);
-    await screenCheck(A, 'character from a picture, upright', { needs: [], free: [] }); await A.shot('character-upload');
-    await A(`document.querySelector('#pc-rights').click(); document.querySelector('#pc-go').scrollIntoView({ block: 'center' })`); await sleep(200);
-    await A.tap('#pc-go');
-    await A.until(shown('.pc-result'), 60000);
-    await A.until('__app.menuStage.avatar.model && __app.menuStage.avatar.model.fade >= 1', 20000);
-    await screenCheck(A, 'the finished character', { needs: [], free: [] }); await A.shot('character-result');
-    await A(`document.querySelector('.pc-result [data-use]').scrollIntoView({ block: 'center' })`); await sleep(200);
-    await A.tap('.pc-result [data-use]');
-    await A.until('Boolean(__app.profile.character)', 5000);
-    await screenCheck(A, 'my characters', { needs: [], free: [] }); await A.shot('character-mine');
-    await A.turn(false);
-    const code = await T.host(A); const aId = await id(A);
-    await A.until(`(() => { const m = __app.world.players.get('${aId}').avatar.model; return Boolean(m && m.fade >= 1); })()`, 20000);
-    ok(await A(`(() => { const m = __app.world.players.get('${aId}').avatar.model; return m.lod >= 1 && !m.levels[0]; })()`), 'phones use the lighter model and never download the big one');
-    const B = await T.page('Bo', 'desktop'); await T.join(B, code);
-    await B.until(`Boolean(__app.world.players.get('${aId}').avatar.model?.ready)`, 20000);
-    ok(true, 'a desktop player sees the phone player’s character');
-    await A.until(shown('[data-plain], #m-menu'), 3000); await A.shot('character-room');
-  }
   if (group === 'tablet') {
     const A = await T.page('Ana', 'ipad');
     ok(await A(`document.documentElement.classList.contains('tablet')`), 'an iPad gets Mobile mode, tablet size');

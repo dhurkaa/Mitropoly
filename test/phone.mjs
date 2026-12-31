@@ -37,7 +37,7 @@ export async function start(title) {
   const T = { base: `http://localhost:${PORT}`, problems: [], failed: 0, count: 0, pages: [], shots: Boolean(SHOTS), log: '' };
   T.ok = (cond, what, detail = '') => { T.count += 1; if (cond) console.log(`  ✓ ${what}`); else { T.failed += 1; console.log(`  ✗ ${what} ${detail}`); } return Boolean(cond); };
 
-  const server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_FILE: join(tmp, 'players.json'), DATABASE_URL: '', MITROPOLY_TEST_HOOKS: '1', IMG3D_PROVIDER: 'mock', CHARACTER_TEST_VISION: join(ROOT, 'test', 'fakeVision.mjs') }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_FILE: join(tmp, 'players.json'), DATABASE_URL: '', MITROPOLY_TEST_HOOKS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stdout.on('data', (d) => { T.log += d; });
   server.stderr.on('data', (d) => { T.log += d; });
   for (let i = 0; i < 80 && !T.log.includes('running on'); i++) await sleep(100);

@@ -1,9 +1,5 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Avatar, createToken, EMOTES } from './avatar.js';
-import { wear } from './modelBody.js';
-import { createDrink } from './drinks.js';
-import { createCigarette } from './smoking.js';
 
 /** Spotlit turntable stage for the character editor. */
 export class AvatarStage {
@@ -38,9 +34,7 @@ export class AvatarStage {
     ring.rotation.x = Math.PI / 2;
     this.scene.add(ring);
 
-    this.avatar = new Avatar(undefined, { showName: true });
-    this.avatar.tag.visible = false;
-    this.camera.layers.enable(2); // name tags live there
+    this.avatar = new Avatar(undefined, { showName: false });
     this.avatar.group.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     this.scene.add(this.avatar.group);
     this.token = null;
@@ -65,9 +59,7 @@ export class AvatarStage {
         this.avatar.play(names[Math.floor(Math.random() * names.length)]);
         this.nextEmote = 6 + Math.random() * 4;
       }
-      this.perform(dt);
       this.avatar.update(dt);
-      this.placeProps();
       if (this.token) this.token.rotation.y += dt;
       this.camera.position.lerp(this.focusTarget.pos, Math.min(1, dt * 5));
       this.look.lerp(this.focusTarget.look, Math.min(1, dt * 5));
@@ -107,112 +99,5 @@ export class AvatarStage {
 
   play(name) { this.avatar.play(name); this.nextEmote = 8; }
 
-  // ---------- characters made from a picture ----------
-  /** Put a generated character on the turntable (null: the caricature). Resolves when it's there. */
-  wear(info) {
-    if (info && !this.scene.environment) {
-      // Painted metal and leather need something to reflect; the caricature doesn't.
-      const gen = new THREE.PMREMGenerator(this.renderer);
-      this.studio = gen.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.scene.environmentIntensity = 0.45;
-      gen.dispose();
-    }
-    this.scene.environment = info ? this.studio : null;
-    if (!info) { this.avatar.tag.visible = false; if (this.show) this.act(null); }
-    return wear(this.avatar, info ? { id: info.id, v: info.v, height: info.height, tag: info.tag } : null, { renderer: this.renderer, lite: this.lite });
-  }
-
-  showTag(name) {
-    this.avatar.setName(name);
-    this.avatar.tag.visible = true;
-    clearTimeout(this.tagTimer);
-    this.tagTimer = setTimeout(() => { this.avatar.tag.visible = false; }, 2500);
-  }
-
-  /** 'walk' | 'sit' | 'drink' | 'smoke' | an emote: a few seconds of it, to see how it moves. */
-  act(name) {
-    const av = this.avatar;
-    const had = this.show;
-    this.show = null;
-    Object.assign(av, { speed: 0, seated: false, holding: false, smoking: false });
-    if (this.prop) { this.scene.remove(this.prop.group); if (this.prop.dispose) this.prop.dispose(); this.prop = null; }
-    if (this.stool) this.stool.visible = false;
-    if (!name || (had && had.name === name && name === 'sit')) return;
-    this.nextEmote = 9;
-    if (!['walk', 'sit', 'drink', 'smoke'].includes(name)) { av.play(name); return; }
-    this.show = { name, left: { walk: 4, sit: 7, drink: 4.2, smoke: 5 }[name], begun: false };
-    if (name === 'walk') av.speed = 1.9;
-    if (name === 'sit') {
-      if (!this.stool) {
-        const top = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.07, 32), new THREE.MeshStandardMaterial({ color: '#7a1d1d', roughness: 0.6 }));
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.16, 0.48, 20), new THREE.MeshStandardMaterial({ color: '#c9a14a', roughness: 0.3, metalness: 0.8 }));
-        top.position.y = 0.515; leg.position.y = 0.24;
-        this.stool = new THREE.Group();
-        this.stool.add(top, leg);
-        this.avatar.group.add(this.stool);
-      }
-      this.stool.visible = true;
-      av.seated = true;
-    }
-    if (name === 'drink') { av.holding = true; this.prop = createDrink('beer'); this.scene.add(this.prop.group); }
-    if (name === 'smoke') { av.smoking = true; this.prop = createCigarette(); this.prop.setGlow(0.4); this.scene.add(this.prop.group); }
-  }
-
-  perform(dt) {
-    const s = this.show;
-    if (!s) return;
-    const total = { walk: 4, sit: 7, drink: 4.2, smoke: 5 }[s.name];
-    s.left -= dt;
-    if (!s.begun && s.left < total - 1) { s.begun = true; if (s.name === 'drink') this.avatar.play('sip', 1.6); if (s.name === 'smoke') this.avatar.play('puff', 1.9); }
-    if (s.left <= 0) this.act(null);
-  }
-
-  /** The glass and the cigarette go where the hands and the lips are. */
-  placeProps() {
-    if (!this.prop) return;
-    const av = this.avatar, g = this.prop.group;
-    av.group.updateMatrixWorld(true);
-    if (this.show.name === 'drink') {
-      const st = av.drinkState();
-      g.position.copy(av.handWorld('R')).y -= this.prop.height * 0.42;
-      g.rotation.set(st.tilt * 1.4, av.group.rotation.y, 0, 'YXZ');
-    } else {
-      const st = av.cigState();
-      const fwd = new THREE.Vector3(-Math.sin(av.group.rotation.y), 0, -Math.cos(av.group.rotation.y));
-      g.position.copy(av.handWorld('L')).addScaledVector(fwd, 0.02).lerp(av.mouthWorld().addScaledVector(fwd, 0.005), st.mouth);
-      g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), fwd.clone().add(new THREE.Vector3(0, 0.3 - st.mouth * 0.6, 0)).normalize());
-    }
-  }
-
-  /** A small picture of the character for "My characters" (data URL), or null. */
-  async snapshot(info) {
-    const body = await this.wear(info);
-    if (!body || !this.running) return null;
-    // Standing still, not in the middle of a dance.
-    this.act(null);
-    this.avatar.action = null;
-    this.nextEmote = 9;
-    await new Promise((r) => setTimeout(r, 500));
-    const until = performance.now() + 4000;
-    while (this.running && this.avatar.model === body && body.fade < 1 && performance.now() < until) await new Promise((r) => requestAnimationFrame(r));
-    if (!this.running || this.avatar.model !== body) return null;
-    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
-    if (!w || !h) return null;
-    const cam = new THREE.PerspectiveCamera(30, w / h, 0.1, 30);
-    const yaw = this.avatar.group.rotation.y + Math.PI + 0.35;
-    cam.position.set(Math.sin(yaw) * 3.8, 1.1, Math.cos(yaw) * 3.8);
-    cam.lookAt(0, 0.92, 0);
-    const token = this.token && this.token.visible;
-    if (this.token) this.token.visible = false;
-    this.renderer.render(this.scene, cam);
-    const c = document.createElement('canvas');
-    c.width = 192; c.height = 256;
-    const k = Math.max(192 / w, 256 / h);
-    c.getContext('2d').drawImage(this.canvas, (192 - w * k) / 2, (256 - h * k) / 2, w * k, h * k);
-    if (this.token) this.token.visible = token;
-    const data = c.toDataURL('image/webp', 0.85);
-    return /^data:image\/(webp|png)/.test(data) ? data : null;
-  }
-
-  stop() { this.running = false; this.avatar.dispose(); this.renderer.dispose(); }
+  stop() { this.running = false; this.renderer.dispose(); }
 }

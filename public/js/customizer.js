@@ -1,3 +1,4 @@
+import { matchColours } from './matchColours.js';
 import { AVATAR_OPTIONS, DEFAULT_AVATAR, EMOTES } from './avatar.js';
 
 const MAX_IMAGE_CHARS = 190 * 1024;
@@ -24,9 +25,9 @@ const PALETTES = {
 export function loadProfile() {
   try {
     const p = JSON.parse(localStorage.getItem(PROFILE_KEY)) || {};
-    return { name: p.name || '', avatar: { ...DEFAULT_AVATAR, ...(p.avatar || {}) }, image: p.image || null, character: typeof p.character === 'string' ? p.character : null };
+    return { name: p.name || '', avatar: { ...DEFAULT_AVATAR, ...(p.avatar || {}) }, image: p.image || null };
   } catch {
-    return { name: '', avatar: { ...DEFAULT_AVATAR }, image: null, character: null };
+    return { name: '', avatar: { ...DEFAULT_AVATAR }, image: null };
   }
 }
 
@@ -75,16 +76,16 @@ const TABS = [
   { id: 'face', label: '👃 Face', focus: 'face' },
   { id: 'outfit', label: '👕 Outfit', focus: 'body' },
   { id: 'token', label: '🎲 Token', focus: 'token' },
-  { id: 'picture', label: '📷 From a picture', focus: 'body' },
 ];
+
+/** What "Match my colours" has to say, shown once after the tab is redrawn. */
+let matched = { ok: true, text: '' };
 
 /**
  * Tabbed character editor. onChange(profile) fires on every edit.
  * opts.stage: AvatarStage to focus the camera / play emotes.
- * opts.pictures: PictureCharacters (pictureCharacter.js), the "From a picture" tab.
  */
-export function renderCustomizer(root, profile, onChange, { showName = true, stage = null, tab = 'body', pictures = null, only = null } = {}) {
-  if (only) tab = only;
+export function renderCustomizer(root, profile, onChange, { showName = true, stage = null, tab = 'body' } = {}) {
   const p = { ...profile, avatar: { ...profile.avatar } };
   const emit = () => onChange({ ...p, avatar: { ...p.avatar } });
   const a = p.avatar;
@@ -113,6 +114,10 @@ export function renderCustomizer(root, profile, onChange, { showName = true, sta
       ${field('Mustache', pills('mustache'))}
       ${field('Hair & beard colour', colors('hair', PALETTES.hair))}`,
     outfit: `
+      ${field('Colours from a picture', `
+        <div class="upload-row"><label class="btn small">🎨 Match my colours<input type="file" id="cz-match" accept="image/*" hidden></label>
+          <span class="muted small">A whole body on a plain background works best. The picture stays on your device.</span></div>
+        <p class="${matched.ok ? 'cz-ok' : 'error'}" id="cz-match-msg" role="status">${matched.text}</p>`)}
       ${field('Hat', pills('hat'))}
       ${field('Hat colour', colors('hatColor', PALETTES.clothes))}
       ${field('Hoodie', colors('top', PALETTES.clothes))}
@@ -129,24 +134,27 @@ export function renderCustomizer(root, profile, onChange, { showName = true, sta
       ${field('Try an emote', `<div class="pills">${Object.entries(EMOTES).map(([k, e]) => `<button type="button" class="pill" data-emote="${k}">${e.label}</button>`).join('')}</div>`)}`,
   };
 
-  if (pictures) pictures.unmount();
   root.innerHTML = `
     ${showName ? `<label class="field name-field"><span>Your name</span><input id="cz-name" maxlength="16" placeholder="Type your name" value="${(p.name || '').replace(/"/g, '&quot;')}"></label>` : ''}
-    <div class="cz-tabs">${TABS.filter((t) => (only ? t.id === only : t.id !== 'picture' || pictures)).map((t) => `<button type="button" class="cz-tab ${t.id === tab ? 'on' : ''}" data-tab="${t.id}">${t.label}</button>`).join('')}
+    <div class="cz-tabs">${TABS.map((t) => `<button type="button" class="cz-tab ${t.id === tab ? 'on' : ''}" data-tab="${t.id}">${t.label}</button>`).join('')}
       <button type="button" class="cz-tab dice" id="cz-random" title="Randomize everything">🎲 Random</button></div>
-    <div class="cz-pane">${tab !== 'picture' && pictures && pictures.shown() ? '<p class="cz-note">You’re playing as a character from a picture. This is your caricature. <button type="button" class="linkish" id="cz-plain">Play as it</button></p>' : ''}${panes[tab] || ''}</div>`;
+    <div class="cz-pane">${panes[tab]}</div>`;
 
   if (stage) stage.focus(TABS.find((t) => t.id === tab).focus);
-  const rerender = (nextTab = tab) => renderCustomizer(root, p, onChange, { showName, stage, tab: nextTab, pictures, only });
+  const rerender = (nextTab = tab) => renderCustomizer(root, p, onChange, { showName, stage, tab: nextTab });
   const $ = (sel) => root.querySelector(sel);
 
-  if (tab === 'picture') {
-    // It changes what you play as, and (match my colours) the caricature itself.
-    pictures.recolour = (c) => { Object.assign(p.avatar, c); emit(); };
-    pictures.onUse = (id) => { p.character = id; };
-    pictures.mount($('.cz-pane'), stage);
-  } else if (stage) stage.wear(null);
-  if ($('#cz-plain')) $('#cz-plain').onclick = () => pictures.use(null).then(() => { p.character = null; rerender(); }, () => {});
+  matched = { ok: true, text: '' };
+  if ($('#cz-match')) {
+    $('#cz-match').onchange = async (e) => {
+      try {
+        Object.assign(p.avatar, await matchColours(e.target.files[0]));
+        matched = { ok: true, text: '✓ Done! Your character has the colours of the picture.' };
+        emit();
+      } catch (err) { matched = { ok: false, text: err.message }; }
+      if ($('#cz-match')) rerender(); // (still on this tab)
+    };
+  }
 
   if (showName) $('#cz-name').addEventListener('input', (e) => { p.name = e.target.value; emit(); });
   root.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => rerender(b.dataset.tab); });
