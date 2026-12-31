@@ -106,12 +106,15 @@ export async function start(title) {
   /** Middle of an element (or [x, y] as is). */
   add('at', async function at(target) {
     if (Array.isArray(target)) return target;
+    await this.settled();
     const p = await this(`(() => { const el = document.querySelector(${JSON.stringify(target)}); if (!el) return null; el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = el.getBoundingClientRect(); if (!r.width) return null; const x = r.left + r.width / 2, y = r.top + r.height / 2; const top = document.elementFromPoint(x, y); return [x, y, Boolean(top && (el.contains(top) || top.contains(el))), top && (top.id || top.className)]; })()`);
     if (!p) throw new Error(`${this.who}: ${target} is not on the screen`);
     if (!p[2]) throw new Error(`${this.who}: ${target} is covered by ${p[3]}`);
     return p;
   });
-  add('tap', async function tap(target, ms = 40) { const [x, y] = await this.at(target); await this.touch('touchStart', [[x, y]]); await sleep(ms); await this.touch('touchEnd', []); await sleep(60); });
+  /** Sheets and popups have finished sliding in (a busy computer can take longer than the animation says). */
+  add('settled', async function settled() { await this.until(`document.getAnimations().every((a) => !a.animationName || a.playState !== 'running' || a.effect.getComputedTiming().endTime > 1000)`, 3000, 'sheets to slide in').catch(() => {}); });
+  add('tap', async function tap(target, ms = 40) { const [x, y] = await this.at(target); const down = this.touch('touchStart', [[x, y]]); await sleep(ms); await this.touch('touchEnd', []); await down; await sleep(60); }); // the finger lifts on time, even if the page is busy
   add('hold', async function hold(target, ms = 600) { const [x, y] = await this.at(target); await this.touch('touchStart', [[x, y]]); await sleep(ms); return () => this.touch('touchEnd', []); });
   /** Drag along points: [[x, y], …] or selectors; `ms` for the whole way. */
   add('drag', async function drag(from, to, { ms = 260, steps = 10, lift = true } = {}) {

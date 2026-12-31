@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { Cyl, Ball, Pill, Ring3, TurnedSmooth, Box, Rounded, seg } from './geo.js';
-import { mergeChildren } from './perf.js';
+import { Cyl, Ball, Pill, Ring3, TurnedSmooth, Box, Rounded, seg, withDetail, detailNow } from './geo.js';
+import { mergeRig } from './perf.js';
 import { enhance } from './materials.js';
 
 /**
@@ -49,7 +49,8 @@ const geoCache = new Map();
 let rs = 1;
 const srand = (str) => { rs = 7; for (const ch of str) rs = (rs * 31 + ch.charCodeAt(0)) % 2147483647; rs = rs || 1; };
 const rnd = () => { rs = (rs * 16807) % 2147483647; return (rs - 1) / 2147483646; };
-const cached = (key, make) => { if (!geoCache.has(key)) geoCache.set(key, make()); return geoCache.get(key); };
+/** Shapes are shared between characters; each level of detail has its own set. */
+const cached = (name, make) => { const key = `${detailNow()}|${name}`; if (!geoCache.has(key)) geoCache.set(key, make()); return geoCache.get(key); };
 const mat = (color, rough = 0.8, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, ...extra });
 const lerp = THREE.MathUtils.lerp;
 const clamp = THREE.MathUtils.clamp;
@@ -68,10 +69,32 @@ export const ACTIONS = {
 /** When the butt leaves the fingers in 'cigFlick' (fraction of the action). */
 export const FLICK_RELEASE = 0.52;
 
+/**
+ * Level of detail. 0: everything. 1 (past ~6 m): rounder shapes with fewer facets, no separate
+ * fingers, no shadow. 2 (past ~15 m): fewer facets still. Parts marked `userData.lodable` get a
+ * lower-poly copy of their geometry (cached per level); `userData.finger` parts are left out.
+ */
+function lowerGeometry(g, lod) {
+  const p = g.parameters;
+  if (!p || !lod) return g;
+  return cached(`lod${lod}|${g.type}|${JSON.stringify(p)}`, () => {
+    const k = lod === 1 ? 0.5 : 0.3;
+    const seg = (n, min) => Math.max(min, Math.round(n * k));
+    switch (g.type) {
+      case 'IcosahedronGeometry': return new THREE.IcosahedronGeometry(p.radius, Math.max(0, p.detail - lod));
+      case 'SphereGeometry': return new THREE.SphereGeometry(p.radius, seg(p.widthSegments, 6), seg(p.heightSegments, 4), p.phiStart, p.phiLength, p.thetaStart, p.thetaLength);
+      case 'CapsuleGeometry': return new THREE.CapsuleGeometry(p.radius, p.length ?? p.height, seg(p.capSegments, 2), seg(p.radialSegments, 5));
+      case 'CylinderGeometry': return new THREE.CylinderGeometry(p.radiusTop, p.radiusBottom, p.height, seg(p.radialSegments, 5), p.heightSegments, p.openEnded, p.thetaStart, p.thetaLength);
+      default: return g;
+    }
+  });
+}
+
 /** Capsule limb hanging down (-Y) from its pivot. */
 function limb(r, len, material, castShadow = true) {
   const pivot = new THREE.Group();
   const m = new THREE.Mesh(cached(`cap${r}|${len}`, () => Pill(r, len, 6, 12)), material);
+  m.userData.lodable = true;
   m.position.y = -len / 2;
   m.castShadow = castShadow;
   pivot.add(m);
@@ -116,6 +139,7 @@ function blobs(points, material) {
   const g = new THREE.Group();
   points.forEach(([x, y, z, r, sx = 1, sy = 1, sz = 1]) => {
     const m = new THREE.Mesh(cached(`blob${r}`, () => new THREE.IcosahedronGeometry(r, seg(8) > 8 && r > 0.04 ? 3 : 2)), material);
+    m.userData.lodable = true;
     m.position.set(x, y, z);
     m.scale.set(sx, sy, sz);
     m.castShadow = true;
@@ -124,11 +148,13 @@ function blobs(points, material) {
   return g;
 }
 
-function nameTexture(name, color, speaking) {
+function nameTexture(name, color, speaking, sub) {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 128;
   const g = c.getContext('2d');
-  g.font = '700 54px "Segoe UI", system-ui, sans-serif';
+  // "Eris · 1,240": the money at their table rides along on the name tag.
+  if (sub) name = `${name} · ${sub}`;
+  g.font = `700 ${sub ? 46 : 54}px "Segoe UI", system-ui, sans-serif`;
   const w = Math.min(500, g.measureText(name).width + 76);
   const x = (512 - w) / 2;
   g.fillStyle = speaking ? 'rgba(46,160,67,0.95)' : 'rgba(15,18,28,0.8)';
@@ -158,6 +184,7 @@ export class Avatar {
     this.seated = false;
     this.lookYaw = 0;        // relative to body
     this.lookPitch = 0;
+    this.seatKind = null;    // which table they sit at: 'okey' has its own tidy pose
     this.action = null;      // { name, t, dur }
     this.holding = false;    // a drink in the right hand (standing)
     this.peeking = false;    // peeking at poker hole cards
@@ -183,6 +210,16 @@ export class Avatar {
   }
 
   // ---------- building ----------
+  /** Switch the level of detail (0 near, 1 mid, 2 far): the rig is rebuilt with simpler shapes. */
+  setLod(lod) {
+    if (lod === (this.lod || 0)) return false;
+    this.lod = lod;
+    if (this.rig) { this.group.remove(this.rig); this.disposeRig(); }
+    this.build();
+    if (this.image) this.setImage(this.image, true);
+    return true;
+  }
+
   setConfig(cfg) {
     const next = { ...DEFAULT_AVATAR, ...cfg };
     if (this.cfg && JSON.stringify(next) === JSON.stringify(this.cfg)) return;
@@ -194,6 +231,12 @@ export class Avatar {
   }
 
   build() {
+    // High-poly up close, plain shapes from a few metres away.
+    withDetail([Infinity, 1, 0.7][this.lod || 0], () => this.buildRig());
+    if (this.onBuilt) this.onBuilt();
+  }
+
+  buildRig() {
     const c = this.cfg;
     srand(JSON.stringify(c));
     const build = { skinny: 0.85, normal: 1, chubby: 1.3 }[c.build];
@@ -297,12 +340,14 @@ export class Avatar {
       const hand = new THREE.Group(); hand.position.y = -0.31; el.add(hand);
       const palm = new THREE.Mesh(cached('palm', () => Ball(0.05, 14, 10)), M.skin);
       palm.scale.set(0.75, 1.15, 0.55); palm.position.y = -0.04; palm.castShadow = true;
+      palm.userData.lodable = true;
       hand.add(palm);
       for (let f = 0; f < 4; f++) {
         const finger = new THREE.Mesh(cached('finger', () => Pill(0.013, 0.07, 4, 8)), M.skin);
         finger.position.set(side * 0 + (f - 1.5) * 0.019, -0.11, -0.005);
         finger.rotation.x = 0.15;
         finger.userData.fine = true;
+        finger.userData.finger = true;
         hand.add(finger);
       }
       const thumb = new THREE.Mesh(cached('thumb', () => Pill(0.014, 0.05, 4, 8)), M.skin);
@@ -321,26 +366,39 @@ export class Avatar {
     const skull = new THREE.Mesh(cached('skull', () => Ball(0.15, 28, 20)), M.skin);
     skull.scale.set(0.95, 1.08, 1);
     skull.castShadow = true;
+    skull.userData.lodable = true;
     J.head.add(skull);
     this.buildFace(J.head);
     this.buildHat(J.head);
 
     if (this.tag) this.tag.position.y = 2.32 * c.height;
     this.pose = {};
+    // Far away: fewer facets, no fingers, no shadow (see lowerGeometry).
+    if (this.lod) {
+      const drop = [];
+      this.rig.traverse((o) => {
+        if (!o.isMesh) return;
+        if (o.userData.finger) { drop.push(o); return; }
+        if (o.userData.lodable) o.geometry = lowerGeometry(o.geometry, this.lod);
+        o.castShadow = false;
+      });
+      drop.forEach((o) => o.parent.remove(o));
+    }
     // Fewer draw calls: the static meshes on each joint (fingers, stripes, beard puffs…) become one.
     this.print.userData.dynamic = true;
-    mergeChildren(this.rig);
-    this.lod = [];
-    this.rig.traverse((o) => { if (o.userData.fine || o.userData.coarse) this.lod.push(o); });
+    const joints = new Set(Object.values(J));
+    if (this.hood) this.hood.forEach((seg) => joints.add(seg.joint));
+    mergeRig(this.rig, joints);
+    this.fineParts = [];
+    this.rig.traverse((o) => { if (o.userData.fine || o.userData.coarse) this.fineParts.push(o); });
     if (this.detailed === false) { this.detailed = true; this.setDetailed(false); }
-    if (this.onBuilt) this.onBuilt();
   }
 
   /** Phones: without fingers, laces and beard strands from a distance (lite.js). */
   setDetailed(on) {
     if (on === (this.detailed !== false)) return;
     this.detailed = on;
-    this.lod.forEach((o) => { o.visible = o.userData.fine ? on : !on; });
+    this.fineParts.forEach((o) => { o.visible = o.userData.fine ? on : !on; });
   }
 
   buildFace(head) {
@@ -584,6 +642,8 @@ export class Avatar {
   setName(name) { if (name !== this.name) { this.name = name; this.refreshTag(); } }
   setTagColor(color) { if (color !== this.tagColor) { this.tagColor = color; this.refreshTag(); } }
   setSpeaking(on) { if (on !== this.speaking) { this.speaking = on; this.refreshTag(); } }
+  /** Extra text after the name ("1,240"): money at the table they sit at. */
+  setTagSub(text) { const t = text || ''; if (t !== (this.tagSub || '')) { this.tagSub = t; this.refreshTag(); } }
   /** Flap the mouth for `seconds` (a voice-over line is playing). */
   talk(seconds) { this.voUntil = this.time + seconds; }
   isTalking() { return this.time < (this.voUntil || 0); }
@@ -591,7 +651,7 @@ export class Avatar {
   refreshTag() {
     if (!this.tag) return;
     const old = this.tag.material.map;
-    this.tag.material.map = nameTexture(this.name || '', this.tagColor, this.speaking);
+    this.tag.material.map = nameTexture(this.name || '', this.tagColor, this.speaking, this.tagSub);
     this.tag.material.needsUpdate = true;
     if (old) old.dispose();
   }
@@ -617,7 +677,20 @@ export class Avatar {
     let bodyY = 0;
     let bodyRot = [0, 0, 0];
 
-    if (this.seated) {
+    if (this.seated && this.seatKind === 'okey') {
+      // Okey: sitting up and leaning back a little, elbows in, hands resting at the edge of their
+      // own rack, so nobody's arms, nose or hood hang over the tiles in the middle.
+      bodyY = SEAT_HIP - 0.83;
+      bodyRot = [-0.2, 0, 0];
+      set('hipL', Math.PI / 2 - 0.05, 0, 0.06); set('hipR', Math.PI / 2 - 0.05, 0, -0.06);
+      set('kneeL', -Math.PI / 2 + 0.1); set('kneeR', -Math.PI / 2 + 0.1);
+      set('footL', 0.05); set('footR', 0.05);
+      set('spine', -0.08 + Math.sin(t * 1.6) * 0.012);
+      set('shL', 0.5, 0, -0.06); set('shR', 0.5, 0, 0.06);
+      set('elL', 1.05, 0.15, 0); set('elR', 1.05, -0.15, 0);
+      set('handL', 0.25); set('handR', 0.25);
+      P.handR[0] += Math.max(0, Math.sin(t * 2.3)) * 0.12;
+    } else if (this.seated) {
       bodyY = SEAT_HIP - 0.83;
       set('hipL', Math.PI / 2 - 0.05, 0, 0.06); set('hipR', Math.PI / 2 - 0.05, 0, -0.06);
       set('kneeL', -Math.PI / 2 + 0.1); set('kneeR', -Math.PI / 2 + 0.1);
@@ -910,8 +983,10 @@ export class Avatar {
     }
     // Authoring convention: spine/neck/head +x = lean forward. Joints that point up need the opposite sign.
     ['spine', 'neck', 'head'].forEach((n) => { P[n][0] = -P[n][0]; });
-    P.neck[0] += this.lookPitch * 0.4; P.neck[1] += this.lookYaw * 0.45;
-    P.head[0] += this.lookPitch * 0.6; P.head[1] += this.lookYaw * 0.55;
+    // At Okey heads don't drop toward the table (a long nose would hang over the tiles).
+    const pitch = this.seated && this.seatKind === 'okey' ? Math.max(-0.25, this.lookPitch) : this.lookPitch;
+    P.neck[0] += pitch * 0.4; P.neck[1] += this.lookYaw * 0.45;
+    P.head[0] += pitch * 0.6; P.head[1] += this.lookYaw * 0.55;
     return { P, bodyY, bodyRot };
   }
 
@@ -1026,7 +1101,9 @@ export class Avatar {
       const bounce = this.j.body.position.y;
       this.hood.forEach((seg, i) => {
         const f = (i + 1) / this.hood.length;
-        const targetX = seg.rest - clamp(fwd * 0.07, -0.5, 0.5) * (i === 0 ? 0.6 : 1) + bounce * 2 * f;
+        // Seated, the hood drapes down the back of the chair instead of flopping forward.
+        const drape = this.seated ? 0.45 * f : 0;
+        const targetX = seg.rest - clamp(fwd * 0.07, -0.5, 0.5) * (i === 0 ? 0.6 : 1) + bounce * 2 * f - drape;
         const targetZ = clamp(side * 0.09 + turn * 0.05, -0.6, 0.6) * f;
         const stiff = 120 - i * 12;
         const damp = 9;
@@ -1049,6 +1126,7 @@ export class Avatar {
     this.disposeRig();
     if (this.imageTex) this.imageTex.dispose();
     if (this.tag && this.tag.material.map) this.tag.material.map.dispose();
+    if (this.tag) this.tag.material.dispose();
   }
 }
 

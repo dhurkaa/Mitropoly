@@ -6,8 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
  *
  *   mergeStatic(root)        – bake every static mesh under `root` into one mesh per material
  *                              (hundreds of draw calls become a few dozen)
- *   mergeChildren(group)     – the same, one level at a time, for rigs whose joints move
- *                              (each joint keeps its own merged meshes)
+ *   mergeRig(root, joints)   – the same for a character: one mesh per joint and material
  *   Quality                  – picks resolution, shadows and effects for this machine, and steps
  *                              down by itself when the frame rate drops
  *
@@ -70,30 +69,38 @@ export function mergeStatic(root) {
 }
 
 /**
- * For moving rigs: in every group, merge its own direct mesh children (in the group's space).
- * Children flagged dynamic (eyelids, pupils, the mouth…) are left alone.
+ * For a rig: every animated joint (`keep`) gets ONE mesh per material for everything that hangs
+ * off it and doesn't move by itself (plain groups included, other joints and `dynamic` parts
+ * excluded). A character goes from ~50 draw calls to about half that, and moves exactly the same.
  */
-export function mergeChildren(top) {
-  const parents = [];
-  top.traverse((o) => { if (!o.isMesh) parents.push(o); });
+export function mergeRig(root, keep) {
+  root.updateMatrixWorld(true);
+  const isJoint = (o) => o === root || keep.has(o);
+  const nodes = [root, ...keep].filter(Boolean);
   let removed = 0;
-  parents.forEach((p) => {
+  nodes.forEach((node) => {
+    const inv = new THREE.Matrix4().copy(node.matrixWorld).invert();
     const groups = new Map();
-    p.children.forEach((c) => {
-      if (!mergeable(c) || c.userData.dynamic || c.children.length) return;
-      c.updateMatrix();
-      const fine = Boolean(c.userData.fine); // small parts (fingers…) that phones leave out from a distance
-      const key = `${c.material.uuid}|${c.castShadow}|${c.receiveShadow}|${fine}|${signature(c.geometry)}`; // per character: same material objects
-      if (!groups.has(key)) groups.set(key, { material: c.material, cast: c.castShadow, receive: c.receiveShadow, fine, list: [] });
-      groups.get(key).list.push({ mesh: c, matrix: c.matrix.clone() });
-    });
+    const visit = (o, fine) => {
+      o.children.forEach((c) => {
+        if (isJoint(c) || c.userData.dynamic || !c.visible) return;
+        if (mergeable(c) && !c.children.length) {
+          const small = fine || Boolean(c.userData.fine); // small parts (fingers…) that phones leave out from a distance
+          const key = `${c.material.uuid}|${c.castShadow}|${c.receiveShadow}|${small}|${signature(c.geometry)}`;
+          if (!groups.has(key)) groups.set(key, { material: c.material, cast: c.castShadow, receive: c.receiveShadow, fine: small, list: [] });
+          groups.get(key).list.push({ mesh: c, matrix: new THREE.Matrix4().multiplyMatrices(inv, c.matrixWorld) });
+        }
+        visit(c, fine || Boolean(c.userData.fine));
+      });
+    };
+    visit(node, false);
     groups.forEach((e) => {
       if (e.list.length < 2) return;
       const m = build(e.list, e.material, e.cast, e.receive);
       if (!m) return;
-      e.list.forEach(({ mesh }) => p.remove(mesh));
+      e.list.forEach(({ mesh }) => mesh.parent.remove(mesh));
       if (e.fine) m.userData.fine = true;
-      p.add(m);
+      node.add(m);
       removed += e.list.length - 1;
     });
   });
@@ -121,16 +128,44 @@ const QUALITY_KEY = 'mitropoly.quality';
  *   shadowEvery shadows are redrawn every n-th frame
  *   moon        moonlight through the windows (one more shadow map)
  *   post        ambient occlusion (ao samples) and light in the air (shafts: steps per lamp),
- *               worked out at fxScale × the resolution, plus bloom
+ *               worked out at fxScale × the resolution; bloom: glow around bright lights
  *   mirror      floor reflection, at this fraction of the resolution (0 = off)
  *   noise       procedural surface noise
+ *   grade       vignette                            dust    motes floating in the lamp light
+ *   envSize     resolution of the reflection map captured from the room (0 = a plain studio one)
  */
 export const LEVELS = {
-  ultra: { label: 'Ultra', ratio: 2, shadows: 'soft', shadowSize: 4096, shadowEvery: 1, moon: true, post: true, fxScale: 0.75, ao: 20, shafts: 14, mirror: 0.75, noise: 1, msaa: 4 },
-  high: { label: 'High', ratio: 1.5, shadows: 'soft', shadowSize: 2048, shadowEvery: 2, moon: true, post: true, fxScale: 0.5, ao: 12, shafts: 8, mirror: 0.5, noise: 1, msaa: 4 },
-  medium: { label: 'Medium', ratio: 1.1, shadows: 'simple', shadowSize: 1024, shadowEvery: 3, moon: false, post: true, fxScale: 0.5, ao: 8, shafts: 4, mirror: 0, noise: 1, msaa: 2 },
-  low: { label: 'Low', ratio: 0.85, shadows: null, shadowSize: 512, shadowEvery: 4, moon: false, post: false, fxScale: 0.5, ao: 0, shafts: 0, mirror: 0, noise: 0, msaa: 0 },
+  ultra: { label: 'Ultra', ratio: 2, shadows: 'soft', shadowSize: 4096, shadowEvery: 1, moon: true, post: true, bloom: true, fxScale: 0.75, ao: 20, shafts: 14, mirror: 0.75, noise: 1, msaa: 4, grade: true, dust: 520, envSize: 256 },
+  high: { label: 'High', ratio: 1.5, shadows: 'soft', shadowSize: 2048, shadowEvery: 2, moon: true, post: true, bloom: true, fxScale: 0.5, ao: 12, shafts: 8, mirror: 0.5, noise: 1, msaa: 4, grade: true, dust: 320, envSize: 256 },
+  medium: { label: 'Medium', ratio: 1.1, shadows: 'simple', shadowSize: 1024, shadowEvery: 3, moon: false, post: true, bloom: true, fxScale: 0.5, ao: 8, shafts: 4, mirror: 0, noise: 1, msaa: 2, grade: true, dust: 160, envSize: 128 },
+  low: { label: 'Low', ratio: 0.85, shadows: null, shadowSize: 512, shadowEvery: 4, moon: false, post: false, bloom: false, fxScale: 0.5, ao: 0, shafts: 0, mirror: 0, noise: 0, msaa: 0, grade: false, dust: 0, envSize: 0 },
+  potato: { label: 'Potato', ratio: 0.6, shadows: null, shadowSize: 512, shadowEvery: 4, moon: false, post: false, bloom: false, fxScale: 0.5, ao: 0, shafts: 0, mirror: 0, noise: 0, msaa: 0, grade: false, dust: 0, envSize: 0 },
 };
+/** Worst to best. 'auto' moves between potato and high; Ultra is only ever picked by hand. */
+export const ORDER = ['potato', 'low', 'medium', 'high', 'ultra'];
+const AUTO_MAX = ORDER.indexOf('high');
+/**
+ * A frame this long isn't a slow GPU: the browser is throttling a window that is covered or in the
+ * background (Chrome drops to about one frame a second). Those frames say nothing about quality.
+ */
+export const THROTTLED_MS = 500;
+
+/** One graphics switch per feature, on top of the level (Settings → Graphics). */
+const GFX_KEY = 'mitropoly.gfx';
+export const GFX_DEFAULTS = { shadows: true, bloom: true, reflections: true, smoke: true, characters: 'high', resolution: 'auto', fps: false };
+export function loadGfx() {
+  try { return { ...GFX_DEFAULTS, ...JSON.parse(localStorage.getItem(GFX_KEY) || '{}') }; } catch { return { ...GFX_DEFAULTS }; }
+}
+export const saveGfx = (g) => localStorage.setItem(GFX_KEY, JSON.stringify(g));
+
+/** How many seconds Auto watches before it picks a level, and what it picks for an average fps. */
+export const AUTO_PROBE_MS = 10000;
+export function levelForFps(fps) { return fps >= 55 ? 'high' : fps >= 40 ? 'medium' : fps >= 25 ? 'low' : 'potato'; }
+/** Dynamic resolution: render-scale steps and the bottom of the range. */
+export const RES_MIN = 0.7;
+const RES_STEP_DOWN = 0.1;
+const RES_STEP_UP = 0.05;
+
 /** A first guess from the name of the graphics chip: built-in graphics start lower. */
 function guessLevel(renderer) {
   let gpu = '';
@@ -143,8 +178,6 @@ function guessLevel(renderer) {
   if (/intel(?!.*arc)|radeon\(tm\) graphics|radeon graphics|vega \d|mali|adreno|powervr/i.test(gpu)) return 'medium';
   return (navigator.hardwareConcurrency || 4) >= 6 ? 'high' : 'medium';
 }
-
-const ORDER = ['low', 'medium', 'high']; // what 'auto' moves between; Ultra is only ever picked by hand
 
 /**
  * Phones and tablets: no real-time shadows, bloom or reflections at any level (lite.js paints
@@ -164,8 +197,10 @@ function guessMobile(tablet) {
 }
 
 /**
- * Picks a graphics level. In 'auto' it starts from a guess (guessLevel), watches the
- * frame time, steps down after a few slow seconds and back up after a long smooth stretch.
+ * Picks a graphics level. Auto (the default) starts from a guess (guessLevel), watches the first 10 seconds and picks a level for
+ * this computer, then keeps an eye on it: when frames run slow for a few seconds the render
+ * resolution comes down step by step (to 70%), then the level; when there's room it goes back
+ * up. Frames over 500 ms are throttling (a covered window), not slowness, and are ignored.
  */
 export class Quality {
   /** mobile: null, or { tablet, cap(), saver() } */
@@ -173,39 +208,55 @@ export class Quality {
     this.world = world;
     this.mobile = mobile;
     this.levels = mobile ? MOBILE_LEVELS : LEVELS;
-    this.mode = localStorage.getItem(QUALITY_KEY) || 'auto';
-    if (this.mode !== 'auto' && !this.levels[this.mode]) this.mode = 'auto';
+    const picked = localStorage.getItem(QUALITY_KEY);
+    this.mode = picked === 'auto' || this.levels[picked] ? picked : 'auto';
     this.level = this.mode !== 'auto' ? this.mode : mobile ? guessMobile(mobile.tablet) : guessLevel(world.renderer);
-    this.scale = mobile ? this.levels[this.level].scale[mobile.tablet ? 1 : 0] : 1;
-    this.maxScale = 1; // the thermal guard and slow spells lower it
-    this.checkUntil = 0; // the 5-second speed check at the start
+    this.maxScale = 1; // phones: the thermal guard and slow spells lower it
+    this.checkUntil = 0; // phones: the 5-second speed check at the start
     this.windows = [];
     this.onThermal = null; // () => void: tell the player
-
     this.samples = [];
     this.slowSince = 0;
     this.fastSince = 0;
     this.frame = 0;
     this.lastChange = performance.now();
     this.ups = 0;
+    this.probe = this.mode === 'auto' ? { t0: 0, n: 0, ms: 0 } : null; // the first 10 seconds
+    this.scale = mobile ? this.levels[this.level].scale[mobile.tablet ? 1 : 0] : 1; // dynamic resolution (1 = full)
+    this.resSlow = 0;
+    this.resFast = 0;
+    this.onChange = null;    // (level, mode) => void: the settings panel shows what Auto picked
   }
 
   get Q() { return this.levels[this.level]; }
 
-  /** Render resolution (× CSS pixels). */
+  /** Frames per second the current level aims for: 60, or 30 on the two lowest levels. */
+  target() { return this.level === 'low' || this.level === 'potato' ? 30 : 60; }
+
+  /** Render resolution (× CSS pixels): the level's, times the dynamic (or fixed) scale. */
   ratio() {
     const dpr = window.devicePixelRatio || 1;
-    if (!this.mobile) return Math.min(dpr, this.Q.ratio);
+    if (!this.mobile) {
+      const gfx = this.world.gfx;
+      const fixed = gfx && gfx.resolution !== 'auto' ? Number(gfx.resolution) : null;
+      return Math.min(dpr, this.Q.ratio) * (fixed || this.scale);
+    }
     const [lo, hi] = this.Q.scale;
     const s = this.mobile.saver() ? 0.5 : Math.max(0.5, Math.min(hi, this.maxScale, Math.max(lo, this.scale)));
     return dpr * s;
   }
 
   setMode(mode) {
+    if (mode !== 'auto' && !this.levels[mode]) return;
     this.mode = mode;
     localStorage.setItem(QUALITY_KEY, mode);
+    this.samples = [];
+    this.slowSince = 0;
+    this.fastSince = 0;
+    this.probe = null;
     if (mode !== 'auto') this.apply(mode);
     else if (this.level === 'ultra') this.apply('high');
+    else if (this.onChange) this.onChange(this.level, this.mode);
   }
 
   apply(level) {
@@ -214,26 +265,72 @@ export class Quality {
     this.samples = [];
     if (this.mobile) this.scale = this.Q.scale[1];
     this.world.applyQuality(this.Q);
+    if (this.onChange) this.onChange(this.level, this.mode);
+  }
+
+  /** Dynamic resolution: 70-100% on computers; on phones a share of the screen's own pixels. */
+  setScale(k) {
+    if (this.mobile) {
+      this.scale = Math.round(k * 100) / 100;
+      this.lastChange = performance.now();
+      this.world.applyQuality(this.Q);
+      return;
+    }
+    const v = Math.max(RES_MIN, Math.min(1, Math.round(k * 100) / 100));
+    if (v === this.scale) return;
+    this.scale = v;
+    this.world.resize();
+    if (this.onChange) this.onChange(this.level, this.mode);
   }
 
   /** Called every frame with the frame time (ms). */
   sample(ms) {
     this.frame++;
     if (this.mobile) { this.sampleMobile(ms); return; }
-    if (this.mode !== 'auto' || document.hidden) return;
+    if (document.hidden) return;
+    if (ms > THROTTLED_MS) {
+      // Throttled (window covered or in the background), not slow: forget this stretch.
+      this.samples = [];
+      this.slowSince = 0;
+      this.fastSince = 0;
+      this.resSlow = 0;
+      this.resFast = 0;
+      return;
+    }
+    const now = performance.now();
+    if (this.probe && this.mode === 'auto') {
+      // Auto's first 10 seconds (after a second to settle): average the frame rate, pick a level.
+      const p = this.probe;
+      if (!p.t0) p.t0 = now + 1000;
+      else if (now > p.t0) { p.n += 1; p.ms += ms; }
+      if (now - p.t0 >= AUTO_PROBE_MS && p.n > 20) {
+        const fps = 1000 / (p.ms / p.n);
+        this.probe = null;
+        const pick = levelForFps(fps);
+        this.lastPick = { fps: Math.round(fps), level: pick };
+        if (pick !== this.level) this.apply(pick);
+      }
+    }
     this.samples.push(ms);
-    if (this.samples.length < 60) return;
+    if (this.samples.length < 30) return;
     const avg = this.samples.reduce((a, b) => a + b, 0) / this.samples.length;
     this.samples = [];
-    const now = performance.now();
-    if (now - this.lastChange < 4000) return;
+    // Dynamic resolution: a few slow seconds take 10% off the render size, room to spare adds 5%.
+    const budget = 1000 / this.target();
+    const dyn = this.world.gfx ? this.world.gfx.resolution === 'auto' : true;
+    if (dyn) {
+      if (avg > budget * 1.12) { this.resFast = 0; this.resSlow = this.resSlow || now; if (now - this.resSlow > 2500 && this.scale > RES_MIN) { this.resSlow = now; this.setScale(this.scale - RES_STEP_DOWN); } }
+      else if (avg < budget * 0.75) { this.resSlow = 0; this.resFast = this.resFast || now; if (now - this.resFast > 5000 && this.scale < 1) { this.resFast = now; this.setScale(this.scale + RES_STEP_UP); } }
+      else { this.resSlow = 0; this.resFast = 0; }
+    }
+    if (this.mode !== 'auto' || this.probe || now - this.lastChange < 4000) return;
     const i = ORDER.indexOf(this.level);
-    if (avg > 24 && i > 0) {
-      // Below ~40 fps for a while: one step down.
+    // A level down only once the resolution can't help any more.
+    if (avg > budget * 1.4 && i > 0 && (!dyn || this.scale <= RES_MIN)) {
       this.slowSince = this.slowSince || now;
       if (now - this.slowSince > 2500) { this.slowSince = 0; this.apply(ORDER[i - 1]); }
     } else this.slowSince = 0;
-    if (avg < 11 && i < ORDER.length - 1 && this.ups < 2) {
+    if (avg < 11 && this.scale >= 1 && i < AUTO_MAX && this.ups < 2) {
       // Comfortably above 90 fps for a long time: try one step up (at most twice).
       this.fastSince = this.fastSince || now;
       if (now - this.fastSince > 20000) { this.fastSince = 0; this.ups++; this.apply(ORDER[i + 1]); }
@@ -277,12 +374,6 @@ export class Quality {
       this.goodSince = this.goodSince || now;
       if (now - this.goodSince > 9000) { this.goodSince = 0; this.setScale(Math.min(top, this.scale + 0.05)); }
     } else this.goodSince = 0;
-  }
-
-  setScale(s) {
-    this.scale = Math.round(s * 100) / 100;
-    this.lastChange = performance.now();
-    this.world.applyQuality(this.Q);
   }
 
   /** Three 10-second stretches in a row, each clearly slower than the phone's best: it's getting hot. */

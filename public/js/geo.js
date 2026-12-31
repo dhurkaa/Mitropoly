@@ -7,8 +7,15 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
  * Shapes with 6 sides or fewer are meant to be angular and stay that way.
  */
 let detail = 1.8;
-/** 1 = as written, 1.8 = high-poly. Set once, before anything is built. */
+/** 1 = as written, 1.8 = high-poly. Set before anything is built. */
 export function setDetail(k) { detail = k; }
+/** Build something with fewer segments (characters in the distance), then go back. */
+export function withDetail(k, make) {
+  const was = detail;
+  detail = Math.min(was, k);
+  try { return make(); } finally { detail = was; }
+}
+export const detailNow = () => detail;
 export const seg = (n) => (n <= 6 ? n : Math.round(n * detail));
 
 export const Cyl = (rt, rb, h, s = 24, ...rest) => new THREE.CylinderGeometry(rt, rb, h, seg(s), ...rest);

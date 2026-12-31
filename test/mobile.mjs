@@ -38,6 +38,7 @@ const { ok } = T;
  */
 async function screenCheck(P, what, { needs = [], free = [[0.5, 0.36]], top = null } = {}) {
   await sleep(320); // sheets slide in
+  await P.settled();
   const bad = await P(`(() => {
     const out = []; const W = innerWidth, H = innerHeight;
     const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && Number(s.opacity) > 0.05 && el.offsetParent !== undefined && r.right > 0 && r.left < W && r.bottom > 0 && r.top < H; };
@@ -72,7 +73,7 @@ async function screenCheck(P, what, { needs = [], free = [[0.5, 0.36]], top = nu
 const id = (P) => P('__app.session.clientId');
 const text = (P, sel) => P(`(document.querySelector(${JSON.stringify(sel)}) || { innerText: '' }).innerText.replace(/\\s+/g, ' ').trim()`);
 const shown = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); return Boolean(e && e.getBoundingClientRect().width); })()`;
-const stand = async (P, x, z, yaw = 0, pitch = 0) => { await P(`(() => { const m = __app.world.me; m.x = ${x}; m.z = ${z}; m.yaw = ${yaw}; m.pitch = ${pitch}; __app.world.stopRoute(); })()`); await sleep(250); };
+const stand = async (P, x, z, yaw = 0, pitch = 0) => { await P(`(() => { const m = __app.world.me; m.x = ${x}; m.z = ${z}; m.yaw = ${yaw}; m.pitch = ${pitch}; __app.world.stopRoute(); })()`); await P.until(`(() => { const w = __app.world, c = w.camera; return w.ready && Math.hypot(c.position.x - w.me.x, c.position.z - w.me.z) < 0.4 && Math.abs(c.rotation.y - w.me.yaw) % (Math.PI * 2) < 0.05; })()`, 15000, 'the camera to catch up'); await sleep(250); };
 /** Tap a point of the 3D room. */
 const tapWorld = async (P, vec) => { const p = await P(`(async () => { const T = await import('three'); const p = __app.world.onScreen(${vec.startsWith('(') ? vec : `new T.Vector3(${vec})`}); return p && [p.x, p.y]; })()`); if (!p) throw new Error(`${vec} is not in view`); await P.tap(p); return p; };
 /** A menu entry behind ☰. */
@@ -159,7 +160,7 @@ await T.run(async () => {
     await T.join(B, code);
     await A.until('__app.room.players.length === 2');
     const aId = await id(A), bId = await id(B);
-    ok(!(await B(`document.documentElement.classList.contains('mobile')`)) && await B(`getComputedStyle(document.querySelector('#m-left')).display === 'none' && ${shown('#topbar')}`), 'the desktop player keeps the desktop screen');
+    ok(!(await B(`document.documentElement.classList.contains('mobile')`)) && await B(`getComputedStyle(document.querySelector('#m-left')).display === 'none' && (document.body.classList.contains('immersive') || ${shown('#topbar')})`), 'the desktop player keeps the desktop screen');
     await sleep(500); await A.shot('walk-room');
     // Joystick.
     await stand(A, 0, 3, 0);
@@ -433,8 +434,16 @@ await T.run(async () => {
     await A.tap('#m-chat-btn'); await sleep(150); ok(/tile/i.test(await text(A, '.mc-chips')), 'quick chat has Okey phrases'); await screenCheck(A, 'chat over the rack', { needs: ['#m-chat input', '.ok-rack .ok-tile'], free: [] }); await A.shot('okey-chat'); await A.tap('#m-chat-btn');
     // Finish with a winning hand.
     const hand = await A(`(() => { const r = __app.okeyState.round, ind = r.indicator; const gone = new Set([ind, ...r.discards.flat()]); const T = ([c, n]) => { const a = c * 13 + n - 1; return gone.has(a) ? 52 + a : a; };
-      const hands = [[[1,3],[1,4],[1,5],[0,7],[1,7],[2,7],[3,7],[2,10],[2,11],[2,12],[2,13],[0,1],[0,2],[0,3],[3,5]], [[3,3],[3,4],[3,5],[0,9],[1,9],[2,9],[3,9],[1,10],[1,11],[1,12],[1,13],[2,1],[2,2],[2,3],[0,5]], [[0,10],[0,11],[0,12],[1,2],[2,2],[3,2],[0,2],[2,5],[2,6],[2,7],[2,8],[1,11],[1,12],[1,13],[3,9]]];
-      return hands.find((h) => !h.some(([c, n]) => c === r.okey.c && n === r.okey.n)).map(T); })()`);
+      // Two runs of 4, a run of 3 and a set of 3, plus one loose tile: any that are still free.
+      const any = (n) => Math.floor(Math.random() * n);
+      const run = (len) => { const c = any(4), a = 1 + any(14 - len); return Array.from({ length: len }, (_, i) => [c, a + i]); };
+      for (let k = 0; k < 5000; k++) {
+        const n = 1 + any(13);
+        const h = [...run(4), ...run(4), ...run(3), [0, n], [1, n], [2, n], [any(4), 1 + any(13)]];
+        const ids = h.map(T);
+        if (new Set(ids).size === 15 && !h.some(([c, m]) => c === r.okey.c && m === r.okey.n) && !ids.some((x) => gone.has(x))) return ids;
+      }
+      throw new Error('no free hand'); })()`);
     const loose = hand[14]; const rig = await A.emit('test:okeyHand', { hand }); if (!rig.ok) throw new Error(`rig: ${rig.error}`); await sleep(300); await A.tap('[data-ok=runs]'); await sleep(300);
     const at = await A(`__app.okey.find(${loose})`); await A.drag(slot(at[0], at[1]), '.ok-zone.finish'); await A.until(shown('.ok-win'), 5000, 'the confirm popup'); ok(await A(`document.querySelectorAll('.ok-win > div').length >= 4`), 'dragging the last tile to the middle asks first and shows the winning groups'); await screenCheck(A, 'finish?', { needs: ['#c-yes'], free: [], top: '#modal' }); await A.shot('okey-finish');
     await A.tap('#c-yes'); ok(await B.until(`__app.okeyState.round.result && __app.okeyState.round.result.winner !== null`, 6000).catch(() => false), 'and finishes the round'); await sleep(500); await A.shot('okey-result');

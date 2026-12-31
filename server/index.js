@@ -5,11 +5,13 @@ const fs = require('fs');
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
-const B = require('./game/board');
 const { RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES } = require('./rooms');
 const { PlayerStore } = require('./store');
 const { sendState } = require('./diff');
 const { compressed, serviceWorker } = require('./shell');
+const { limiter } = require('./rateLimit');
+const BOARDS = require('./game/boards');
+const { BoardStore, BoardError } = require('./boardStore');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = path.join(__dirname, '..');
@@ -17,16 +19,33 @@ const ROOT = path.join(__dirname, '..');
 // ---------- HTTP ----------
 const app = express();
 app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'microphone=(self), camera=(), geolocation=()',
+  });
+  next();
+});
+// In development the game's own files are never cached, so an edit shows up on reload.
+const PROD = process.env.NODE_ENV === 'production';
+const AGE = PROD ? 3600 : 0;
 /**
  * Rule files shared with the browser (dart scoring, Okey hand checks): the same CommonJS file
  * the server runs, wrapped as an ES module. The server and the players can never disagree.
  */
 const SHARED = { 'dartsBoard.js': 'game/dartsBoard.js', 'okeyRules.js': 'game/okeyRules.js', 'roomSpots.js': 'game/roomSpots.js' };
-app.get('/sw.js', serviceWorker({ root: ROOT, shared: SHARED }));
+/**
+ * Bundles of server files that require each other (CommonJS), served as one ES module with a
+ * tiny require: the board editor checks boards with exactly the code the server uses.
+ */
+const BUNDLES = { 'boards.js': { entry: './boards', files: { './board': 'game/board.js', './cards': 'game/cards.js', './boards': 'game/boards.js' } } };
+app.get('/sw.js', serviceWorker({ root: ROOT, shared: SHARED, bundles: BUNDLES }));
 // Text files go out compressed (Three.js: 690 KB -> 150 KB); images and the rest as they are.
 app.use('/vendor/three/addons', compressed(path.join(ROOT, 'node_modules/three/examples/jsm'), 604800), express.static(path.join(ROOT, 'node_modules/three/examples/jsm'), { maxAge: '7d' }));
 app.use('/vendor/three', compressed(path.join(ROOT, 'node_modules/three/build'), 604800), express.static(path.join(ROOT, 'node_modules/three/build'), { maxAge: '7d' }));
-app.use(compressed(path.join(ROOT, 'public'), 3600), express.static(path.join(ROOT, 'public'), { maxAge: '1h' }));
+app.use(compressed(path.join(ROOT, 'public'), AGE), express.static(path.join(ROOT, 'public'), { maxAge: AGE * 1000 }));
 
 /** ICE servers for WebRTC voice. Add a TURN server via env for players behind strict NATs. */
 function iceServers() {
@@ -40,19 +59,29 @@ function iceServers() {
   return servers;
 }
 
-const BOARD = {
-  title: B.GAME_TITLE,
-  currency: B.CURRENCY,
-  spaces: B.SPACES,
-  groups: B.GROUPS,
-  groupMembers: B.GROUP_MEMBERS,
-  stationRent: B.STATION_RENT,
-  utilityMult: B.UTILITY_MULT,
-  jailFine: B.JAIL_FINE,
-};
-
 const sharedCache = new Map();
 app.get('/shared/:file', (req, res) => {
+  const bundle = BUNDLES[req.params.file];
+  if (bundle) {
+    const key = `bundle:${req.params.file}`;
+    if (!sharedCache.has(key)) {
+      const defs = Object.entries(bundle.files).map(([name, rel]) => `${JSON.stringify(name)}: (module, exports, require) => {
+${fs.readFileSync(path.join(__dirname, rel), 'utf8')}
+}`).join(',\n');
+      sharedCache.set(key, `const __defs = {
+${defs}
+};
+const __mods = {};
+function require(name) {
+  if (!__mods[name]) { const module = { exports: {} }; __mods[name] = module; __defs[name](module, module.exports, require); }
+  return __mods[name].exports;
+}
+export default require(${JSON.stringify(bundle.entry)});
+`);
+    }
+    res.type('application/javascript').set('Cache-Control', 'no-cache').send(sharedCache.get(key));
+    return;
+  }
   const rel = SHARED[req.params.file];
   if (!rel) { res.status(404).end(); return; }
   if (!sharedCache.has(rel)) {
@@ -76,19 +105,45 @@ app.get('/api/voice/:code/:id/:line', (req, res) => {
   res.send(clip.buf);
 });
 app.get('/health', (_req, res) => res.json({ ok: true }));
+/** Ready once the player store is open (Render's health check can point here). */
+let ready = false;
+app.get('/ready', (_req, res) => res.status(ready ? 200 : 503).json({ ok: ready, lobbies: ready ? rooms.rooms.size : 0 }));
 app.use((err, _req, res, _next) => {
   console.error(err);
   res.status(500).json({ error: 'Internal error' });
 });
 
 const server = http.createServer(app);
-const io = new Server(server, { maxHttpBufferSize: 512 * 1024, pingInterval: 10000, pingTimeout: 16000 });
+// 3 MB: a custom Monopoly board may carry up to 2 MB of pictures (every other event checks its own size).
+const io = new Server(server, { maxHttpBufferSize: 3 * 1024 * 1024, pingInterval: 10000, pingTimeout: 16000 });
 const store = new PlayerStore({ databaseUrl: process.env.DATABASE_URL, file: process.env.DATA_FILE });
 const rooms = new RoomManager(io, store);
+const boards = new BoardStore(store);
 
 // ---------- Socket helpers ----------
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const finite = (v, min, max) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : 0);
+const allow = limiter();
+/** For events with an answer: too fast gets "Slow down" instead of being dropped silently. */
+const throttle = (socket, key) => { if (!allow(socket.data, key)) throw new Error('Slow down a moment'); };
+const MAX_RTC_CHARS = 16 * 1024; // an SDP offer is a few KB
+
+/** A saved player ID only gets into a lobby with its own key (checked before it enters anything). */
+async function admit(payload) {
+  const { clientId, secret } = payload || {};
+  if (!ID_RE.test(clientId || '') || !ID_RE.test(secret || '')) throw new Error('Invalid client id');
+  await rooms.admit(clientId, secret);
+}
+
+/** After the wallet loaded: if the key turned out wrong after all (two tabs racing for a new ID), out. */
+function expelIfDenied(socket, room, id) {
+  const p = room.players.get(id);
+  if (!p || !p.walletDenied) return;
+  socket.leave(room.channel);
+  socket.data.roomCode = null;
+  room.remove(id);
+  throw new Error('That player ID belongs to someone else');
+}
 
 /** Wrap a handler so thrown errors go back through the ack instead of crashing. */
 function safe(handler) {
@@ -149,7 +204,7 @@ function enterRoom(socket, room, payload) {
   // Current positions of everyone already walking around.
   room.players.forEach((o) => { if (o.transform && o.id !== clientId) socket.emit('move', { id: o.id, ...o.transform }); });
 
-  return { code: room.code, you: clientId, board: BOARD };
+  return { code: room.code, you: clientId, board: room.boardView() };
 }
 
 /** Take a socket out of its lobby as if it had disconnected. */
@@ -165,6 +220,8 @@ function detach(socket) {
 // ---------- Socket events ----------
 io.on('connection', (socket) => {
   socket.on('create', safe(async (payload = {}) => {
+    throttle(socket, 'lobby');
+    await admit(payload);
     const room = rooms.create(payload.settings);
     let res;
     try {
@@ -174,14 +231,18 @@ io.on('connection', (socket) => {
       throw err;
     }
     await room.loadWallet(res.you);
+    try { expelIfDenied(socket, room, res.you); } catch (err) { if (room.isEmpty()) rooms.rooms.delete(room.code); throw err; }
     return res;
   }));
 
   socket.on('join', safe(async (payload) => {
     const room = rooms.get(payload && payload.code);
     if (!room) throw new Error('No lobby with that code');
+    throttle(socket, 'lobby');
+    await admit(payload);
     const res = enterRoom(socket, room, payload);
     await room.loadWallet(res.you); // your Maka wallet and cigarettes
+    expelIfDenied(socket, room, res.you);
     room.broadcastPoker();
     return res;
   }));
@@ -191,6 +252,7 @@ io.on('connection', (socket) => {
 
   socket.on('avatar', safe((payload = {}) => {
     const { room, player } = ctx(socket);
+    throttle(socket, 'avatar');
     if (payload.name !== undefined && !player.table) player.name = sanitizeName(payload.name);
     if (payload.avatar) player.avatar = sanitizeAvatar(payload.avatar);
     if (payload.image !== undefined) {
@@ -205,7 +267,7 @@ io.on('connection', (socket) => {
 
   socket.on('move', (t) => {
     const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
-    if (!room || !t || typeof t !== 'object') return;
+    if (!room || !t || typeof t !== 'object' || !allow(socket.data, 'move')) return;
     const player = room.players.get(socket.data.clientId);
     if (!player) return;
     player.transform = {
@@ -261,7 +323,7 @@ io.on('connection', (socket) => {
 
   socket.on('peek', (on) => {
     const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
-    if (room) room.setPeek(socket.data.clientId, on);
+    if (room && allow(socket.data, 'peek')) room.setPeek(socket.data.clientId, on);
   });
 
   socket.on('drink', safe((payload = {}) => {
@@ -306,6 +368,73 @@ io.on('connection', (socket) => {
     room.okeyAct(player.id, type, payload.data || {});
   }));
 
+  // ---- custom Monopoly boards (the editor works from the main menu too, before any lobby) ----
+  /**
+   * Who is asking: their player ID, checked against its saved key (a brand-new ID gets a record,
+   * so from now on its boards answer to that key only).
+   */
+  const boardOwner = async (payload) => {
+    const { clientId, secret } = payload || {};
+    await admit(payload);
+    if (!socket.data.boardOwner || socket.data.boardOwner !== clientId) {
+      await store.ensure(clientId, secret, sanitizeName(payload.name), 1000);
+      socket.data.boardOwner = clientId;
+    }
+    return clientId;
+  };
+  const loadBoard = async (from) => {
+    if (from && from.template) {
+      const spec = BOARDS.template(String(from.template));
+      if (!spec) throw new Error('No such template');
+      return { spec, source: `template:${from.template}`, owner: null, code: null };
+    }
+    const r = await boards.get(from && from.code);
+    if (!r) throw new Error('No board with that code');
+    return { spec: BOARDS.clone(r.spec), source: r.code, owner: r.owner, code: r.code };
+  };
+  socket.on('boards', safe(async (payload = {}) => {
+    throttle(socket, 'boards');
+    const owner = await boardOwner(payload);
+    const op = String(payload.op || '');
+    try {
+      if (op === 'list') {
+        return { mine: await boards.list(owner), templates: Object.entries(BOARDS.TEMPLATES).map(([id, t]) => ({ id, name: t.name })), limits: BOARDS.LIMITS, icons: BOARDS.ICONS };
+      }
+      if (op === 'get') {
+        const b = await loadBoard(payload);
+        return { spec: b.spec, code: b.code, mine: b.owner === owner, source: b.source };
+      }
+      if (op === 'save') {
+        const { board, errors } = BOARDS.check(payload.spec);
+        if (errors.length) return { saved: false, errors };
+        if (payload.code) { await boards.update(String(payload.code).toUpperCase(), owner, board); return { saved: true, code: String(payload.code).toUpperCase(), spec: board }; }
+        return { saved: true, code: await boards.create(owner, board), spec: board };
+      }
+      if (op === 'delete') { await boards.remove(String(payload.code || '').toUpperCase(), owner); return {}; }
+      if (op === 'copy') {
+        // Duplicate one of yours, import someone's by share code, or start from a template.
+        const b = await loadBoard(payload);
+        const spec = b.spec;
+        if (payload.rename !== false) spec.name = BOARDS.cleanText(`${b.code && b.owner !== owner ? '' : 'Copy of '}${spec.name}`, BOARDS.LIMITS.name).slice(0, BOARDS.LIMITS.name);
+        const { board, errors } = BOARDS.check(spec);
+        if (errors.length) throw new Error(`That board isn't valid: ${errors[0].msg}`);
+        return { code: await boards.create(owner, board), spec: board };
+      }
+      throw new Error('Unknown board action');
+    } catch (err) {
+      if (err instanceof BoardError) throw new Error(err.message);
+      throw err;
+    }
+  }));
+
+  /** Put a board on this lobby's Monopoly table (template or share code), before the game starts. */
+  socket.on('tableBoard', safe(async (payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'boards');
+    const b = await loadBoard(payload);
+    room.setTableBoard(player.id, b.source, b.spec);
+  }));
+
   socket.on('houseRules', safe((payload = {}) => {
     const { room, player } = ctx(socket);
     room.setHouseRules(player.id, payload);
@@ -345,6 +474,7 @@ io.on('connection', (socket) => {
 
   socket.on('voiceLine', safe((payload = {}) => {
     const { room, player } = ctx(socket);
+    throttle(socket, 'voiceLine');
     room.setVoiceLine(player.id, String(payload.line || ''), payload.data === null ? null : payload.data);
   }));
 
@@ -361,6 +491,7 @@ io.on('connection', (socket) => {
     const { room, player } = ctx(socket);
     const clean = String(text || '').trim().slice(0, 200);
     if (!clean) return;
+    throttle(socket, 'chat');
     const msg = { id: player.id, name: player.name, text: clean, ts: Date.now() };
     room.chat.push(msg);
     if (room.chat.length > 50) room.chat.shift();
@@ -378,9 +509,12 @@ io.on('connection', (socket) => {
   // WebRTC signaling relay (offers/answers/ICE) between players in the same room.
   socket.on('rtc', (msg) => {
     const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
-    if (!room || !msg || typeof msg !== 'object') return;
+    if (!room || !msg || typeof msg !== 'object' || !allow(socket.data, 'rtc')) return;
     const target = room.players.get(msg.to);
     if (!target || !target.connected) return;
+    let size = 0;
+    try { size = JSON.stringify(msg.data === undefined ? null : msg.data).length; } catch { return; }
+    if (size > MAX_RTC_CHARS) return;
     io.to(target.socketId).emit('rtc', { from: socket.data.clientId, data: msg.data });
   });
 
@@ -413,8 +547,9 @@ io.on('connection', (socket) => {
   });
 });
 
-store.init().then(() => {
-  server.listen(PORT, () => console.log(`${B.GAME_TITLE} running on http://localhost:${PORT}`));
+store.init().then(() => boards.init()).then(() => {
+  ready = true;
+  server.listen(PORT, () => console.log(`MAK PUB running on http://localhost:${PORT}`));
 });
 
 // Render (and Ctrl+C) stop the server with a signal: save every seated poker stack first.

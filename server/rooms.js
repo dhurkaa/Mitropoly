@@ -10,6 +10,7 @@ const { sendState } = require('./diff');
 const { SessionBoard } = require('./session');
 const { publicStats } = require('./store');
 const B = require('./game/board');
+const BOARDS = require('./game/boards');
 
 const MAX_PLAYERS = 8 + 8 + 4; // every table full
 const MONOPOLY_SEATS = 8;
@@ -20,7 +21,7 @@ const MAX_IMAGE_CHARS = 200 * 1024;
 const MONOPOLY_AROUND = [0, 1, 6, 7, 4, 5, 2, 3]; // turn order goes around the table
 const EMOTES = ['wave', 'dance', 'laugh', 'facepalm', 'cheer', 'clap'];
 const BLINDS = [[5, 10], [10, 20], [25, 50], [50, 100]];
-const GO_OPTIONS = [100, 200, 300, 400];
+const GO_OPTIONS = [0, 100, 200, 300, 400]; // 0: the board's own GO salary
 const THEMES = ['classic', 'night', 'casino'];
 const DRINKS = ['beer', 'wine', 'cocktail', 'rakia', 'coffee', 'soda'];
 const DRINK_SIPS = 8;
@@ -123,7 +124,9 @@ function sanitizeSettings(s = {}) {
     smallBlind: blinds[0],
     bigBlind: blinds[1],
     blindsLevel: BLINDS.indexOf(blinds),
-    goSalary: GO_OPTIONS.includes(Number(s.goSalary)) ? Number(s.goSalary) : B.GO_SALARY,
+    goSalary: GO_OPTIONS.includes(Number(s.goSalary)) ? Number(s.goSalary) : 0,
+    // Who may change the Monopoly board before a game: the host, or anyone seated at the table.
+    boardPicker: s.boardPicker === 'seated' ? 'seated' : 'host',
     theme: THEMES.includes(s.theme) ? s.theme : 'classic',
     rebuyWaits: sanitizeWaits(s.rebuyWaits),
     cigPrice: int(s.cigPrice, 0, 10000, 50),
@@ -151,6 +154,9 @@ class Room {
     this.seatedElsewhere = seatedElsewhere;
     this.settings = sanitizeSettings(settings);
     this.players = new Map();
+    // The board on the Monopoly table: { source: 'template:mitropoly' | 'BRD-XXXX', spec, compiled }.
+    // A game copies it when it starts, so later edits or changes never reach a running game.
+    this.board = { source: 'template:mitropoly', spec: BOARDS.mitropoly(), compiled: BOARDS.DEFAULT, by: null };
     this.hostId = null;
     this.monopoly = null;
     this.poker = new PokerGame({ buyIn: this.settings.buyIn, smallBlind: this.settings.smallBlind, bigBlind: this.settings.bigBlind, currency: B.CURRENCY });
@@ -170,6 +176,11 @@ class Room {
       bank: {
         charge: (id, amount) => this.spend(id, amount, 'the entry fee'),
         give: (id, amount) => this.adjustWallet(id, amount),
+      },
+      // 21 personal bests (highest total, in points and in marks) live in the player's saved record.
+      bests: {
+        get: (id, kind) => { const rec = this.record(id); const v = rec && rec[kind === 'marks' ? 'darts21Marks' : 'darts21Points']; return v > 0 ? v : null; },
+        set: (id, kind, total) => { if (this.record(id)) this.store.update(id, { [kind === 'marks' ? 'darts21Marks' : 'darts21Points']: total }); },
       },
     });
     // The Okey table; Okey Plus tables play for Maka from the wallet.
@@ -273,7 +284,7 @@ class Room {
 
   pokerView(id) {
     const view = this.poker.snapshot(id);
-    const rec = this.store.peek(id);
+    const rec = this.record(id);
     if (rec) {
       const seated = this.poker.seatChips(id);
       view.me = { ...publicStats(rec), bankroll: seated === null ? rec.chips : seated, ...this.rebuyInfo(rec) };
@@ -296,25 +307,39 @@ class Room {
     try {
       const rec = await this.store.ensure(id, p.secret, p.name, this.settings.buyIn);
       p.walletError = null;
+      p.walletDenied = false;
       this.sendWallet(id);
       return rec;
     } catch (err) {
       p.walletError = err.message;
+      // Someone else's saved ID: nothing in this lobby may read or spend that record (see record()).
+      p.walletDenied = err.code === 'KEY_MISMATCH';
       this.sendWallet(id);
       return null;
     }
   }
 
+  /**
+   * The saved record of a player, for everything that reads or spends it. Never the record of an
+   * ID that joined with the wrong key: the store's cache is shared by every lobby, so without
+   * this check a stranger could spend someone's Maka just by knowing their (public) player ID.
+   */
+  record(id) {
+    const p = this.players.get(id);
+    return p && p.walletDenied ? null : this.store.peek(id);
+  }
+
   async needRecord(id) {
     const p = this.players.get(id);
     if (!p) throw new Error('Not in this lobby');
-    const rec = this.store.peek(id) || (await this.store.ensure(id, p.secret, p.name, this.settings.buyIn));
+    if (p.walletDenied) throw new Error(p.walletError || 'That player ID belongs to someone else');
+    const rec = this.record(id) || (await this.store.ensure(id, p.secret, p.name, this.settings.buyIn));
     return rec;
   }
 
   /** Maka right now: the stack in front of them at this poker table, otherwise the saved bankroll. */
   walletOf(id) {
-    const rec = this.store.peek(id);
+    const rec = this.record(id);
     if (!rec) return null;
     const seated = this.poker.seatChips(id);
     return seated === null ? rec.chips : seated;
@@ -323,7 +348,7 @@ class Room {
   sendWallet(id) {
     const p = this.players.get(id);
     if (!p || !p.connected) return;
-    const rec = this.store.peek(id);
+    const rec = this.record(id);
     this.io.to(p.socketId).emit('wallet', rec ? {
       maka: this.walletOf(id), cigarettes: rec.cigarettes, packs: rec.packs, ...this.rebuyInfo(rec),
     } : { maka: null, cigarettes: 0, packs: 0, error: p.walletError || null });
@@ -352,7 +377,7 @@ class Room {
 
   /** Change the wallet; seated at poker here, it's the stack in front of them. */
   adjustWallet(id, delta) {
-    const rec = this.store.peek(id);
+    const rec = this.record(id);
     if (!rec || !delta) return;
     const s = this.poker.seatOf(id);
     if (s >= 0) {
@@ -424,7 +449,7 @@ class Room {
       if (this.players.get(id) !== p) throw new Error('Not in this lobby');
       if (p.table === table && p.seat === seat) return;
       if (this.seatTaken(table, seat)) throw new Error('Someone is already sitting there');
-      if (!rec) rec = this.store.peek(id) || this.store.create(id, p.secret, p.name, this.settings.buyIn);
+      if (!rec) rec = this.record(id) || this.store.create(id, p.secret, p.name, this.settings.buyIn);
       else this.store.update(id, { name: p.name });
       const other = this.busyElsewhere(id);
       if (table === 'poker') {
@@ -480,7 +505,7 @@ class Room {
     let rec = null;
     if (type === 'rebuy') {
       // The cooldown belongs to the player (saved with their bankroll), not to the table or lobby.
-      rec = this.store.peek(id);
+      rec = this.record(id);
       const now = this.now();
       if (rec && (rec.rebuyReadyAt || 0) > now) return { ok: false, error: `You can rebuy in ${fmtWait(rec.rebuyReadyAt - now)}` };
     }
@@ -502,7 +527,7 @@ class Room {
   /** A hand was decided: update everyone's saved bankroll and stats, and the session board. */
   onHandEnd(summary) {
     summary.players.forEach((pl) => {
-      const rec = this.store.peek(pl.id);
+      const rec = this.record(pl.id);
       if (!rec) return;
       const patch = { handsPlayed: rec.handsPlayed + 1, totalWon: rec.totalWon + pl.won - pl.put };
       if (pl.won > 0) { patch.handsWon = rec.handsWon + 1; patch.biggestPot = Math.max(rec.biggestPot, pl.won); }
@@ -548,7 +573,7 @@ class Room {
     await this.needRecord(id);
     const price = this.settings.cigPrice;
     this.spend(id, price, 'a pack');
-    const rec = this.store.peek(id);
+    const rec = this.record(id);
     this.store.update(id, { packs: rec.packs + 1 });
     this.io.to(this.channel).emit('shopFx', { id, at: inZone(CIG_ZONE, p.transform) ? 'machine' : 'bar' });
     this.sendWallet(id);
@@ -560,7 +585,7 @@ class Room {
    * none. When the last one leaves an open pack, the empty pack is crumpled and thrown away.
    */
   takeCigarette(id) {
-    const rec = this.store.peek(id);
+    const rec = this.record(id);
     if (!rec) return false;
     if (rec.cigarettes > 0) this.store.update(id, { cigarettes: rec.cigarettes - 1 });
     else if (rec.packs > 0) this.store.update(id, { packs: rec.packs - 1, cigarettes: PACK - 1 });
@@ -573,7 +598,7 @@ class Room {
     }
     return true;
   }
-  cigarettesOf(id) { const rec = this.store.peek(id); return rec ? rec.cigarettes + rec.packs * PACK : 0; }
+  cigarettesOf(id) { const rec = this.record(id); return rec ? rec.cigarettes + rec.packs * PACK : 0; }
   outOfCigarettes() { return `Out of cigarettes – buy a pack at the machine (${this.settings.cigPrice} Maka)`; }
 
   /**
@@ -729,7 +754,7 @@ class Room {
     const near = p.transform && o.transform && Math.hypot(p.transform.x - o.transform.x, p.transform.z - o.transform.z) <= GIFT_RANGE;
     if (!near && (kind === 'light' || !viaLobby)) throw new Error(`Walk up to ${o.name} first`);
     if (kind === 'cig' && this.cigarettesOf(id) < 1) throw new Error("You don't have any cigarettes");
-    if (kind === 'pack' && !(this.store.peek(id) && this.store.peek(id).packs > 0)) throw new Error("You don't have an unopened pack");
+    if (kind === 'pack' && !(this.record(id) && this.record(id).packs > 0)) throw new Error("You don't have an unopened pack");
     if (kind === 'light') {
       if (o.smoke) throw new Error(`${o.name} is already smoking`);
       if (this.cigarettesOf(o.id) < 1) throw new Error(`${o.name} has no cigarettes to light`);
@@ -760,8 +785,8 @@ class Room {
       this.lightUp(me, o.from);
       return;
     }
-    const a = this.store.peek(o.from);
-    const b = this.store.peek(id);
+    const a = this.record(o.from);
+    const b = this.record(id);
     if (!a || !b) throw new Error('Wallet not loaded yet');
     if (o.kind === 'pack') {
       if (a.packs < 1) throw new Error(`${giver.name} has no pack left`);
@@ -793,6 +818,7 @@ class Room {
     if ((type === 'create' || type === 'join') && p.table) throw new Error('Stand up first: darts are played at the board');
     const fee = type === 'create' ? this.settings.dartsFee : 0;
     if (type === 'create' || (type === 'join' && this.darts.game && this.darts.game.fee)) await this.needRecord(id);
+    else if (type === 'join' && this.darts.game && this.darts.game.mode === '21') await this.needRecord(id).catch(() => null); // personal best
     const res = this.darts.act(id, p.name, type, type === 'create' ? { ...data, fee } : data);
     if (!res.ok) throw new Error(res.error);
     this.broadcastDarts();
@@ -821,6 +847,7 @@ class Room {
     this.settings.rebuyWaits = next.rebuyWaits;
     this.settings.cigPrice = next.cigPrice;
     this.settings.dartsFee = next.dartsFee;
+    if (rules.boardPicker !== undefined) this.settings.boardPicker = next.boardPicker;
     this.broadcastRoom();
     this.broadcastPoker();
   }
@@ -841,7 +868,7 @@ class Room {
 
   voiceClip(id, line) {
     const p = this.players.get(id);
-    return (p && p.lines && p.lines[line]) || null;
+    return (p && p.lines && VOICE_LINES.includes(line) && p.lines[line]) || null;
   }
 
   /** Peeking at your hole cards: only "on/off" is shared, never the cards. */
@@ -861,14 +888,45 @@ class Room {
       .filter((o) => o.table === 'monopoly' && o.connected)
       .sort((a, b) => MONOPOLY_AROUND.indexOf(a.seat) - MONOPOLY_AROUND.indexOf(b.seat));
     if (list.length < 2) throw new Error('Need at least 2 players at the Monopoly table');
+    // Checked once more on the way in, then compiled afresh from its own copy: the game owns it.
+    const { board, errors } = BOARDS.check(BOARDS.clone(this.board.spec));
+    if (errors.length) throw new Error(`This board can't be played: ${errors[0].msg}`);
+    const compiled = BOARDS.compile(board);
     this.monopoly = new Game(list.map((o) => ({ id: o.id, name: o.name, seat: o.seat })), {
+      board: compiled,
       startingCash: this.settings.startingCash,
-      goSalary: this.settings.goSalary,
+      goSalary: this.settings.goSalary || undefined,
       isConnected: (pid) => { const o = this.players.get(pid); return Boolean(o && o.connected); },
       rentGraceMs: 2500, // the 8 seconds start once the token has landed on screen
     });
     this.broadcastRoom();
     this.broadcastMonopoly();
+  }
+
+  /** The board players see now: the running game's own copy, or the one on the table. */
+  boardView() {
+    const g = this.monopoly;
+    const client = g && g.B ? g.B.client : this.board.compiled.client;
+    return { ...client, source: g ? 'game' : this.board.source, by: g ? null : this.board.by, locked: Boolean(g) };
+  }
+
+  broadcastBoard() { this.io.to(this.channel).emit('board', this.boardView()); }
+
+  /**
+   * Put a board on the Monopoly table (before a game starts). spec: an already loaded and checked
+   * board; source: 'template:<id>' or its share code.
+   */
+  setTableBoard(id, source, spec) {
+    const p = this.players.get(id);
+    if (!p) throw new Error('Not in this lobby');
+    if (this.monopoly) throw new Error('A game is running on this board: it is locked until the game ends');
+    if (this.settings.boardPicker === 'host' ? id !== this.hostId : p.table !== 'monopoly') {
+      throw new Error(this.settings.boardPicker === 'host' ? 'Only the host can change the board' : 'Sit at the Monopoly table to change the board');
+    }
+    const { board, errors } = BOARDS.check(spec);
+    if (errors.length) throw new Error(`That board isn't finished: ${errors[0].msg}`);
+    this.board = { source, spec: board, compiled: BOARDS.compile(board), by: p.name };
+    this.broadcastBoard();
   }
 
   resetMonopoly(id) {
@@ -878,6 +936,7 @@ class Room {
     if (!p || (p.table !== 'monopoly' && id !== this.hostId)) throw new Error('Only players at the table can do that');
     this.monopoly = null;
     this.io.to(this.channel).emit('monopolyReset');
+    this.broadcastBoard(); // the table's board again (the finished game had its own copy)
     this.broadcastRoom();
     this.broadcastMonopoly();
   }
@@ -991,6 +1050,18 @@ class RoomManager {
   }
 
   get(code) { return this.rooms.get(String(code || '').toUpperCase().trim()); }
+
+  /**
+   * Before anyone enters a lobby: a player ID that is already saved only gets in with its own key.
+   * (New IDs pass. If the store can't be reached they pass too, and play without a wallet.)
+   */
+  async admit(clientId, secret) {
+    try {
+      await this.store.load(clientId, secret);
+    } catch (err) {
+      if (err.code === 'KEY_MISMATCH') throw new Error('That player ID belongs to someone else');
+    }
+  }
 
   tick() {
     const now = Date.now();

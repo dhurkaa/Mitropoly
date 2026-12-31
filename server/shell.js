@@ -53,7 +53,7 @@ function walk(dir, base = '') {
  * GET /sw.js: the service worker with the current file list and a version made from the files
  * themselves. Any change to a file gives a new version, and phones pick it up on the next visit.
  */
-function serviceWorker({ root, shared }) {
+function serviceWorker({ root, shared, bundles = {} }) {
   const template = fs.readFileSync(path.join(__dirname, 'sw.template.js'), 'utf8');
   const three = path.join(root, 'node_modules/three');
   // The add-ons the game imports, and what those import in turn.
@@ -76,6 +76,8 @@ function serviceWorker({ root, shared }) {
     const files = [
       ...walk(path.join(root, 'public')).filter((f) => f.url !== '/index.html'),
       ...Object.entries(shared).map(([name, rel]) => ({ url: `/shared/${name}`, file: path.join(__dirname, rel) })),
+      // A bundle is one address made of several files: a change in any of them counts.
+      ...Object.entries(bundles).flatMap(([name, b]) => Object.values(b.files).map((rel) => ({ url: `/shared/${name}`, file: path.join(__dirname, rel) }))),
       { url: '/', file: path.join(root, 'public/index.html') },
       ...vendor,
     ];
@@ -83,7 +85,7 @@ function serviceWorker({ root, shared }) {
     files.forEach(({ url, file }) => { const st = fs.statSync(file); hash.update(`${url}:${st.size}:${Math.floor(st.mtimeMs)};`); });
     const body = template
       .replace('__VERSION__', hash.digest('hex').slice(0, 12))
-      .replace('__FILES__', JSON.stringify(files.map((f) => f.url)));
+      .replace('__FILES__', JSON.stringify([...new Set(files.map((f) => f.url))]));
     res.type('application/javascript').set('Cache-Control', 'no-cache').send(body);
   };
 }

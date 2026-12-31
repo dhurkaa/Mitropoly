@@ -3,6 +3,7 @@ import { bestHand } from './pokerEval.js';
 import { validateBet, betLabel } from './betInput.js';
 import { isMobile, prefs, haptic } from './device.js';
 import { openKeypad } from './keypad.js';
+import { isImmersive } from './ui.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -28,6 +29,35 @@ function cardHtml(code, big) {
 /** A hole card that flips between its back and its face (peeking). */
 const flipCard = (code) => `<div class="flip"><div class="side back-side">${cardHtml('??', true)}</div><div class="side face-side">${cardHtml(code, true)}</div></div>`;
 
+const RANK_WORD = { 2: 'Twos', 3: 'Threes', 4: 'Fours', 5: 'Fives', 6: 'Sixes', 7: 'Sevens', 8: 'Eights', 9: 'Nines', 10: 'Tens', 11: 'Jacks', 12: 'Queens', 13: 'Kings', 14: 'Aces' };
+const RANK_ONE = { 2: 'Two', 3: 'Three', 4: 'Four', 5: 'Five', 6: 'Six', 7: 'Seven', 8: 'Eight', 9: 'Nine', 10: 'Ten', 11: 'Jack', 12: 'Queen', 13: 'King', 14: 'Ace' };
+const rankNum = (c) => '23456789TJQKA'.indexOf(c[0]) + 2;
+const short = (r) => (r <= 10 ? `${r}s` : RANK_WORD[r]);
+
+/** The made hand in plain words: "Pair of 9s", "Two Pair, Kings and 9s", "Ace high", "Flush". */
+export function madeHand(hole, board = []) {
+  if (!hole || hole.length !== 2 || hole[0] === '??') return '';
+  if (board.length < 3) {
+    const [a, b] = hole.map(rankNum);
+    return a === b ? `Pair of ${short(a)}` : `${RANK_ONE[Math.max(a, b)]} high`;
+  }
+  const best = bestHand([...hole, ...board]);
+  const [cat, r1, r2] = best.score;
+  if (cat === 0) return `${RANK_ONE[r1]} high`;
+  if (cat === 1) return `Pair of ${short(r1)}`;
+  if (cat === 2) return `Two Pair, ${short(r1)} and ${short(r2)}`;
+  if (cat === 3) return `Three of a Kind, ${short(r1)}`;
+  if (cat === 6) return `Full House, ${short(r1)} full of ${short(r2)}`;
+  if (cat === 7) return `Four of a Kind, ${short(r1)}`;
+  return best.name;
+}
+
+const CORNER_UP_KEY = 'mitropoly.cornerFaceUp';
+const CORNER_HINT_KEY = 'mitropoly.cornerHintHands';
+const CORNER_HINT_HANDS = 5; // the "Hold SPACE" hint goes away after this many hands
+export const cornerFaceUp = () => localStorage.getItem(CORNER_UP_KEY) === 'on';
+export const setCornerFaceUp = (on) => localStorage.setItem(CORNER_UP_KEY, on ? 'on' : 'off');
+
 /**
  * Poker table UI: your cards (face down until you hold Space), the bet box and buttons,
  * the seat list with your saved bankroll, and the results banner.
@@ -46,7 +76,15 @@ export class PokerHud {
     this.peeking = false;
     this.betText = null;
     this.lastLogSeq = 0;
-    this.el = { panel: $('#poker-panel'), bar: $('#poker-bar'), banner: $('#poker-banner') };
+    this.el = { panel: $('#poker-panel'), bar: $('#poker-bar'), banner: $('#poker-banner'), corner: $('#hole-corner') };
+    // Your hole cards in the bottom-left corner, in every camera view. Press and hold them to peek.
+    this.corner = { key: '', shown: false, hintHand: -1 };
+    this.el.corner.addEventListener('pointerdown', (e) => {
+      if (!this.peekable()) return;
+      e.preventDefault();
+      this.touchPeek = true;
+      this.onPeek(true);
+    });
     setInterval(() => this.tickTimer(), 200);
     // Touch screens: press and hold the cards to peek.
     const release = () => { if (this.touchPeek) { this.touchPeek = false; this.onPeek(false); } };
@@ -63,10 +101,55 @@ export class PokerHud {
     this.el.bar.classList.toggle('hidden', !on);
     if (!on) { this.el.banner.classList.add('hidden'); if (this.pad) this.pad.close(); }
     if (on && this.state) this.render();
+    if (!on) this.renderCorner();
+  }
+
+  /**
+   * The corner slot: two cards held like a hand, bottom left. Face down unless you're peeking,
+   * they're shown at the showdown, or Settings says always face up. Slides in when the cards are
+   * dealt, away to the left when you fold, and out when the hand is over.
+   */
+  renderCorner() {
+    const el = this.el.corner;
+    const s = this.state;
+    const me = this.active ? this.mySeat() : null;
+    const h = s && s.hand;
+    const hole = me && me.hole;
+    const dealt = Boolean(h && me && me.inHand && hole && hole.length === 2 && hole[0] !== '??');
+    const key = dealt ? `${s.handNo}:${hole.join('')}` : '';
+    document.body.classList.toggle('hole-corner-on', dealt && !me.folded);
+    if (!dealt) {
+      if (this.corner.shown) { el.classList.remove('in', 'up'); el.classList.add('out'); this.corner.shown = false; }
+      return;
+    }
+    if (key !== this.corner.key) {
+      // A new hand: new cards, and they slide in with the deal.
+      this.corner.key = key;
+      el.innerHTML = `<div class="hc-cards">${hole.map((c, i) => `<div class="hc-card hc-${i}">${flipCard(c)}</div>`).join('')}</div><div class="hc-label" aria-live="polite"></div>`;
+      el.classList.remove('in', 'out', 'folded', 'up');
+      void el.offsetWidth; // restart the slide-in
+      el.classList.remove('hidden');
+      el.classList.add('in');
+      this.corner.shown = true;
+      if (this.corner.hintHand !== s.handNo) {
+        this.corner.hintHand = s.handNo;
+        localStorage.setItem(CORNER_HINT_KEY, String(Number(localStorage.getItem(CORNER_HINT_KEY) || 0) + 1));
+      }
+    }
+    if (me.folded) { el.classList.add('folded'); el.classList.remove('up'); document.body.classList.remove('hole-corner-on'); return; }
+    const up = this.peeking || this.revealed() || cornerFaceUp();
+    el.classList.toggle('up', up);
+    const label = $('.hc-label', el);
+    const hint = Number(localStorage.getItem(CORNER_HINT_KEY) || 0) <= CORNER_HINT_HANDS;
+    const text = up ? `<span class="hc-hand">${esc(madeHand(hole, h.board))}</span>` : hint ? 'Hold <kbd>SPACE</kbd>' : '';
+    if (label.innerHTML !== text) label.innerHTML = text;
+    el.title = up ? '' : 'Hold SPACE (or press and hold here) to peek';
   }
 
   act(type, data) {
     sfx.play('click');
+    // Immersive HUD: the bet strip slides away as soon as you act.
+    if (isImmersive() && type !== 'rebuy') this.el.bar.classList.add('idle');
     this.emit('poker', { type, data }, (res) => { if (!res.ok) this.toast(`⚠️ ${esc(res.error)}`, 'err'); });
   }
 
@@ -109,6 +192,7 @@ export class PokerHud {
   /** Flip the cards in the panel without rebuilding it (so the flip animates). */
   setPeek(on) {
     this.peeking = on;
+    this.renderCorner();
     const cards = $('.p-cards', this.el.bar);
     if (cards) cards.classList.toggle('peek', on);
     const hint = $('.peek-hint', this.el.bar);
@@ -133,6 +217,8 @@ export class PokerHud {
   showResults() {
     const h = this.state.hand;
     if (!h || !h.results) return;
+    // Immersive HUD: no banner; the hands are on the table and the winner's hand floats over their head.
+    if (isImmersive()) return;
     const byId = new Map(this.state.seats.filter(Boolean).map((s) => [s.id, s]));
     const lines = h.results.winners.map((w) => `<b>${esc(byId.get(w.id)?.name || 'Player')}</b> wins ${this.money(w.amount)}${w.hand ? ` with <b>${esc(w.hand)}</b>` : ''}`);
     this.el.banner.innerHTML = `<div class="pb-title">${h.results.byFold ? 'Everyone folded' : 'Showdown'}</div>${lines.join('<br>')}`;
@@ -144,6 +230,7 @@ export class PokerHud {
   render() {
     const s = this.state;
     if (!s) return;
+    this.renderCorner();
     const h = s.hand;
     const me = this.mySeat();
     const stats = s.me;
@@ -270,7 +357,11 @@ export class PokerHud {
         <div class="status">${status}</div>
         <div class="p-timer ${myTurn ? 'mine' : ''}"><div class="bar"></div></div>
       </div>
-      <div class="p-controls">${controls}<div class="me-cash">${this.money(me.chips)}</div></div>`;
+      <div class="p-controls">${controls}<div class="me-cash">${this.money(me.chips)}</div></div>
+      <svg class="strip-timer" aria-hidden="true"><rect pathLength="100"></rect></svg>`;
+    // Immersive HUD: the strip is only there while you have something to decide.
+    bar.classList.toggle('idle', isImmersive() && !controls);
+    bar.classList.toggle('mine', Boolean(myTurn));
 
     const cards = $('.p-cards.peekable', bar);
     if (cards) cards.onpointerdown = (e) => { e.preventDefault(); this.touchPeek = true; this.onPeek(true); };
@@ -395,6 +486,20 @@ export class PokerHud {
     if (!bar) return;
     const info = this.turnInfo();
     bar.style.width = info ? `${(info.left / ACTION_MS) * 100}%` : '0%';
+    // Immersive: the clock is a thin line running around the bet strip.
+    const rect = $('.strip-timer rect', this.el.bar);
+    if (rect && isImmersive()) {
+      const w = this.el.bar.offsetWidth, hgt = this.el.bar.offsetHeight;
+      if (w && rect.dataset.size !== `${w}x${hgt}`) {
+        rect.dataset.size = `${w}x${hgt}`;
+        rect.setAttribute('x', 1); rect.setAttribute('y', 1);
+        rect.setAttribute('width', Math.max(0, w - 2)); rect.setAttribute('height', Math.max(0, hgt - 2));
+        rect.setAttribute('rx', Math.min(16, hgt / 2));
+      }
+      const frac = info && info.mine ? info.left / ACTION_MS : 0;
+      rect.style.strokeDashoffset = String(100 - frac * 100);
+      rect.classList.toggle('low', frac > 0 && frac < 0.25);
+    }
   }
 
   hotkey(code) {

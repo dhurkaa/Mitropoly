@@ -52,6 +52,9 @@ html.mobile #scene { width: 100%; height: 100%; height: 100dvh; touch-action: no
 html.mobile #scene, html.mobile .m-btn, html.mobile .btn { -webkit-touch-callout: none; }
 html.mobile .small { font-size: 14px; }
 html.mobile kbd { font-size: 14px; }
+html.mobile .btn kbd { display: none; } /* key hints on buttons */
+html.mobile .linkish { min-width: 44px; min-height: 44px; padding: 0 6px; }
+html.mobile .fp-darts .modal-btns { position: sticky; bottom: calc(-10px - var(--sb)); background: var(--panel-solid); padding: 6px 0; margin-top: 4px; }
 html.mobile input, html.mobile select { font-size: 16px; } /* smaller makes iPhones zoom in */
 html.mobile .btn { min-height: calc(44px * var(--u)); font-size: calc(15px * var(--u)); touch-action: manipulation; }
 html.mobile .btn.tiny, html.mobile .btn.small { min-height: 44px; font-size: 14px; padding: 0 14px; }
@@ -209,7 +212,8 @@ html.mobile .assets { flex-direction: row; flex-wrap: wrap; }
 
 /* ---------- poker ---------- */
 html.mobile #poker-bar { position: absolute; inset: 0; transform: none; display: block; min-width: 0; max-width: none; padding: 0; background: none; border: 0; box-shadow: none; backdrop-filter: none; animation: none; }
-html.mobile #poker-bar .p-cards { position: absolute; left: calc(12px + var(--sl)); bottom: calc(14px + var(--sb)); padding: 6px 6px 22px; z-index: 5; }
+html.mobile :is(#hole-corner, #mono-map, #darts-tip, #okey-tools, #dart-arc) { display: none !important; } /* desktop HUD pieces with a phone version of their own */
+html.mobile #poker-bar .p-cards { display: flex !important; position: absolute; left: calc(12px + var(--sl)); bottom: calc(14px + var(--sb)); padding: 6px 6px 22px; z-index: 5; }
 html.mobile #poker-bar .p-cards.folded { opacity: .4; }
 html.mobile #poker-bar .peek-hint, html.mobile #poker-bar .hand-name { bottom: 0; left: 0; right: 0; }
 html.mobile .flip, html.mobile .pcard.big { width: calc(56px * var(--u)); height: calc(79px * var(--u)); font-size: 22px; }

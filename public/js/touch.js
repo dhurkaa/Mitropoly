@@ -46,6 +46,7 @@ export class TouchControls {
 
   reset() {
     this.fingers.clear();
+    this.world.looking = false;
     this.endJoy();
     this.endHold();
     if (this.world.aim.pull >= 0) this.world.aim.pull = -1;
@@ -57,7 +58,7 @@ export class TouchControls {
     this.world.lastInput = performance.now();
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     this.on.anyTouch();
-    const now = performance.now();
+    const now = e.timeStamp || performance.now(); // the finger's own clock: a tap stays a tap when a frame is late
     const f = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t0: now, moved: false, trail: [], kind: 'look' };
     const w = this.world;
     const seated = Boolean(w.mySeat());
@@ -74,6 +75,7 @@ export class TouchControls {
       if ((prefs.lefty ? e.clientX > window.innerWidth * 0.58 : left) && !this.joy) { f.kind = 'joy'; this.joy = f; }
     }
     this.fingers.set(e.pointerId, f);
+    w.looking = true; // the Okey view only eases back once you let go
   }
 
   move(e) {
@@ -97,13 +99,14 @@ export class TouchControls {
     const f = this.fingers.get(e.pointerId);
     if (!f) return;
     this.fingers.delete(e.pointerId);
+    this.world.looking = this.fingers.size > 0;
     f.gone = true;
     clearTimeout(f.hold);
-    const now = performance.now();
+    const now = e.timeStamp || performance.now();
     if (f.kind === 'joy') this.endJoy();
     if (f.kind === 'pinch') { this.fingers.forEach((o) => { if (o.kind === 'pinch') { o.kind = 'look'; o.moved = true; } }); return; }
     if (f.kind === 'top') { if (f.y - f.y0 > 50 && !cancelled) this.on.topSwipe(); return; }
-    if (f.kind === 'dart') { this.throwDart(f, e.timeStamp || now, cancelled); return; }
+    if (f.kind === 'dart') { this.throwDart(f, now, cancelled); return; }
     if (f.holding) { this.endHold(); return; }
     if (cancelled || f.moved || now - f.t0 > TAP_MS) return;
     this.tap(f.x, f.y, now);

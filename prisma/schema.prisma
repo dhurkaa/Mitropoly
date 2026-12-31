@@ -1,4 +1,4 @@
-// Saved players: poker bankroll (= Maka wallet), stats, rebuy cooldown, cigarettes (see server/store.js).
+// Saved players: poker bankroll (= Maka wallet), stats, rebuy cooldown, cigarettes, darts personal best (see server/store.js).
 // Used only when DATABASE_URL is set.
 // The server creates this table on startup if it is missing; `npm run db:push` does the same by hand.
 
@@ -26,5 +26,19 @@ model PokerPlayer {
   rebuyReadyAt BigInt   @default(0) // epoch ms: no rebuy before this
   cigarettes   Int      @default(0) // loose, from an opened pack
   packs        Int      @default(0) // unopened packs of 20
+  darts21Best  Int      @default(0) // retired: the old Cricket-Style 21 best (fewest darts), kept so old rows still load
+  darts21Points Int     @default(0) // 21 personal best in points (0 = none yet)
+  darts21Marks  Int     @default(0) // 21 personal best in marks (0 = none yet)
   updatedAt    DateTime @updatedAt
+}
+
+// Custom Monopoly boards (server/boardStore.js). Created by the server on startup if missing.
+model MonopolyBoard {
+  code      String   @id // share code, e.g. "BRD-7KQ2"
+  owner     String // the player ID that made it (only they can change or delete it)
+  spec      Json // the board: names, prices, rents, cards, pictures (server/game/boards.js)
+  createdAt DateTime @default(now())
+  updatedAt DateTime
+
+  @@index([owner])
 }

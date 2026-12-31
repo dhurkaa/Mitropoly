@@ -183,6 +183,7 @@ uniform sampler2D tFx;
 uniform vec2 uFxTexel;
 uniform float uAo;
 uniform float uAir;
+uniform float uVignette;
 void main() {
   vec4 c = texture2D(tScene, vUv);
   // Back to full size, taking only neighbours at the same depth (no halos around people).
@@ -201,6 +202,8 @@ void main() {
   vec3 tint = mix(vec3(ao), vec3(1.0), (1.0 - ao) * 0.35 * saturate(c.rgb));
   float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
   vec3 col = c.rgb * tint + fx.rgb * uAir;
+  // Vignette: the corners fall away a little, the middle is untouched.
+  col *= pow(1.0 - smoothstep(0.35, 0.95, length((vUv - 0.5) * vec2(1.0, 0.82)) * 1.35) * uVignette, 2.2);
   gl_FragColor = vec4(max(vec3(0.0), col + grain * 0.0025), 1.0); // the grain hides banding in dark gradients
 }`;
 
@@ -243,7 +246,7 @@ export class PostFX {
       uBoxMin: { value: new THREE.Vector3(7.5, 0, -11) }, uBoxMax: { value: new THREE.Vector3(15, 3.6, 11) },
     }, { AO_SAMPLES: 12, SHAFT_STEPS: 8 });
     this.blur = quadMaterial(BLUR_FRAG, { ...depth, tFx: { value: null }, uStep: { value: new THREE.Vector2() } });
-    this.mix = quadMaterial(MIX_FRAG, { ...depth, tScene: { value: this.sceneRT.texture }, tFx: { value: this.fxA.texture }, uFxTexel: { value: new THREE.Vector2() }, uAo: { value: 0.9 }, uAir: { value: 1 } });
+    this.mix = quadMaterial(MIX_FRAG, { ...depth, tScene: { value: this.sceneRT.texture }, tFx: { value: this.fxA.texture }, uFxTexel: { value: new THREE.Vector2() }, uAo: { value: 0.9 }, uAir: { value: 1 }, uVignette: { value: 0 } });
     this.quad = new FullScreenQuad(this.mix);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.55, 1.05);
     this.output = new OutputPass();
@@ -262,6 +265,7 @@ export class PostFX {
     if (this.sceneRT.samples !== Q.msaa) { this.sceneRT.samples = Q.msaa; this.sceneRT.dispose(); }
     const d = this.light.defines;
     if (d.AO_SAMPLES !== Q.ao || d.SHAFT_STEPS !== Q.shafts) { d.AO_SAMPLES = Q.ao || 8; d.SHAFT_STEPS = Q.shafts || 4; this.light.needsUpdate = true; }
+    this.mix.uniforms.uVignette.value = Q.grade ? 0.34 : 0;
     FX.uReflOn.value = 0;
     this.setSize(this.size.x, this.size.y);
   }
@@ -370,7 +374,7 @@ export class PostFX {
     b.tFx.value = this.fxB.texture; b.uStep.value.set(0, 1 / this.fxA.height);
     this.pass(this.blur, this.fxA);
     this.pass(this.mix, this.mixRT);
-    this.bloom.render(r, null, this.mixRT, 0, false);
+    if (Q.bloom) this.bloom.render(r, null, this.mixRT, 0, false);
     this.output.render(r, null, this.mixRT, 0, false);
   }
 }

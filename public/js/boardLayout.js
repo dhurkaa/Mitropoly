@@ -134,13 +134,18 @@ function fitLine(ctx, text, x, y, maxW, size, weight = '700') {
   ctx.fillText(text, x, y);
 }
 
-export function paintBoard(canvas, board) {
+/**
+ * Paint a board (names, colours, prices, the title in the middle). `images`: pictures already
+ * loaded from a custom board: { logo: <img>, photos: { [space]: <img> } } (see loadBoardImages).
+ */
+export function paintBoard(canvas, board, images = {}) {
   canvas.width = TEX;
   canvas.height = TEX;
   const ctx = canvas.getContext('2d');
   const M = (n) => `${n} ${board.currency}`.toUpperCase();
+  const photos = images.photos || {};
 
-  ctx.fillStyle = '#bfdcc5';
+  ctx.fillStyle = board.background || '#bfdcc5';
   ctx.fillRect(0, 0, TEX, TEX);
 
   // Center
@@ -157,7 +162,16 @@ export function paintBoard(canvas, board) {
   ctx.font = '900 150px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(board.title, 0, 8);
+  fitLine(ctx, board.title, 0, images.logo ? 40 : 8, bw - 80, images.logo ? 110 : 150, '900');
+  if (images.logo) {
+    // The board's own picture above the title, inside a white frame.
+    const im = images.logo;
+    const k = Math.min(300 / im.width, 220 / im.height);
+    const w = im.width * k, h = im.height * k;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(-w / 2 - 10, -bh / 2 - h - 30, w + 20, h + 20);
+    ctx.drawImage(im, -w / 2, -bh / 2 - h - 20, w, h);
+  }
   ctx.restore();
 
   const deck = (x, y, rot, color, label, icon) => {
@@ -192,7 +206,7 @@ export function paintBoard(canvas, board) {
   board.spaces.forEach((s, i) => {
     const r = spaceRect(i);
     ctx.strokeRect(r.x, r.y, r.w, r.h);
-    if (r.corner) return paintCorner(ctx, s, i, r, M);
+    if (r.corner) return paintCorner(ctx, s, i, r, M, board);
 
     ctx.save();
     ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
@@ -209,14 +223,25 @@ export function paintBoard(canvas, board) {
       ctx.fillRect(-W / 2, top, W, band);
       ctx.strokeRect(-W / 2, top, W, band);
       ctx.fillStyle = '#111';
-      const { lines, size } = fitText(ctx, s.name.toUpperCase(), W - 18, 3, 28);
-      lines.forEach((l, k) => ctx.fillText(l, 0, top + band + 12 + k * (size + 4)));
+      const photo = photos[i];
+      const { lines, size } = fitText(ctx, s.name.toUpperCase(), W - 18, photo ? 2 : 3, photo ? 24 : 28);
+      lines.forEach((l, k) => ctx.fillText(l, 0, top + band + 10 + k * (size + 4)));
+      if (photo) {
+        // A small photo between the name and the price, cropped to fill its box.
+        const bx = W - 30, by = 66;
+        const y0 = H / 2 - 48 - by;
+        const k = Math.max(bx / photo.width, by / photo.height);
+        const sw = bx / k, sh = by / k;
+        ctx.drawImage(photo, (photo.width - sw) / 2, (photo.height - sh) / 2, sw, sh, -bx / 2, y0, bx, by);
+        ctx.strokeRect(-bx / 2, y0, bx, by);
+      }
       fitLine(ctx, M(s.price), 0, H / 2 - 40, W - 16, 26, '600');
     } else {
       const { lines, size } = fitText(ctx, s.name.toUpperCase(), W - 16, 2, 26);
       lines.forEach((l, k) => ctx.fillText(l, 0, top + 14 + k * (size + 4)));
       let icon = ICONS[s.type] || '';
       if (s.type === 'utility') icon = UTILITY_ICONS[utilityIdx++ % 2];
+      if (s.icon && (s.type === 'station' || s.type === 'utility')) icon = s.icon; // the board's own icon
       ctx.textBaseline = 'middle';
       if (s.type === 'chance') {
         ctx.fillStyle = '#f57c00';
@@ -235,7 +260,10 @@ export function paintBoard(canvas, board) {
   return canvas;
 }
 
-function paintCorner(ctx, s, i, r, M) {
+function paintCorner(ctx, s, i, r, M, board) {
+  // Corner names can be the board's own: "Jail / Just Visiting" splits into the box and the strip.
+  const name = String(s.name || '').toUpperCase();
+  const [inside, visiting] = name.split('/').map((x) => x.trim());
   ctx.save();
   ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
   ctx.textAlign = 'center';
@@ -258,43 +286,49 @@ function paintCorner(ctx, s, i, r, M) {
     ctx.translate(r.w / 2 - box / 2, -r.h / 2 + box / 2);
     ctx.rotate(Math.PI / 4);
     ctx.fillStyle = '#111';
-    ctx.font = '900 44px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('IN JAIL', 0, 0);
+    fitLine(ctx, i === 10 && inside && inside !== 'JAIL' ? inside : 'IN JAIL', 0, 0, box * 1.15, 44, '900');
     ctx.restore();
     // "JUST" up the left strip, "VISITING" along the bottom strip.
     ctx.fillStyle = '#111';
     ctx.save();
     ctx.translate(-r.w / 2 + (r.w - box) / 2, -r.h / 2 + box / 2);
     ctx.rotate(Math.PI / 2);
-    fitLine(ctx, 'JUST', 0, 0, box - 20, 34, '800');
+    const [v1, ...v2] = (visiting || 'JUST VISITING').split(' ');
+    fitLine(ctx, v2.length ? v1 : '', 0, 0, box - 20, 34, '800');
     ctx.restore();
-    fitLine(ctx, 'VISITING', 18, r.h / 2 - (r.h - box) / 2, r.w - 40, 34, '800');
+    fitLine(ctx, v2.length ? v2.join(' ') : v1, 18, r.h / 2 - (r.h - box) / 2, r.w - 40, 34, '800');
     ctx.restore();
     return;
   }
   ctx.rotate(rot);
   if (i === 0) {
-    fitLine(ctx, `COLLECT ${M(200)}`, 0, -72, 230, 30, '800');
+    fitLine(ctx, `COLLECT ${M(board.goSalary ?? 200)}`, 0, -72, 230, 30, '800');
     fitLine(ctx, 'SALARY AS YOU PASS', 0, -38, 230, 30, '800');
     ctx.fillStyle = '#d32f2f';
-    ctx.font = '900 120px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('GO', 0, 50);
+    fitLine(ctx, name || 'GO', 0, 50, 240, 120, '900');
     ctx.font = '900 70px "Segoe UI", system-ui, sans-serif';
     ctx.fillText('⟵', 0, 125);
   } else if (i === 20) {
-    ctx.font = '800 36px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('FREE', 0, -80);
+    const [a, ...b] = (name || 'FREE PARKING').split(' ');
+    fitLine(ctx, b.length ? a : '', 0, -80, 240, 36, '800');
     ctx.font = '90px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
     ctx.fillText('🅿️', 0, 0);
-    ctx.font = '800 36px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('PARKING', 0, 82);
+    fitLine(ctx, b.length ? b.join(' ') : a, 0, 82, 240, 36, '800');
   } else if (i === 30) {
-    ctx.font = '800 36px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('GO TO', 0, -80);
+    const words = (name || 'GO TO JAIL').split(' ');
+    const cut = Math.max(1, words.length - 1);
+    fitLine(ctx, words.slice(0, cut).join(' '), 0, -80, 240, 36, '800');
     ctx.font = '90px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
     ctx.fillText('👮', 0, 0);
-    ctx.font = '800 36px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('JAIL', 0, 82);
+    fitLine(ctx, words.slice(cut).join(' '), 0, 82, 240, 36, '800');
   }
   ctx.restore();
+}
+
+/** Load a custom board's pictures (data URLs) into images for paintBoard. */
+export async function loadBoardImages(board) {
+  const load = (src) => new Promise((ok) => { if (!src) { ok(null); return; } const im = new Image(); im.onload = () => ok(im); im.onerror = () => ok(null); im.src = src; });
+  const photos = {};
+  await Promise.all(Object.entries(board.photos || {}).map(async ([i, src]) => { const im = await load(src); if (im) photos[i] = im; }));
+  return { logo: await load(board.logo), photos };
 }

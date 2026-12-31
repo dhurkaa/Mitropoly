@@ -1,5 +1,4 @@
 import { World } from './world.js';
-import { LEVELS } from './perf.js';
 import { surfacesOn } from './materials.js';
 import { setDetail } from './geo.js';
 import { prefs, setPref, onPref, isMobile, isTablet, isPhone, tip, haptic, onCellular, touchDevice, isIOS, isInstalled } from './device.js';
@@ -10,7 +9,8 @@ import { Overview } from './overlay.js';
 import { patch } from './diff.js';
 import { AvatarStage } from './preview.js';
 import { Hud } from './hud.js';
-import { PokerHud } from './pokerHud.js';
+import { PokerHud, cornerFaceUp, setCornerFaceUp } from './pokerHud.js';
+import { openBoardEditor } from './boardEditor.js';
 import { OkeyHud } from './okeyHud.js';
 import { Voice } from './voice.js';
 import { EMOTES } from './avatar.js';
@@ -21,6 +21,10 @@ import { ROOM_THEMES } from './room.js';
 import { DRINKS } from './drinks.js';
 import { scoreTableHtml } from './chalkboard.js';
 import { LinePlayer, mountRecorder, getLines, hasAnyLine, announce, announcerEnabled, setAnnouncer } from './voiceLines.js';
+import { Immersive } from './immersive.js';
+import { isImmersive } from './ui.js';
+import * as DS from './dartsScore.js';
+import { LEVELS, ORDER } from './perf.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -79,6 +83,7 @@ const app = {
   gotDarts: false,
   gotOkey: false,
   wallet: null,
+  imm: null,
 };
 
 // ======================= MENU =======================
@@ -112,6 +117,85 @@ const join = (code) => {
   app.socket.emit('join', joinPayload({ code }), (res) => (res.ok ? enterRoom(res) : menuError(res.error)));
 };
 $('#btn-join').onclick = () => join($('#join-code').value.trim().toUpperCase());
+$('#btn-boards').onclick = () => { sfx.unlockAudio(); openBoards(); };
+
+// ======================= PERFORMANCE OVERLAY (F3) =======================
+/** FPS counter (Settings) or the full overlay (F3): fps, frame time, draw calls, memory, network. */
+let perfShownAt = 0;
+function renderPerfOverlay(force) {
+  const el = $('#perf-overlay');
+  const w = app.world;
+  const on = app.perfFull || w.gfx.fps;
+  el.classList.toggle('hidden', !on);
+  document.body.classList.toggle('perf-on', Boolean(on)); // the Monopoly minimap moves down under it
+  if (!on || !w.stats) return;
+  const now = performance.now();
+  if (!force && now - perfShownAt < 500) return;
+  perfShownAt = now;
+  const s = w.stats;
+  if (!app.perfFull) { el.textContent = `${s.fps} fps`; return; }
+  const r = w.renderer;
+  const mem = performance.memory ? `${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB` : 'n/a';
+  const q = w.quality;
+  el.innerHTML = `<b>${s.fps}</b> fps · ${s.avgMs.toFixed(1)} ms<br>${s.calls} draw calls · ${(s.tris / 1000).toFixed(0)}k triangles
+    <br>${r.info.memory.textures} textures · ${r.info.memory.geometries} geometries · JS ${mem}
+    <br>${s.netPerSec} network msgs/s · ${LEVELS[q.level].label}${q.mode === 'auto' ? ' (auto)' : ''} · ${Math.round((w.gfx.resolution === 'auto' ? q.scale : Number(w.gfx.resolution)) * 100)}% · ${w.players.size} players`;
+}
+
+// ======================= MONOPOLY BOARDS =======================
+const boardAuth = () => ({ clientId: app.session.clientId, secret: app.session.secret, name: app.profile.name });
+/** The board editor: from the main menu, or from the Monopoly table ("Put on the table" then works). */
+function openBoards(start) {
+  const inLobby = Boolean(app.world && app.code);
+  if (inLobby) { app.world.inputBlocked = true; app.world.unlock(); }
+  openBoardEditor({
+    socket: app.socket,
+    auth: boardAuth,
+    start: start || (app.board && app.board.source && /^BRD-/.test(app.board.source) ? { code: app.board.source } : { template: 'mitropoly' }),
+    onUse: inLobby ? (from) => app.socket.emit('tableBoard', from, (res) => { if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); else toast('🎲 The board is on the table.', 'good'); }) : null,
+    onClose: () => { if (app.world) app.world.inputBlocked = false; },
+  });
+}
+
+/** At the Monopoly table before a game: pick the board from templates, your boards or a share code. */
+function openBoardPick() {
+  openFloat('board-pick', `
+    <div class="fp-head"><h3>🎨 Monopoly board</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
+    <div class="bp-body"><p class="muted small">Loading…</p></div>`, { wide: true });
+  app.socket.emit('boards', { op: 'list', ...boardAuth() }, (res) => {
+    if (!app.float || app.float.kind !== 'board-pick') return;
+    app.boardList = res.ok ? res : { mine: [], templates: [] };
+    renderBoardPick();
+  });
+}
+function renderBoardPick() {
+  const f = app.float;
+  if (!f || f.kind !== 'board-pick' || !app.boardList) return;
+  const cur = app.board && app.board.source;
+  const S = app.room.settings;
+  const me = app.room.players.find((p) => p.id === app.session.clientId);
+  const may = !app.room.monopolyStarted && (S.boardPicker === 'seated' ? me && me.table === 'monopoly' : app.room.hostId === app.session.clientId);
+  const item = (src, name, sub) => `<li class="${cur === src ? 'on' : ''}"><span><b>${esc(name)}</b> <span class="muted small">${esc(sub)}</span></span>
+    ${cur === src ? '<span class="muted small">on the table</span>' : `<button class="btn tiny" data-pick="${esc(src)}" ${may ? '' : 'disabled'}>Use</button>`}</li>`;
+  $('.bp-body', f.el).innerHTML = `
+    <p class="muted small">On the table now: <b>${esc(app.board.name || app.board.title)}</b>${app.board.by ? ` (picked by ${esc(app.board.by)})` : ''}.
+      ${app.room.monopolyStarted ? 'A game is running: the board is locked until it ends.' : may ? 'Everyone in the lobby sees the change at once.' : S.boardPicker === 'seated' ? 'Sit at the Monopoly table to change it.' : 'Only the host can change it (House rules).'}</p>
+    <h4>Templates</h4><ul class="bp-list">${app.boardList.templates.map((t) => item(`template:${t.id}`, t.name, 'template')).join('')}</ul>
+    <h4>My boards</h4><ul class="bp-list">${app.boardList.mine.map((b) => item(b.code, b.name, b.code)).join('') || '<li class="muted small">None yet: make one in the board editor.</li>'}</ul>
+    <div class="bp-code"><input id="bp-code" placeholder="Share code: BRD-XXXX" maxlength="8" aria-label="Share code" spellcheck="false"><button class="btn tiny" id="bp-code-go" ${may ? '' : 'disabled'}>Use this code</button></div>
+    <div class="modal-btns"><button class="btn ghost" id="bp-edit">🎨 Open the board editor</button></div>`;
+  f.el.querySelectorAll('[data-pick]').forEach((b) => {
+    b.onclick = () => {
+      const src = b.dataset.pick;
+      app.socket.emit('tableBoard', src.startsWith('template:') ? { template: src.slice(9) } : { code: src }, (res) => { if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); });
+    };
+  });
+  $('#bp-code-go', f.el).onclick = () => {
+    const code = $('#bp-code', f.el).value.trim().toUpperCase();
+    app.socket.emit('tableBoard', { code }, (res) => { if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); });
+  };
+  $('#bp-edit', f.el).onclick = () => { closeFloat(); openBoards(); };
+}
 $('#join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btn-join').click(); });
 $('#btn-rejoin').onclick = () => join(lastRoom);
 
@@ -129,8 +213,9 @@ function openHostSetup() {
       <div class="host-card m">
         <div class="hc-title">🎲 Monopoly</div>
         <label class="field"><span>Starting money</span><select id="h-cash">${opt([1000, 1500, 2000, 3000, 5000], saved.startingCash || 1500, (v) => `${v} Maka${v === 1500 ? ' (classic)' : ''}`)}</select></label>
-        <label class="field"><span>Passing GO pays</span><select id="h-go-salary">${opt([100, 200, 300, 400], saved.goSalary || 200, (v) => `${v} Maka${v === 200 ? ' (classic)' : ''}`)}</select></label>
-        <p class="muted small">Classic rules, auctions, trades, up to 8 players.</p>
+        <label class="field"><span>Passing GO pays</span><select id="h-go-salary">${opt([0, 100, 200, 300, 400], saved.goSalary ?? 0, (v) => (v ? `${v}` : "The board's own (200 on MITROPOLY)"))}</select></label>
+        <label class="field"><span>Who picks the board</span><select id="h-board-pick">${opt(['host', 'seated'], saved.boardPicker || 'host', (v) => (v === 'host' ? 'The host' : 'Anyone at the table'))}</select></label>
+        <p class="muted small">Classic rules, auctions, trades, up to 8 players. Play on MITROPOLY or any board from the 🎨 board editor.</p>
       </div>
       <div class="host-card p">
         <div class="hc-title">♠ Texas Hold'em</div>
@@ -154,6 +239,7 @@ function openHostSetup() {
       buyIn: Number($('#h-buyin').value),
       blindsLevel: Number($('#h-blinds').value),
       goSalary: Number($('#h-go-salary').value),
+      boardPicker: $('#h-board-pick').value,
       theme: $('#h-theme').value,
       rebuyWaits: $('#h-waits').value.split(/[\s,;]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0),
       dartsFee: Number($('#h-darts').value),
@@ -191,14 +277,31 @@ function sitAny(table) {
 function stand() { emit('stand', null, (res) => !res.ok && toast(`⚠️ ${esc(res.error)}`, 'err')); }
 function emote(name) { app.socket.emit('emote', name); }
 
+/**
+ * The Monopoly board changed (picked at the table, or the game's own board on joining): names,
+ * prices and the currency in the HUD, and the 3D board on the table.
+ */
+function applyBoard(board, { quiet = false } = {}) {
+  const prev = app.board;
+  app.board = board;
+  if (app.hud) {
+    app.hud.board = board;
+    if (app.room) app.hud.setRoom(app.room); // the lobby panel names the board
+    if (!app.hud.game && app.hud.el.actions) app.hud.renderActions(); // and so does the Start pill
+  }
+  if (app.world) { app.world.board = board; app.world.monopoly.setBoard(board); }
+  if (!quiet && prev && board.by && board.source !== prev.source && app.hud) toast(`🎨 ${esc(board.by)} put <b>${esc(board.name)}</b> on the Monopoly table`, 'good');
+  if (app.float && app.float.kind === 'board-pick') renderBoardPick();
+}
+
 function enterRoom(res) {
   app.code = res.code;
-  app.board = res.board;
+  if (app.world) { applyBoard(res.board, { quiet: true }); } else app.board = res.board;
   localStorage.setItem(LAST_ROOM_KEY, res.code);
   const keep = new URLSearchParams(location.search);
   keep.set('room', res.code);
   history.replaceState(null, '', `?${keep}`);
-  document.title = `${res.board.title} · ${res.code}`;
+  document.title = `MAK PUB · ${res.code}`;
   if (app.world) return; // reconnect
 
   $('#menu').classList.add('hidden');
@@ -211,20 +314,23 @@ function enterRoom(res) {
     board: res.board,
     low: LOW,
     mobile: isMobile() && touchDevice() || new URLSearchParams(location.search).has('phonegfx') ? { tablet: isTablet() } : null,
-    onHover: (i, x, y) => app.hud && app.hud.hover(i, x, y),
+    onHover: (i, x, y) => app.hud && app.hud.hoverBoard(i, x, y),
     onLocalMove: (t) => app.socket.volatile.emit('move', t),
     onPrompt: (html) => { const el = $('#sit-prompt'); el.innerHTML = html || ''; el.classList.toggle('hidden', !html); },
   });
   app.world.setLocal(app.session.clientId);
   app.hud = new Hud({
     board: res.board, me: app.session.clientId, act, emit, onEditCharacter: openCharacterEditor, onLeave: leave, onSitAny: sitAny,
-    onGift: (id) => openGift(id, true), onDarts: () => openDartsPanel(), onHouseRules: () => openHouseRules(),
+    onGift: (id) => openGift(id, true), onDarts: () => openDartsPanel(), onHouseRules: () => openHouseRules(), onChangeBoard: () => openBoardPick(),
   });
-  app.okey = new OkeyHud({ me: app.session.clientId, emit, toast, onRack: (rows) => app.world.okey.setMyRack(rows), onStand: () => stand(),
-    onSetup: () => app.mobile.openPanel('okey'), onConfirm: (title, html, yes) => app.hud.confirm(title, html, yes, { ok: 'Finish', kind: 'primary' }) });
+  app.okey = new OkeyHud({
+    me: app.session.clientId, emit, toast, onRack: (rows) => app.world.okey.setMyRack(rows), onStand: () => stand(),
+    onSetup: () => app.mobile.openPanel('okey'), onConfirm: (title, html, yes) => app.hud.confirm(title, html, yes, { ok: 'Finish', kind: 'primary' }),
+    onRules: () => openOkeyRules(), onScores: () => openFloat('okey-scores', `<div class="fp-head"><h3>📋 Okey score sheet</h3><button class="x" data-close title="Close (Esc)">✕</button></div>${app.imm.tabOkey()}`),
+  });
   app.hud.onModal = (open) => { app.world.inputBlocked = open; if (open) app.world.unlock(); };
   app.poker = new PokerHud({
-    me: app.session.clientId, currency: res.board.currency, emit, toast,
+    me: app.session.clientId, currency: 'Maka', emit, toast, // poker chips are the Maka wallet, whatever the board says
     onPeek: (on) => setPeek(on), onVoiceLines: () => openVoicePanel(), onScoreboard: () => openScoreboard(),
   });
   app.world.lines = app.lines;
@@ -235,10 +341,19 @@ function enterRoom(res) {
     app.socket.emit('darts', { type: 'throw', data }, (r) => { if (!r.ok) toast(`⚠️ ${esc(r.error)}`, 'err'); });
   };
   app.world.onDartsTurn = () => { sfx.play('turn'); haptic('turn'); if (!app.world.stance) toast(tip('🎯 Your throw! Step up to the line (<kbd>E</kbd>).', '🎯 Your throw! Tap the darts line.'), 'good'); };
+  setupImmersive();
   app.voice = new Voice({ socket: app.socket, world: app.world, myId: app.session.clientId, onState: renderVoiceButton });
   setupMobile();
   // Every frame the listener follows your head; voices follow their speakers.
-  app.world.onFrame = () => { audio.update(app.world.listenerPose()); app.voice.update(); flushHud(); renderDartMeter(); };
+  app.socket.onAny(() => { if (app.world.stats) app.world.stats.net += 1; });
+  if (app.socket.onAnyOutgoing) app.socket.onAnyOutgoing(() => { if (app.world.stats) app.world.stats.net += 1; });
+  app.world.onFrame = () => {
+    renderPerfOverlay();
+    audio.update(app.world.listenerPose()); app.voice.update(); flushHud(); renderDartMeter();
+    app.imm.update();
+    app.world.okey.setTimer(isImmersive() && myTable() === 'okey' ? app.okey.timerFrac() : null);
+    if (app.world.stance && isImmersive()) app.imm.hint('darts');
+  };
   setInterval(() => { renderDartsHud(); }, 500);
 
   // Emote bar
@@ -251,11 +366,11 @@ function enterRoom(res) {
   if (app.pending.poker) onPoker(app.pending.poker);
   if (app.pending.darts) onDarts(app.pending.darts);
   if (app.pending.okey) onOkey(app.pending.okey);
-  if (app.pending.chat) { app.hud.historyLoaded = true; app.pending.chat.forEach((m) => app.hud.addChat(m)); }
+  if (app.pending.chat) { app.hud.historyLoaded = true; app.loadingHistory = true; app.pending.chat.forEach((m) => app.hud.addChat(m)); app.loadingHistory = false; }
   uploadVoiceLines();
   app.world.start();
   setInterval(() => app.hud.setSpeaking(app.voice.speakingIds()), 400);
-  setTimeout(() => toast(tip('👋 Walk up to a table and press <kbd>E</kbd> to sit. Press <kbd>1</kbd>–<kbd>6</kbd> for emotes.', '👋 Tap a chair to walk there and sit down.')), isMobile() ? 2500 : 800);
+  setTimeout(() => (isImmersive() ? app.imm.hint('room') : toast(tip('👋 Walk up to a table and press <kbd>E</kbd> to sit. Press <kbd>1</kbd>–<kbd>6</kbd> for emotes.', '👋 Tap a chair to walk there and sit down.'))), isMobile() ? 2500 : 800);
 }
 
 // ======================= PHONES =======================
@@ -355,7 +470,7 @@ function openMenu() {
   const go = {
     invite: async () => {
       const url = `${location.origin}/?room=${app.code}`;
-      try { if (navigator.share) await navigator.share({ title: 'MITROPOLY', text: `Join my game night, code ${app.code}`, url }); else { await navigator.clipboard.writeText(url); toast('📋 Invite link copied'); } } catch { /* closed the share sheet */ }
+      try { if (navigator.share) await navigator.share({ title: 'MAK PUB', text: `Join my game night, code ${app.code}`, url }); else { await navigator.clipboard.writeText(url); toast('📋 Invite link copied'); } } catch { /* closed the share sheet */ }
     },
     stand: () => stand(), view: () => toggleView(), light: () => smokeKey(), character: () => openCharacterEditor(),
     voice: () => (V.enabled ? V.disable() : toggleVoice()),
@@ -421,6 +536,10 @@ function onRoom(room) {
     if (!isMobile()) askForVoiceLines(); // phones: in Settings, so nothing pops up over the table
   }
   if (myTable() === 'okey' && tableBefore !== 'okey' && isMobile()) app.world.me.pitch = -0.78; // the table above the rack
+  if (hadRoom && myTable() !== tableBefore) {
+    if (tableBefore) app.imm.dropHint(tableBefore);
+    if (myTable()) { app.imm.dropHint('room'); app.imm.hint(myTable()); }
+  }
 }
 
 function onMonopoly(state) {
@@ -464,7 +583,7 @@ function onPoker(state) {
   app.gotPoker = true;
   if (state.events.length) app.pokerSeq = Math.max(app.pokerSeq, state.events[state.events.length - 1].seq);
   app.world.syncPoker(state, fresh);
-  app.poker.setState(state, fresh, (html) => app.hud.addFeed(html));
+  app.poker.setState(state, fresh, (html) => app.hud.addFeed(html, 'log', 'poker'));
   if (app.peeking && !app.poker.peekable()) setPeek(false);
 }
 
@@ -498,7 +617,7 @@ function openDrinkMenu() {
     <p class="muted small">Drinks are on the house. One at a time.</p>
     <div class="drink-grid">${Object.entries(DRINKS).map(([k, d]) => `<button class="drink-btn" data-drink="${k}"><span class="de">${d.emoji}</span><b>${d.name}</b><span class="muted small">${d.note}</span></button>`).join('')}</div>
     ${tip('<p class="muted small"><kbd>G</kbd> sip · <kbd>X</kbd> put it down or throw it away · take it to a table and it waits in front of your seat</p>', '')}
-    <div class="shop-row"><div><b>🚬 Cigarettes</b><div class="muted small">Pack of 20 from the bartender</div></div><button class="btn" id="bar-cigs">${app.room.settings.cigPrice ?? 50} ${esc(app.board.currency)}</button></div>`);
+    <div class="shop-row"><div><b>🚬 Cigarettes</b><div class="muted small">Pack of 20 from the bartender</div></div><button class="btn" id="bar-cigs">${app.room.settings.cigPrice ?? 50} Maka</button></div>`);
   app.float.el.querySelectorAll('[data-drink]').forEach((b) => { b.onclick = () => { closeFloat(); drink('get', b.dataset.drink); }; });
   $('#bar-cigs', app.float.el).onclick = () => openShop('bar');
 }
@@ -513,7 +632,7 @@ function renderWallet() {
   el.classList.toggle('hidden', !show);
   if (!show) return;
   const cigs = (w.cigarettes || 0) + (w.packs || 0) * 20;
-  el.innerHTML = `👛 <b>${Number(w.maka).toLocaleString('en-US')}</b> ${esc(app.board.currency)} <span class="muted">·</span> <span class="${cigs ? '' : 'muted'}">🚬 ${cigs} left</span>`;
+  el.innerHTML = `👛 <b>${Number(w.maka).toLocaleString('en-US')}</b> Maka <span class="muted">·</span> <span class="${cigs ? '' : 'muted'}">🚬 ${cigs} left</span>`;
 }
 
 // ======================= CIGARETTES =======================
@@ -535,7 +654,7 @@ function smokeKey() {
     return;
   }
   const w = app.wallet;
-  if (w && !(w.cigarettes || w.packs)) { toast(`🚬 Out of cigarettes – buy a pack at the machine (${app.room.settings.cigPrice ?? 50} ${esc(app.board.currency)})`, 'err'); return; }
+  if (w && !(w.cigarettes || w.packs)) { toast(`🚬 Out of cigarettes – buy a pack at the machine (${app.room.settings.cigPrice ?? 50} Maka)`, 'err'); return; }
   app.socket.emit('smoke', { op: 'light' }, (res) => { if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); });
 }
 
@@ -579,13 +698,13 @@ function openShop(where) {
   const w = app.wallet || {};
   const f = openFloat('shop', `
     <div class="fp-head"><h3>🚬 ${where === 'bar' ? 'From the bartender' : 'Cigarette machine'}</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
-    <div class="shop-row"><div><b>Pack of 20</b><div class="muted small">MAKA Filters · a lighter comes free</div></div><button class="btn primary" id="shop-buy">${price} ${esc(app.board.currency)}</button></div>
-    <p class="muted small">You have 👛 ${w.maka ?? '…'} ${esc(app.board.currency)} · 🚬 ${(w.cigarettes || 0) + (w.packs || 0) * 20}. Paid from your saved bankroll.</p>
+    <div class="shop-row"><div><b>Pack of 20</b><div class="muted small">MAKA Filters · a lighter comes free</div></div><button class="btn primary" id="shop-buy">${price} Maka</button></div>
+    <p class="muted small">You have 👛 ${w.maka ?? '…'} Maka · 🚬 ${(w.cigarettes || 0) + (w.packs || 0) * 20}. Paid from your saved bankroll.</p>
     <p class="muted small keys"><kbd>C</kbd> light up / take a drag · <kbd>C</kbd><kbd>C</kbd> put it out · <kbd>F</kbd> offer one to the player you're looking at</p>`);
   $('#shop-buy', f.el).onclick = () => {
     app.socket.emit('cigs', null, (res) => {
       if (!res.ok) { toast(`⚠️ ${esc(res.error)}`, 'err'); return; }
-      toast(`🚬 A fresh pack of 20 (−${res.price} ${esc(app.board.currency)}). ${tip('Press <kbd>C</kbd> to light up.', 'Light up from the ☰ menu.')}`, 'good');
+      toast(`🚬 A fresh pack of 20 (−${res.price} Maka). ${tip('Press <kbd>C</kbd> to light up.', 'Light up from the ☰ menu.')}`, 'good');
       closeFloat();
     });
   };
@@ -652,14 +771,19 @@ function onDarts(state) {
   app.darts = state;
   app.world.syncDarts(state, fresh);
   app.hud.setSideGames(null, state);
-  state.log.filter((l) => l.seq > (app.dartsLog || 0)).forEach((l) => { if (app.gotDartsLog) app.hud.addFeed(`🎯 ${esc(l.text)}`); });
+  state.log.filter((l) => l.seq > (app.dartsLog || 0)).forEach((l) => { if (app.gotDartsLog) app.hud.addFeed(`🎯 ${esc(l.text)}`, 'log', 'darts'); });
   if (state.log.length) app.dartsLog = state.log[state.log.length - 1].seq;
   app.gotDartsLog = true;
   fresh.forEach((ev) => {
-    if (ev.t === 'dart' && ev.id === app.session.clientId) {
+    if (ev.t === 'pb' && ev.id === app.session.clientId) setTimeout(() => toast(`🎉 New personal best in 21: <b>${ev.total} ${ev.kind}</b>${ev.before ? ` (was ${ev.before})` : ''}`, 'good'), 900);
+    if (ev.t === 'full21') setTimeout(() => toast(`✓ <b>${esc((state.game && (state.game.players.find((p) => p.id === ev.id) || {}).name) || '')}</b> got all 21: 3 marks or more on every target!`, 'good'), 1200);
+    // Immersive HUD: the score floats up at the board instead (world.onDartLand).
+    if (ev.t === 'dart' && ev.id === app.session.clientId && !isImmersive()) {
       const d = ev.dart;
       if (d.bust) setTimeout(() => haptic('bust'), (d.flight || 0.4) * 1000);
-      setTimeout(() => toast(d.where === 'board' ? `🎯 <b>${d.label === 'MISS' ? 'Off the scoring area' : d.label}</b>${d.score ? ` · ${d.score}` : ''}${d.bust ? ' · <b>BUST</b>' : ''}` : d.where === 'wall' ? '🎯 Into the wall!' : '🎯 On the floor…', d.bust ? 'err' : ''), (d.flight || 0.4) * 1000);
+      const marksGame = dartsGame() && (dartsGame().mode === 'cricket' || dartsGame().mode === '21');
+      const what = marksGame ? `<b>${esc(d.note || 'Miss')}</b>` : `<b>${d.label === 'MISS' ? 'Off the scoring area' : d.label}</b>${d.score ? ` · ${d.score}` : ''}`;
+      setTimeout(() => toast(d.where === 'board' ? `🎯 ${what}${d.bust ? ' · <b>BUST</b>' : ''}` : d.where === 'wall' ? `🎯 Into the wall!${marksGame ? ' Miss' : ''}` : `🎯 On the floor…${marksGame ? ' Miss' : ''}`, d.bust ? 'err' : ''), (d.flight || 0.4) * 1000);
     }
   });
   renderDartsHud();
@@ -672,24 +796,37 @@ function renderDartsHud() {
   const near = app.world && Math.hypot(app.world.me.x - 12.5, app.world.me.z + 0.8) < 6;
   const show = Boolean(g && g.state !== 'over' && (inDarts() || near) && !myTable()) || Boolean(g && g.state === 'over' && inDarts() && near);
   el.classList.toggle('hidden', !show);
+  renderDartsTip();
   if (!show) return;
   // Only rebuild when something changed (this runs twice a second).
-  const key = JSON.stringify([g.state, g.turn, g.darts, g.players.map((p) => [p.score, p.target]), g.hint, g.pot, g.winner, app.session.clientId === g.turn]);
+  const me = app.session.clientId;
+  const key = JSON.stringify([g.state, g.turn, g.darts, g.players, g.sides, g.hint, g.tip, g.pot, g.winners, g.pulling, g.tiebreak, me]);
   if (key === app.dartsHudKey) return;
   app.dartsHudKey = key;
-  const cur = g.players.find((p) => p.id === g.turn);
-  const left = g.state === 'playing' ? 3 - g.darts.length : 3;
-  const mine = g.turn === app.session.clientId;
   el.innerHTML = `
-    <div class="dh-head"><b>🎯 ${g.mode === '501' ? `501${g.doubleOut ? ' · double out' : ''}` : 'Around the Clock'}</b>${g.fee ? `<span class="muted small"> · pot ${g.pot}</span>` : ''}</div>
-    ${g.state === 'lobby' ? `<div class="muted small">${g.players.length} waiting · ${g.creator === app.session.clientId ? 'you start it (E at the line)' : 'the creator starts it'}</div>` : ''}
-    ${g.state === 'playing' && cur ? `<div class="dh-need">${g.mode === '501' ? cur.score : cur.target > 20 ? 'Bull' : cur.target}</div>` : ''}
-    ${g.state === 'playing' ? `<div class="dh-turn ${mine ? 'mine' : ''}">${mine ? '<b>Your throw</b>' : `<b>${esc(cur ? cur.name : '')}</b> to throw`} <span class="darts-left">${'<i class="dart-ico"></i>'.repeat(Math.max(0, left))}${'<i class="dart-ico used"></i>'.repeat(3 - Math.max(0, left))}</span></div>
-      <div class="dh-darts">${g.darts.map((d) => `<span class="${d.bust ? 'bad' : ''}">${d.label}</span>`).join(' ') || '&nbsp;'}</div>` : ''}
-    ${g.state === 'over' ? `<div>🏆 <b>${esc((g.players.find((p) => p.id === g.winner) || {}).name || '')}</b> wins!</div>` : ''}
-    <div class="dh-scores">${g.players.map((p) => `<div class="${p.id === g.turn ? 'cur' : ''}"><span>${esc(p.name)}</span><b>${g.mode === '501' ? p.score : p.target > 20 ? 'Bull' : p.target}</b></div>`).join('')}</div>
-    ${g.hint && g.hint.length ? `<div class="dh-hint">Checkout: <b>${g.hint.join(' ')}</b></div>` : ''}`;
+    <div class="dh-head"><b>🎯 ${esc(g.title)}</b>${g.fee ? `<span class="muted small"> · pot ${g.pot}</span>` : ''}${g.state === 'playing' && g.mode === 'cricket' && g.roundLimit ? `<span class="muted small"> · round ${g.round}/${g.roundLimit}</span>` : ''}</div>
+    ${g.state === 'lobby' ? `<div class="muted small">${g.players.length} waiting · ${g.creator === me ? 'you start it (E at the line)' : 'the creator starts it'}</div>` : ''}
+    ${g.state === 'playing' && isMobile() ? `<div class="dh-need">${needNow(g)}</div>` : ''}
+    ${DS.turnHtml(g, me)}
+    ${g.state === 'over' ? `<div>${DS.winnerText(g)}</div>` : ''}
+    ${g.mode === 'cricket' || g.mode === '21' ? `<div class="dh-grid">${DS.scoreHtml(g, me)}</div>`
+    : `<div class="dh-scores">${g.players.map((p) => `<div class="${p.id === g.turn ? 'cur' : ''}"><span>${esc(p.name)}</span><b>${DS.simpleValue(g, p)}</b></div>`).join('')}</div>`}`;
 }
+
+/** The small hint under the crosshair on your turn: darts left, and in 21 the round and target. */
+function renderDartsTip() {
+  const el = $('#darts-tip');
+  const g = dartsGame();
+  const on = Boolean(g && g.state === 'playing' && g.turn === app.session.clientId && app.world && app.world.stance);
+  el.classList.toggle('hidden', !on);
+  if (!on) return;
+  const html = `${g.tip ? esc(g.tip) : g.hint && g.hint.length ? `Checkout: ${g.hint.join(' ')}` : g.mode === 'cricket' ? `${esc(g.sides[(g.players.find((p) => p.id === g.turn) || {}).side]?.name || '')} · ${(g.sides[(g.players.find((p) => p.id === g.turn) || {}).side] || {}).points || 0} pts` : ''} <span class="darts-left">${'<i class="dart-ico"></i>'.repeat(Math.max(0, DS.dartsLeft(g)))}</span>`;
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
+
+const DARTS_MODES = [
+  ['301', '301'], ['501', '501'], ['cricket', 'Standard Cricket'], ['21', '21 (Twenty One)'], ['clock', 'Around the Clock (1–20, then the bull)'],
+];
 
 function renderDartsPanel() {
   const f = app.float;
@@ -699,22 +836,73 @@ function renderDartsPanel() {
   const fee = app.room.settings.dartsFee || 0;
   const body = $('.fp-darts', f.el);
   if (!g || g.state === 'over') {
+    const tag = g ? `over:${g.winners.join(',')}` : 'none';
+    if (body.querySelector('#dg-create') && body.dataset.menu === tag) return; // keep the menu as the player set it
+    body.dataset.menu = tag;
     body.innerHTML = `
-      ${g && g.state === 'over' ? `<p>🏆 Last game: <b>${esc((g.players.find((p) => p.id === g.winner) || {}).name || '')}</b> won.</p>` : '<p class="muted">No game waiting. Set one up and others can join.</p>'}
-      <label class="field"><span>Game</span><select id="dg-mode"><option value="501">501</option><option value="clock">Around the Clock (1–20, then the bull)</option></select></label>
-      <label class="check-row" id="dg-do-row"><input type="checkbox" id="dg-do" checked> Double out (finish on a double or the bull)</label>
-      ${fee ? `<p class="muted small">Entry fee: <b>${fee} ${esc(app.board.currency)}</b> each, from your bankroll. The winner takes the pot.</p>` : ''}
+      ${g && g.state === 'over' ? `<p>Last game: ${DS.winnerText(g)}</p>` : '<p class="muted">No game waiting. Set one up and others can join.</p>'}
+      <label class="field"><span>Game</span><select id="dg-mode">${DARTS_MODES.map(([v, l]) => `<option value="${v}" ${v === '501' ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field" data-for="x01"><span>In / out</span><select id="dg-io">
+        <option value="so">Straight in / straight out</option><option value="do" selected>Double out</option><option value="di">Double in</option><option value="dido">Double in + double out</option></select></label>
+      <label class="field hidden" data-for="cricket"><span>Players</span><select id="dg-format">
+        <option value="1v1">1v1 (2 players)</option><option value="teams">2v2 teams (4 players: partners alternate)</option><option value="ffa">Free-for-all (2–4 players)</option></select></label>
+      <label class="field hidden" data-for="cricket"><span>Round limit</span><select id="dg-rounds">
+        ${[0, 10, 15, 20, 25, 30].map((n) => `<option value="${n}" ${n === 0 ? 'selected' : ''}>${n ? `${n} rounds` : 'No limit'}</option>`).join('')}</select></label>
+      <label class="field hidden" data-for="21"><span>Play</span><select id="dg-style">
+        <option value="solo">Solo practice (personal best is saved)</option><option value="h2h">Head-to-head (2–8 players)</option></select></label>
+      <label class="field hidden" data-for="21"><span>Total</span><select id="dg-scoring">
+        <option value="points">Points: each mark is worth the number (bull 25)</option><option value="marks">Marks only</option></select></label>
+      <label class="field hidden" data-for="21" data-h2h><span>Tiebreaker</span><select id="dg-tiebreak">
+        <option value="closest">Closest to the bull (one dart each)</option><option value="firstBull">First to hit the bull</option></select></label>
+      <p class="muted small" id="dg-rules"></p>
+      ${fee ? `<p class="muted small" id="dg-fee">Entry fee: <b>${fee} Maka</b> each, from your bankroll. The winner takes the pot.</p>` : ''}
       <div class="modal-btns"><button class="btn primary" id="dg-create">🎯 Create game</button></div>`;
-    $('#dg-mode', body).onchange = (e) => { $('#dg-do-row', body).classList.toggle('hidden', e.target.value !== '501'); };
-    $('#dg-create', body).onclick = () => dartsAct('create', { mode: $('#dg-mode', body).value, doubleOut: $('#dg-do', body).checked });
+    const RULES = {
+      x01: 'Count down to exactly 0. Double in: nothing counts until you hit a double. Double out: finish on a double or the bull.',
+      cricket: '20–15 and the bull. 3 marks close a number (21 marks close them all); extra marks score while an opponent still has it open. Close everything with at least as many points to win.',
+      21: 'Seven rounds: 20, 19, 18, 17, 16, 15, then the bull. 3 darts each per round, only the round\'s target counts, and marks above 3 count too. Highest total wins. 3+ marks on every target: 21 ✓.',
+      clock: 'Hit 1, 2, 3 … 20 in order, then the bull.',
+    };
+    const sync = () => {
+      const m = $('#dg-mode', body).value;
+      const kind = m === '301' || m === '501' ? 'x01' : m;
+      const solo = m === '21' && $('#dg-style', body).value === 'solo';
+      body.querySelectorAll('[data-for]').forEach((x) => x.classList.toggle('hidden', x.dataset.for !== kind || (x.hasAttribute('data-h2h') && solo)));
+      $('#dg-rules', body).textContent = RULES[kind];
+      const feeEl = $('#dg-fee', body);
+      if (feeEl) feeEl.classList.toggle('hidden', solo);
+    };
+    $('#dg-mode', body).onchange = sync;
+    $('#dg-style', body).onchange = sync;
+    sync();
+    $('#dg-create', body).onclick = () => {
+      const io = $('#dg-io', body).value;
+      dartsAct('create', {
+        mode: $('#dg-mode', body).value,
+        doubleIn: io === 'di' || io === 'dido',
+        doubleOut: io === 'do' || io === 'dido',
+        format: $('#dg-format', body).value,
+        rounds: Number($('#dg-rounds', body).value),
+        style: $('#dg-style', body).value,
+        scoring: $('#dg-scoring', body).value,
+        tiebreak: $('#dg-tiebreak', body).value,
+      });
+    };
     return;
   }
+  body.dataset.menu = '';
   const joined = g.players.some((p) => p.id === me);
+  const full = g.players.length >= (g.maxPlayers || 8);
+  const teams = g.mode === 'cricket' && g.format === 'teams' && g.state === 'lobby'
+    ? `<p class="muted small">Teams: 1st &amp; 3rd to join are Team A, 2nd &amp; 4th Team B. Turns go A1, B1, A2, B2.</p>` : '';
   body.innerHTML = `
-    <p><b>${g.mode === '501' ? `501${g.doubleOut ? ' · double out' : ''}` : 'Around the Clock'}</b>${g.fee ? ` · entry ${g.fee} · pot <b>${g.pot}</b>` : ''} · ${g.state === 'lobby' ? 'waiting to start' : 'playing'}</p>
-    <ul class="dp-list">${g.players.map((p) => `<li>${esc(p.name)}${p.id === g.creator ? ' <span class="muted small">(host)</span>' : ''}${p.id === me ? ' <span class="muted small">(you)</span>' : ''}<b>${g.mode === '501' ? p.score : p.target > 20 ? 'Bull' : p.target}</b></li>`).join('')}</ul>
+    <p><b>${esc(g.title)}</b>${g.fee ? ` · entry ${g.fee} · pot <b>${g.pot}</b>` : ''} · ${g.state === 'lobby' ? 'waiting to start' : 'playing'}</p>
+    ${g.state === 'lobby' || (g.mode !== 'cricket' && g.mode !== '21')
+    ? `<ul class="dp-list">${g.players.map((p) => `<li>${esc(p.name)}${p.id === g.creator ? ' <span class="muted small">(host)</span>' : ''}${p.id === me ? ' <span class="muted small">(you)</span>' : ''}<b>${g.state === 'lobby' && (g.mode === 'cricket' || g.mode === '21') ? '' : DS.simpleValue(g, p)}</b></li>`).join('')}</ul>`
+    : DS.scoreHtml(g, me)}
+    ${teams}
     <div class="modal-btns">
-      ${!joined && g.state === 'lobby' ? `<button class="btn primary" id="dg-join">Join${g.fee ? ` (${g.fee} ${esc(app.board.currency)})` : ''}</button>` : ''}
+      ${!joined && g.state === 'lobby' && !full ? `<button class="btn primary" id="dg-join">Join${g.fee ? ` (${g.fee} Maka)` : ''}</button>` : ''}
       ${joined && g.state === 'lobby' && g.creator === me ? `<button class="btn primary" id="dg-start">▶ Start (${g.players.length} player${g.players.length === 1 ? '' : 's'})</button>` : ''}
       ${joined ? `<button class="btn ghost" id="dg-leave">Leave${g.state === 'playing' && g.fee ? ' (fee stays in the pot)' : ''}</button>` : ''}
     </div>
@@ -745,6 +933,8 @@ function renderDartMeter() {
   const el = $('#dart-meter');
   const on = Boolean(w && w.stance && w.myDartsTurn());
   el.classList.toggle('hidden', !on);
+  const arc = $('#dart-arc');
+  arc.classList.toggle('hidden', !on);
   if (!on) return;
   const now = performance.now();
   const flick = isMobile() && !prefs.easyAim;
@@ -752,6 +942,10 @@ function renderDartMeter() {
   const p = shown ?? w.powerAt(now);
   el.classList.toggle('flick', flick);
   if (flick) $('.dm-arc path.v', el).style.strokeDashoffset = String(100 - (shown ?? 0) * 100);
+  // Immersive: a thin arc around the crosshair fills while you wind up.
+  $('.da-fill', arc).style.strokeDashoffset = String(100 - p * 100);
+  arc.classList.toggle('winding', w.aim.pull >= 0);
+  $('.da-steady', arc).textContent = now < w.aim.steadyUntil ? 'steady…' : now >= w.aim.steadyReady ? '' : 'catching your breath';
   $('.dm-fill', el).style.height = `${p * 100}%`;
   el.classList.toggle('winding', w.aim.pull >= 0);
   const steady = now < w.aim.steadyUntil;
@@ -767,7 +961,7 @@ function onOkey(state) {
   if (state.events.length) app.okeySeq = Math.max(app.okeySeq, state.events[state.events.length - 1].seq);
   app.okeyState = state;
   app.hud.setSideGames(state, null);
-  app.okey.setState(state, fresh, myTable() === 'okey' ? (html) => app.hud.addFeed(html) : null);
+  app.okey.setState(state, fresh, myTable() === 'okey' ? (html) => app.hud.addFeed(html, 'log', 'okey') : null);
   app.world.syncOkey(state, fresh);
 }
 
@@ -779,12 +973,83 @@ function openHouseRules() {
     <label class="field"><span>Poker rebuy waits (minutes, then doubling, max 24 h)</span><input id="hr-waits" value="${esc((S.rebuyWaits || [5, 15, 30]).join(', '))}"></label>
     <label class="field"><span>Pack of cigarettes (Maka)</span><input id="hr-cig" type="number" min="0" max="10000" value="${S.cigPrice ?? 50}"></label>
     <label class="field"><span>Darts entry fee (Maka, 0 = off)</span><input id="hr-darts" type="number" min="0" max="10000" value="${S.dartsFee || 0}"></label>
+    <label class="field"><span>Who can change the Monopoly board</span><select id="hr-board">${['host', 'seated'].map((v) => `<option value="${v}" ${S.boardPicker === v ? 'selected' : ''}>${v === 'host' ? 'The host only' : 'Anyone seated at the table'}</option>`).join('')}</select></label>
     <div class="modal-btns"><button class="btn primary" id="hr-save">Save</button></div>`);
   $('#hr-save', f.el).onclick = () => {
-    emit('houseRules', { rebuyWaits: $('#hr-waits', f.el).value, cigPrice: Number($('#hr-cig', f.el).value), dartsFee: Number($('#hr-darts', f.el).value) }, (res) => {
+    emit('houseRules', { rebuyWaits: $('#hr-waits', f.el).value, cigPrice: Number($('#hr-cig', f.el).value), dartsFee: Number($('#hr-darts', f.el).value), boardPicker: $('#hr-board', f.el).value }, (res) => {
       if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); else { toast('🏠 House rules saved.', 'good'); closeFloat(); }
     });
   };
+}
+
+// ======================= IMMERSIVE HUD =======================
+function setupImmersive() {
+  const w = app.world;
+  app.imm = new Immersive(app, { onEmote: emote, emotes: EMOTE_KEYS, onMenuAction: menuAction });
+  app.imm.onChange = () => {
+    app.hud.refreshMonopolyVisibility();
+    if (app.poker.active) app.poker.render();
+    if (app.okey.active) app.okey.render();
+    if (!isImmersive()) { app.hud.toggleFan(false); w.okey.setTimer(null); }
+    w.promptHtml = undefined; // redraw the look-at hint in the new style
+    w.updatePrompt();
+  };
+  // Lines in the feed: chat always flashes; game lines only from the table you're at.
+  app.hud.onLine = (html, kind, src) => {
+    if (!app.imm || !app.imm.on || app.loadingHistory) return;
+    if (kind.startsWith('chat')) { app.imm.flashLine(html, kind.includes('sys') ? 'sys' : 'chat'); return; }
+    const t = myTable();
+    if (src && (src === t || (src === 'darts' && inDarts()))) app.imm.flashLine(html, 'log');
+  };
+  app.hud.onCard3D = (ev, who) => w.monopoly.showCard3D({ deck: ev.deck, text: ev.text, who });
+  app.hud.onFan = (cards) => { if (cards) w.fan.show(cards); else w.fan.hide(); };
+  w.onFanPick = (space) => { w.fan.selected = app.hud.fanSelect(space); };
+  w.onOkeyAction = (a) => app.okey.action3d(a);
+  w.onActBubble = (id, text, kind) => app.imm.bubble(id, text, kind);
+  w.onDartLand = (ev, dart, at) => {
+    if (!app.imm.on || !at) return;
+    const miss = dart.where !== 'board' || dart.label === 'MISS';
+    const marks = dart.marks !== undefined; // Standard Cricket / 21: "T20 – 3 marks"
+    const text = dart.where === 'wall' ? 'Wall! Miss' : dart.where !== 'board' ? 'Floor… Miss' : miss ? 'Miss' : marks ? esc(dart.note) : `${esc(dart.label)} – ${dart.score}${dart.bust ? ' · BUST' : ''}`;
+    app.imm.floatAt(at.clone().setX(at.x - 0.08), text, { cls: miss || dart.bust || (marks && !dart.marks) ? 'bad' : (marks ? dart.marks >= 3 || dart.closed || dart.completed : dart.score >= 50) ? 'big' : '' });
+  };
+}
+
+function menuAction(m) {
+  const body = document.body.classList;
+  switch (m) {
+    case 'invite': $('#code-chip').click(); break;
+    case 'lobby': {
+      const on = !body.contains('pin-lobby') || app.hud.el.lobby.classList.contains('hidden');
+      body.toggle('pin-lobby', on);
+      app.hud.lobbyPinned = on;
+      app.hud.el.lobby.classList.toggle('hidden', !on);
+      break;
+    }
+    case 'table': body.toggle('pin-table'); break;
+    case 'voice': toggleVoice(); break;
+    case 'cam': $('#btn-cam').click(); break;
+    case 'view': toggleView(); break;
+    case 'lines': openVoicePanel(); break;
+    case 'board': openScoreboard(); break;
+    case 'character': openCharacterEditor(); break;
+    case 'settings': openSettings(); break;
+    case 'help': app.hud.showHelp(); break;
+    case 'stand': stand(); break;
+    case 'leave': $('#btn-leave').click(); break;
+    default: break;
+  }
+}
+
+function openOkeyRules() {
+  openFloat('okey-rules', `
+    <div class="fp-head"><h3>📜 Okey rules</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
+    <div class="help">
+      <p>Turns go to the right. Take the top of the pile or the tile your left neighbour just threw away, then throw one away to your right.</p>
+      <p>Finish with 14 tiles in <b>runs</b> (same colour, in a row; 12-13-1 is fine, 13-1-2 isn't) and <b>sets</b> (same number, different colours), or <b>seven pairs</b>. The okey (one above the face-up indicator, same colour, it glows) is wild; the ★ tiles count as the okey.</p>
+      <p><b>In 3D:</b> drag tiles on your rack to sort them (gaps split groups) · click the pile, or your left neighbour's tile, to draw (or drag it onto your rack) · drag a tile to your discard spot on the right to throw it, or into the middle of the table to finish. 🔢 / 👯 arrange runs or pairs. 20 seconds a turn: the line along the front of your rack runs down.</p>
+      <p><b>Classic:</b> 20 points each; a finish costs the others 2 (okey or pairs 4, pairs with the okey 8). <b>Okey Plus:</b> every round for Maka: the winner takes the bets, special finishes pay ×2 / ×4, showing the indicator earns 25% of the bet from each player.</p>
+    </div>`);
 }
 
 // ======================= FLOATING PANELS =======================
@@ -918,11 +1183,22 @@ function openSettings() {
       <label class="vol"><span>${label}</span><input type="range" min="0" max="1" step="0.05" data-vol="${k}" value="${app.volumes[k]}"><b>${Math.round(app.volumes[k] * 100)}%</b></label>`).join('')}
     </div>
     ${deviceSettingsHtml()}
-    <h4>Graphics</h4>
-    <label class="vol gfx-row"><span>Quality</span><select id="set-gfx">${[['auto', 'Auto (keeps it smooth)'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra (strong graphics cards)']].filter(([k]) => k === 'auto' || app.world.quality.levels[k]).map(([k, l]) => `<option value="${k}" ${app.world.quality.mode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    <div class="muted small" id="gfx-now"></div>
     <label class="check-row"><input type="checkbox" id="set-ann" ${announcerEnabled() ? 'checked' : ''}> Poker announcer reads out actions for lines nobody recorded</label>
     <label class="check-row"><input type="checkbox" id="set-smoke" ${showSmoking() ? 'checked' : ''}> Show smoking (cigarettes, smoke and offers; only on your screen)</label>
+    <h4>Graphics</h4>
+    <label class="vol"><span>Quality</span><select id="set-gfx">${gfxOptions()}</select><b></b></label>
+    <p class="muted small">${tip('Auto watches the first 10 seconds, picks a level for this computer, and lowers the render resolution for a moment when things get busy. Ultra is only ever picked by hand.', 'It adjusts itself to stay smooth and cool.')} <span id="set-gfx-now"></span></p>
+    ${isMobile() ? '' : `<div class="gfx-grid">
+      ${[['shadows', 'Shadows'], ['bloom', 'Glow (bloom)'], ['reflections', 'Reflections'], ['smoke', 'Smoke particles'], ['fps', 'FPS counter (F3: details)']].map(([k, l]) => `<label class="check-row"><input type="checkbox" data-gfx="${k}" ${app.world.gfx[k] ? 'checked' : ''}> ${l}</label>`).join('')}
+    </div>
+    <label class="vol"><span>Character detail</span><select data-gfx-sel="characters">${[['high', 'High (full detail nearby)'], ['low', 'Low (simpler characters)']].map(([v, l]) => `<option value="${v}" ${app.world.gfx.characters === v ? 'selected' : ''}>${l}</option>`).join('')}</select><b></b></label>
+    <label class="vol"><span>Render resolution</span><select data-gfx-sel="resolution">${[['auto', 'Auto (70–100%)'], ['1', '100%'], ['0.9', '90%'], ['0.8', '80%'], ['0.7', '70%']].map(([v, l]) => `<option value="${v}" ${String(app.world.gfx.resolution) === v ? 'selected' : ''}>${l}</option>`).join('')}</select><b></b></label>
+    <h4>Poker</h4>
+    <label class="check-row"><input type="checkbox" id="set-corner-up" ${cornerFaceUp() ? 'checked' : ''}> Always show my cards face up in the corner (no need to hold <kbd>SPACE</kbd>; only on your screen)</label>
+    <h4>HUD</h4>
+    <label class="check-row"><input type="checkbox" id="set-imm" ${app.imm.on ? 'checked' : ''}> Immersive HUD (the room on screen, UI only when it's needed). Off: the classic panels.</label>
+    <label class="vol"><span>HUD opacity</span><input type="range" min="0.3" max="1" step="0.05" id="set-hud-op" value="${app.imm.settings.opacity}"><b>${Math.round(app.imm.settings.opacity * 100)}%</b></label>
+    <button class="btn tiny ghost" id="set-hints">Show the first-time hints again</button>`}
     <h4>🎙️ My poker voice lines</h4>
     <div class="fp-rec"></div>`);
   f.el.querySelectorAll('[data-vol]').forEach((r) => {
@@ -935,21 +1211,45 @@ function openSettings() {
     };
   });
   bindDeviceSettings(f.el);
-  const gfxNow = () => {
-    const Q = app.world.quality;
-    if (Q.mobile) {
-      $('#gfx-now', f.el).textContent = `Now: ${Q.levels[Q.level].label}, ${Math.round((Q.ratio() / (window.devicePixelRatio || 1)) * 100)}% resolution. It adjusts itself to stay smooth and cool.`;
-      return;
-    }
-    const what = { low: 'no shadows or effects, fastest', medium: 'shadows, ambient occlusion, light in the air, glow', high: '+ soft shadows, moonlight, floor reflections', ultra: '+ sharper everything' };
-    $('#gfx-now', f.el).textContent = `${Q.mode === 'auto' ? `Now: ${LEVELS[Q.level].label}. ` : ''}${LEVELS[Q.level].label}: ${what[Q.level]}.${Q.level !== 'low' && !surfacesOn() ? ' Reload the page to get the detailed surfaces too.' : ''}`;
-  };
-  gfxNow();
-  $('#set-gfx', f.el).onchange = (e) => { app.world.quality.setMode(e.target.value); gfxNow(); };
+  const q = app.world.quality;
+  const showGfx = () => { const el = $('#set-gfx-now', f.el); if (el) el.textContent = gfxNow(q); };
+  f.el.querySelectorAll('[data-gfx]').forEach((c) => { c.onchange = () => { app.world.setGfx(c.dataset.gfx, c.checked); renderPerfOverlay(true); }; });
+  f.el.querySelectorAll('[data-gfx-sel]').forEach((c) => { c.onchange = () => app.world.setGfx(c.dataset.gfxSel, c.value); });
+  $('#set-gfx', f.el).onchange = (e) => { q.setMode(e.target.value); showGfx(); };
+  q.onChange = showGfx;
+  showGfx();
   $('#set-ann', f.el).onchange = (e) => setAnnouncer(e.target.checked);
   $('#set-smoke', f.el).onchange = (e) => { localStorage.setItem(SMOKING_KEY, e.target.checked ? 'on' : 'off'); app.world.setShowSmoking(e.target.checked); };
+  if (!isMobile()) {
+    $('#set-imm', f.el).onchange = (e) => app.imm.setEnabled(e.target.checked);
+    $('#set-corner-up', f.el).onchange = (e) => { setCornerFaceUp(e.target.checked); app.poker.renderCorner(); };
+    $('#set-hud-op', f.el).oninput = (e) => { app.imm.setOpacity(e.target.value); e.target.nextElementSibling.textContent = `${Math.round(app.imm.settings.opacity * 100)}%`; };
+    $('#set-hints', f.el).onclick = () => { app.imm.resetHints(); toast('💡 Hints will show again.'); if (myTable()) app.imm.hint(myTable()); };
+  }
   const rec = mountRecorder($('.fp-rec', f.el), { onChange: sendVoiceLine });
-  f.onClose = () => rec.destroy();
+  f.onClose = () => { rec.destroy(); q.onChange = null; };
+}
+
+/** The graphics levels, best first, with Auto on top. */
+function gfxOptions() {
+  const mode = app.world.quality.mode;
+  const opt = (v, label) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${label}</option>`;
+  return opt('auto', 'Auto') + [...ORDER].reverse().filter((k) => app.world.quality.levels[k]).map((k) => opt(k, LEVELS[k].label)).join('');
+}
+
+/** What the graphics are doing right now, in one line. */
+function gfxNow(q) {
+  if (q.mobile) return `Now: ${q.levels[q.level].label}, ${Math.round((q.ratio() / (window.devicePixelRatio || 1)) * 100)}% resolution.`;
+  const what = { potato: 'the bare minimum', low: 'no shadows or effects', medium: 'shadows, ambient occlusion, light in the air, glow', high: 'also soft shadows, moonlight and floor reflections', ultra: 'everything, sharper' };
+  return `${q.mode === 'auto' ? 'Right now: ' : ''}${LEVELS[q.level].label}${q.scale < 1 ? ` at ${Math.round(q.scale * 100)}% resolution` : ''} (${what[q.level]}).${!['potato', 'low'].includes(q.level) && !surfacesOn() ? ' Reload the page to get the detailed surfaces too.' : ''}`;
+}
+
+/** Darts chip on phones: the one number that matters now (score left, or the target). */
+function needNow(g) {
+  const p = g.players.find((x) => x.id === g.turn);
+  if (!p) return '';
+  if (g.mode === 'cricket' || g.mode === '21') { const s = g.sides && g.sides[p.side]; return s && s.points !== undefined ? `${s.points}` : esc(g.tip || ''); }
+  return DS.simpleValue(g, p);
 }
 
 const S = app.socket;
@@ -962,6 +1262,7 @@ function onState(name, handler) {
 onState('room', onRoom);
 onState('monopoly', onMonopoly);
 onState('poker', onPoker);
+S.on('board', (b) => applyBoard(b));
 S.on('move', (t) => app.world && app.world.applyMove(t.id, t));
 S.on('emote', ({ id, name }) => app.world && app.world.playEmote(id, name));
 S.on('images', (list) => list.forEach(({ id, image }) => { app.images.set(id, image); app.world && app.world.setImage(id, image); }));
@@ -969,7 +1270,7 @@ S.on('avatarImage', ({ id, image }) => { app.images.set(id, image); app.world &&
 S.on('chat', (m) => app.hud && app.hud.addChat(m));
 S.on('chatHistory', (list) => {
   if (!app.hud) { app.pending.chat = list; return; }
-  if (!app.hud.historyLoaded) { app.hud.historyLoaded = true; list.forEach((m) => app.hud.addChat(m)); }
+  if (!app.hud.historyLoaded) { app.hud.historyLoaded = true; app.loadingHistory = true; list.forEach((m) => app.hud.addChat(m)); app.loadingHistory = false; }
 });
 S.on('playerLeft', ({ id }) => app.world && app.world.removePlayer(id));
 S.on('drinkFx', (fx) => app.world && app.world.drinkFx(fx));
@@ -1059,6 +1360,7 @@ async function toggleVoice(sure = false) {
 }
 
 function renderVoiceButton(s) {
+  if (app.imm) app.imm.setVoice(s);
   const b = $('#btn-voice');
   b.classList.toggle('on', s.enabled && !s.muted);
   b.classList.toggle('speaking', Boolean(s.speaking));
@@ -1101,11 +1403,21 @@ function openCharacterEditor() {
 window.addEventListener('keydown', (e) => {
   if (!app.hud) return;
   const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
-  if (e.key === 'Tab' && !typing && app.overview) { e.preventDefault(); if (!e.repeat) app.overview.show(); return; }
   if (e.key === 'Escape' && app.hud.modalKind) { app.hud.closeModal(); return; }
   if (e.key === 'Escape' && app.float) { closeFloat(); return; }
+  if (e.key === 'Escape' && app.hud.fanOpen) { app.hud.toggleFan(false); return; }
+  if (e.key === 'Escape' && app.imm.wheel) { app.imm.closeWheel(false); return; }
+  if (e.key === 'Escape' && !typing && app.imm.on) { app.imm.toggleMenu(); return; }
+  // Hold TAB: everything (players, the table's scores, wallet, chat history). Release: gone.
+  if (e.key === 'Tab' && !typing && !app.hud.modalKind) { e.preventDefault(); app.imm.showTab(true); return; }
+  if (e.code === 'F3') { e.preventDefault(); app.perfFull = !app.perfFull; renderPerfOverlay(true); return; }
   if (typing || app.hud.modalKind) return;
   const seated = myTable();
+  // Hold B: emote wheel. A quick tap of B still buys at the Monopoly table.
+  if (e.code === 'KeyB') {
+    if (!e.repeat) app.imm.wheelKeyDown(() => { if (seated === 'monopoly') app.hud.hotkey('KeyB'); });
+    return;
+  }
   if (e.code === 'Space' && seated) {
     // Seated: Space never jumps (or presses a focused button). At poker it peeks.
     e.preventDefault();
@@ -1131,16 +1443,26 @@ window.addEventListener('keydown', (e) => {
   if (table === 'monopoly') app.hud.hotkey(e.code);
 });
 window.addEventListener('keyup', (e) => {
-  if (e.key === 'Tab' && app.overview) app.overview.close();
   if (e.code === 'KeyM' && prefs.ptt && app.voice && app.voice.enabled) app.voice.toggleMute(true);
-  if (e.code !== 'Space' || !app.hud) return;
+  if (!app.hud) return;
+  if (e.key === 'Tab') { app.imm.showTab(false); return; }
+  if (e.code === 'KeyB') { app.imm.wheelKeyUp(); return; }
+  if (e.code !== 'Space') return;
   if (app.peeking) setPeek(false);
   if (myTable() && document.activeElement && document.activeElement.tagName === 'BUTTON') e.preventDefault();
 });
 window.addEventListener('blur', () => { if (app.peeking) setPeek(false); });
 document.addEventListener('pointerlockchange', () => {
-  $('#crosshair').classList.toggle('hidden', !app.world || !app.world.locked());
-  $('#click-hint').classList.toggle('dim', Boolean(app.world && app.world.locked()));
+  const w = app.world;
+  const locked = Boolean(w && w.locked());
+  $('#crosshair').classList.toggle('hidden', !locked);
+  $('#click-hint').classList.toggle('dim', locked);
+  if (!w || !app.imm) return;
+  if (locked) { app.imm.closeMenu(); w.selfUnlock = false; return; }
+  // Esc while walking frees the mouse (the browser eats that key press): open the menu, like any game.
+  const ours = w.selfUnlock;
+  w.selfUnlock = false;
+  if (!ours && app.imm.on && !app.hud.modalKind && !app.float && !app.imm.wheel) app.imm.openMenu();
 });
 
 shell.registerWorker({ inRoom: () => Boolean(app.world) });

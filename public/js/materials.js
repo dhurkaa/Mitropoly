@@ -210,6 +210,25 @@ const sssChunk = (tint, amount) => THREE.ShaderChunk.lights_physical_pars_fragme
 
 const f = (x) => { const s = String(x); return /[.e]/.test(s) ? s : `${s}.0`; };
 
+/** A copy that looks the same: clone() alone forgets the shader additions and the phones' matte lighting. */
+export function cloneLook(m) {
+  const c = m.clone();
+  if (m.userData.fx) { c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; }
+  if (m.userData.lite) matte(c);
+  return c;
+}
+
+/** Turns a PBR material into a matte one in place (phones, see lite.js). */
+export function matte(m) {
+  m.userData.lite = true;
+  m.isMeshStandardMaterial = false;
+  m.isMeshLambertMaterial = true;
+  m.type = 'MeshLambertMaterial';
+  Object.assign(m, { specularMap: null, envMap: null, combine: THREE.MultiplyOperation, reflectivity: 1, refractionRatio: 0.98 });
+  m.normalMap = m.roughnessMap = m.metalnessMap = m.bumpMap = null;
+  m.needsUpdate = true;
+}
+
 /**
  * Add effects to a MeshStandardMaterial / MeshPhysicalMaterial. Options are baked into the shader,
  * so materials with the same options share one program.

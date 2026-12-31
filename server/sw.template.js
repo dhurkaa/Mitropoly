@@ -1,5 +1,5 @@
 /*
- * MITROPOLY service worker (served by server/shell.js, which fills in the version and file list).
+ * MAK PUB service worker (served by server/shell.js, which fills in the version and file list).
  * Keeps the app shell and Three.js on the phone, so the game opens fast; without a connection the
  * player gets the "No connection" page. Game traffic (/socket.io, /api) never goes through here.
  */

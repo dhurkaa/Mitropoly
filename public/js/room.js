@@ -17,7 +17,11 @@ export const TABLES = {
   okey: { x: -10.6, z: 7.3 }, // south-west corner, by the bookshelves
 };
 
-/** Table-room moods the host can pick. Light colours, intensity multipliers and felt colours. */
+/**
+ * Table-room moods the host can pick. Light colours, intensity multipliers and felt colours.
+ * The hemisphere light is the room's fill: reflections and bounce light come from a map captured
+ * from the room itself (atmosphere.js), which is dim, so the fill is set here by eye.
+ */
 export const ROOM_THEMES = {
   classic: { label: 'Classic den', bg: '#120c08', hemi: ['#ffeedd', '#3a2a20', 0.8], warm: ['#ffc27a', 1], spot: ['#ffe0ad', 1], fire: 1, felt: { monopoly: '#1b5e20', poker: '#1d7a3a' } },
   night: { label: 'Midnight', bg: '#070a14', moon: 1.6, hemi: ['#9db8ff', '#10162a', 0.65], warm: ['#7f9cff', 0.55], spot: ['#dfe8ff', 0.95], fire: 0.6, felt: { monopoly: '#1f3466', poker: '#22407a' } },
@@ -105,7 +109,7 @@ export function buildRoom(scene, { low = false } = {}) {
   const woodMid = M('#6d4428', 0.5);
   const trim = M('#2a170c', 0.4);
   const brass = M('#c9a14a', 0.25, { metalness: 0.9 });
-  const chrome = M('#d8dde3', 0.15, { metalness: 1 });
+  const chrome = M('#e6eaee', 0.24, { metalness: 0.82 });
   const leatherRed = new THREE.MeshStandardMaterial({ map: TX.leather('#7a1d1d'), roughness: 0.45 });
   const leatherBrown = new THREE.MeshStandardMaterial({ map: TX.leather('#5a3420'), roughness: 0.5 });
   const velvet = new THREE.MeshStandardMaterial({ map: TX.fabric('#1f3b5a'), roughness: 0.95 });
@@ -156,7 +160,11 @@ export function buildRoom(scene, { low = false } = {}) {
       g.add(m);
     });
   });
-  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(HX * 2, HZ * 2), M('#241812', 0.9));
+  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(HX * 2, HZ * 2), (() => {
+    // A little glow of its own stands in for the light bouncing up off the floor and tables.
+    const map = TX.darkWood([10, 7]);
+    return new THREE.MeshStandardMaterial({ map, color: '#c9a585', roughness: 0.85, emissive: '#ffcf9e', emissiveMap: map, emissiveIntensity: 0.5 });
+  })());
   ceiling.rotation.x = Math.PI / 2;
   ceiling.position.y = H;
   root.add(ceiling);
@@ -165,7 +173,7 @@ export function buildRoom(scene, { low = false } = {}) {
   for (let z = -8; z <= 8; z += 8) box(HX * 2, 0.22, 0.22, woodDark, 0, H - 0.4, z);
 
   // ---------- lighting ----------
-  const hemi = new THREE.HemisphereLight('#ffeedd', '#3a2a20', 0.8);
+  const hemi = new THREE.HemisphereLight(...ROOM_THEMES.classic.hemi);
   scene.add(hemi);
   const sun = directionalLights(root, low);
   const lights = { warm: [[sun.fill, sun.fill.intensity]], spots: [] }; // for themes: [light, base intensity]
@@ -285,7 +293,7 @@ export function buildRoom(scene, { low = false } = {}) {
   // Back bar: shelves, mirror, bottles
   const backZ = -HZ + 0.25;
   rbox(bx1 - bx0, 0.95, 0.5, 0.02, woodDark, 0, 0.475, backZ);
-  const mirror = new THREE.Mesh(new THREE.PlaneGeometry(bx1 - bx0 - 0.6, 1.4), M('#8fa0ad', 0.04, { metalness: 1 }));
+  const mirror = new THREE.Mesh(new THREE.PlaneGeometry(bx1 - bx0 - 0.6, 1.4), M('#8fa0ad', 0.32, { metalness: 1 })); // an old smoked mirror: it glows with the room, it doesn't glare
   mirror.position.set(0, 2.0, -HZ + 0.03);
   root.add(mirror);
   [1.35, 1.85, 2.35].forEach((y) => box(bx1 - bx0, 0.04, 0.3, woodDark, 0, y, -HZ + 0.17));
@@ -314,6 +322,7 @@ export function buildRoom(scene, { low = false } = {}) {
   });
   // Coloured glass: see-through in the middle, bright reflections, darker towards the edge.
   Object.entries(bottleGeos).forEach(([c, geos]) => {
+    // No `transmission` here: it makes three.js draw the whole room a second time every frame.
     const glass = new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.06, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, transparent: true, opacity: 0.86, emissive: c, emissiveIntensity: 0.14, envMapIntensity: 1.6 });
     root.add(new THREE.Mesh(mergeGeometries(geos), enhance(glass, { sss: c, sssAmount: 1.6, rim: 0.8 })));
   });
@@ -327,8 +336,21 @@ export function buildRoom(scene, { low = false } = {}) {
     tap.add(base, handle);
     root.add(tap);
   }
+  // Pendants over the counter: the bar is somewhere you can see who you're talking to.
+  const pendantShade = new THREE.MeshStandardMaterial({ color: '#7a2a16', roughness: 0.35, metalness: 0.2, side: THREE.DoubleSide });
+  const pendantGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.5, 0.8), toneMapped: false });
+  [-3.1, 3.1].forEach((x) => { // either side of the neon sign, so the cords and shades never cross it
+    const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.2, 0.2, 20, 1, true), pendantShade);
+    shade.position.set(x, 2.5, barZ + 0.1);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), pendantGlow);
+    bulb.position.set(x, 2.45, barZ + 0.1);
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, H - 2.6, 6), trim);
+    cord.position.set(x, (H + 2.6) / 2, barZ + 0.1);
+    root.add(shade, bulb, cord);
+  });
+  [-2.2, 2.2].forEach((x) => warm(x, 2.2, barZ + 1.1, 3.6, 6.5));
   // Neon sign above the bar
-  const neonMat = new THREE.MeshBasicMaterial({ map: TX.neon('MITROPOLY', '#ff2d6f', 'BAR · POKER · MONOPOLY'), transparent: true, toneMapped: false, color: new THREE.Color(2, 2, 2) });
+  const neonMat = new THREE.MeshBasicMaterial({ map: TX.neon('MAK PUB', '#ff2d6f', 'BAR · POKER · OKEY · DARTS'), transparent: true, toneMapped: false, color: new THREE.Color(2, 2, 2) });
   const neon = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.1), neonMat);
   neon.position.set(0, 3.45, -HZ + 0.05);
   root.add(neon);
@@ -797,6 +819,34 @@ export function buildRoom(scene, { low = false } = {}) {
       ...[TABLES.monopoly, TABLES.poker].map((t) => ({ x: t.x, z: t.z, hw: 4.3, hd: 3.7 })),
       { x: 0, z: HZ - 2.8, r: 2.6 },
     ],
+    /**
+     * Where furniture stands on the floor, for the soft contact shadows (atmosphere.js):
+     * { x, z, w, d, ry, round, a }. The game tables and their chairs are added by world.js.
+     */
+    footprints: [
+      // the bar and its stools
+      { x: 0, z: barZ, w: bx1 - bx0 + 0.9, d: 1.5, a: 0.9 },
+      ...Array.from({ length: Math.ceil((bx1 - bx0 - 0.6) / 1.2) }, (_, i) => ({ x: bx0 + 0.6 + i * 1.2, z: barZ + 0.95, w: 0.95, d: 0.95, round: true, a: 0.85 })),
+      // lounge: couch, two armchairs, coffee table, hearth
+      { x: 0, z: HZ - 4.4, w: 3.9, d: 1.55, a: 0.95 },
+      { x: -3.1, z: HZ - 2.8, w: 1.55, d: 1.75, a: 0.95 },
+      { x: 3.1, z: HZ - 2.8, w: 1.55, d: 1.75, a: 0.95 },
+      { x: 0, z: HZ - 2.7, w: 2.0, d: 1.2, a: 0.6 },
+      { x: 0, z: HZ - 0.75, w: 4.2, d: 2.0, a: 0.7 },
+      // bookshelves, cigarette machine, jukebox, coat rack, plants
+      { x: -HX + 0.3, z: -8.6, w: 1.1, d: 2.5, a: 0.9 },
+      { x: -HX + 0.3, z: 8.6, w: 1.1, d: 2.5, a: 0.9 },
+      { x: -6.15, z: -HZ + 0.4, w: 1.25, d: 1.2, a: 0.9 },
+      { x: HX - 0.6, z: -9.6, w: 1.9, d: 1.9, round: true, a: 0.9 },
+      { x: HX - 0.6, z: 5.2, w: 1.0, d: 1.0, round: true, a: 0.7 },
+      ...[[-HX + 0.6, -HZ + 0.6], [HX - 0.6, -HZ + 0.6], [-HX + 0.6, HZ - 0.6], [HX - 0.6, HZ - 0.6], [-5, -HZ + 0.6], [5, -HZ + 0.6]]
+        .map(([x, z]) => ({ x, z, w: 1.3, d: 1.3, round: true, a: 0.85 })),
+      // where the floor meets the walls
+      { x: 0, z: -HZ, w: HX * 2 + 2, d: 2.2, a: 0.55 }, { x: 0, z: HZ, w: HX * 2 + 2, d: 2.2, a: 0.55 },
+      { x: -HX, z: 0, w: 2.2, d: HZ * 2 + 2, a: 0.55 }, { x: HX, z: 0, w: 2.2, d: HZ * 2 + 2, a: 0.55 },
+    ],
+    /** The lamps over the game tables: [{ x, z, wide }]. */
+    tableLamps: [{ x: TABLES.monopoly.x, z: TABLES.monopoly.z, wide: false }, { x: TABLES.poker.x, z: TABLES.poker.z, wide: true }],
     /** Where ambient sounds come from. */
     sounds: { fire: new THREE.Vector3(0, 0.5, fpZ - 0.4) },
     /** Room lights ([light, base intensity]) — the smoke alarm makes them flicker. */

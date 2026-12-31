@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ROOM } from './room.js';
+import { matte } from './materials.js';
 
 /**
  * Phone graphics: the same room, drawn much more cheaply.
@@ -19,14 +20,7 @@ import { ROOM } from './room.js';
 export function liteMaterials(root) {
   root.traverse((o) => {
     [].concat(o.material || []).forEach((m) => {
-      if (!m.isMeshStandardMaterial || m.metalness > 0.45 || m.userData.lite) return;
-      m.userData.lite = true;
-      m.isMeshStandardMaterial = false;
-      m.isMeshLambertMaterial = true;
-      m.type = 'MeshLambertMaterial';
-      Object.assign(m, { specularMap: null, envMap: null, combine: THREE.MultiplyOperation, reflectivity: 1, refractionRatio: 0.98 });
-      m.normalMap = m.roughnessMap = m.metalnessMap = m.bumpMap = null;
-      m.needsUpdate = true;
+      if (m.isMeshStandardMaterial && m.metalness <= 0.45 && !m.userData.lite) matte(m);
     });
   });
 }
@@ -141,7 +135,7 @@ export class Blobs {
   end() { this.mesh.count = this.n; this.mesh.instanceMatrix.needsUpdate = true; }
 }
 
-const HIDDEN = 31; // a layer no camera looks at
+export const PARTS_LAYER = 31; // a layer no camera looks at
 const bodyMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
 
 /** Every part of the body is a "bone"; a part that is hidden (or in a hidden group) shrinks to nothing. */
@@ -173,13 +167,14 @@ export class OneBody {
       if (m.emissive && m.emissive.getHex()) return;
       parts.push(o);
     });
-    parts.forEach((o) => o.layers.set(HIDDEN));
+    parts.forEach((o) => o.layers.set(PARTS_LAYER));
     this.skeleton = new PartSkeleton(parts, avatar.group);
     this.meshes = [true, false].map((near) => {
       const mesh = new THREE.SkinnedMesh(this.merge(parts, near), bodyMaterial);
       mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 1.5);
       mesh.bind(this.skeleton, new THREE.Matrix4());
       mesh.name = 'body';
+      mesh.raycast = () => {}; // its parts are tested instead: much cheaper
       avatar.group.add(mesh);
       return mesh;
     });

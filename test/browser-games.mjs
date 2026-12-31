@@ -4,7 +4,7 @@
  *   Ana buys a pack at the cigarette machine (E), lights up (C) and takes a drag; Bo sees it.
  *   Ana offers Bo a cigarette (F); he accepts and it moves between their inventories.
  *   Darts: Ana sets up 501 at the line, Bo joins, Ana throws a full turn of 3; both see the same darts.
- *   Monopoly: Bo lands on Ana's property and she lets it slide (8-second prompt).
+ *   Monopoly: Bo lands on Ana's property and she lets it slide (8-second prompt); the ownership minimap.
  *   Okey: a full round, played through the rack panel, to a finish (after a refused, red-highlighted try).
  *
  * Needs Google Chrome (set CHROME_PATH if it isn't in the usual place). Run: npm run test:browser
@@ -42,8 +42,8 @@ for (let i = 0; i < 50 && !serverLog.includes('running on'); i++) await sleep(10
 
 // ---------- browser ----------
 const chrome = spawn(CHROME, [
-  '--headless=new', `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${join(tmp, 'profile')}`,
-  '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+  '--headless=new', '--host-resolver-rules=MAP fonts.googleapis.com 127.0.0.1, MAP fonts.gstatic.com 127.0.0.1', `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${join(tmp, 'profile')}`,
+  '--autoplay-policy=no-user-gesture-required', '--mute-audio', `--use-angle=${process.env.ANGLE || 'swiftshader'}`, '--enable-unsafe-swiftshader',
   '--window-size=1280,800', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank',
 ], { stdio: 'ignore' });
 
@@ -121,14 +121,14 @@ const walkTo = (x, z, yaw) => `(() => { const w = __app.world; w.me.x = ${x}; w.
 try {
   console.log('Browser test: darts, cigarettes, rent, Okey (two players):');
   const GFX = SHOTS ? '' : 'lowgfx=1';
-  const A = await page('Ana', `${BASE}/?${GFX}`);
+  const A = await page('Ana', `${BASE}/?${GFX}&hud=classic`);
   await A(setName('Ana'));
   await A(`document.querySelector('#btn-create').click()`);
   await sleep(300);
   await A(`document.querySelector('#h-go').click()`);
   await until(A, 'Boolean(__app.code && __app.world)');
   const code = await A('__app.code');
-  const B = await page('Bo', `${BASE}/?${GFX}&room=${code}`);
+  const B = await page('Bo', `${BASE}/?${GFX}&hud=classic&room=${code}`);
   await B(`(() => { window.__rx = []; __app.socket.onAny((ev, ...args) => __rx.push(JSON.stringify([ev, args]))); })()`);
   await B(setName('Bo'));
   await B(`document.querySelector('#btn-join').click()`);
@@ -302,6 +302,12 @@ try {
   ok(await payer(`__app.hud.game.log.some((l) => / let .* off the hook \\(\\d+ Maka\\)/.test(l.text))`), 'the log says "… let … off the hook (… Maka)"');
   await until(payer, `__app.world.avatarOf('${ownerId}').action && __app.world.avatarOf('${ownerId}').action.name === 'wave'`, 3000, 'wave').catch(() => {});
   ok(await payer(`Boolean(__app.world.avatarOf('${ownerId}').action && __app.world.avatarOf('${ownerId}').action.name === 'wave')`), 'and the owner\'s character waves');
+  // The ownership minimap (top right): space 3 is the owner's, starred for them only.
+  const cell3 = `document.querySelector('#mono-map .mm-c[data-i="3"]')`;
+  ok(await owner(`!document.querySelector('#mono-map').classList.contains('hidden') && document.querySelectorAll('#mono-map .mm-c').length === 40`), 'the ownership minimap shows all 40 spaces at the table');
+  ok(await owner(`${cell3}.classList.contains('mine') && Boolean(${cell3}.querySelector('.mm-star'))`), 'the owner sees space 3 starred as theirs');
+  ok(await payer(`${cell3}.classList.contains('owned') && !${cell3}.classList.contains('mine') && /Bo|Ana/.test(${cell3}.getAttribute('aria-label'))`), "the other player sees it in the owner's colour, not starred");
+  ok(await owner(`/You\\s*1/.test(document.querySelector('#mono-map .mm-mid').innerText)`), 'and the count says "You 1"');
   await A(emitP('action', { type: 'bankrupt' }));
   await until(A, `__app.hud.game && __app.hud.game.phase === 'over'`, 4000, 'game over');
   await A(emitP('resetMonopoly', null));

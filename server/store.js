@@ -2,8 +2,8 @@
 
 /**
  * Saved players, keyed by the player ID the browser keeps in localStorage: the poker bankroll
- * (which is also everyone's Maka wallet), poker stats, the rebuy cooldown and the cigarettes
- * they carry.
+ * (which is also everyone's Maka wallet), poker stats, the rebuy cooldown, the cigarettes
+ * they carry and their darts personal bests (21: highest total in points and in marks).
  *
  *   - PostgreSQL through Prisma when DATABASE_URL is set (e.g. a Render Postgres database).
  *   - Otherwise a JSON file (data/players.json) for running on your own PC.
@@ -19,7 +19,7 @@ const crypto = require('crypto');
 
 const STAT_FIELDS = ['chips', 'handsPlayed', 'handsWon', 'biggestPot', 'totalWon', 'rebuys'];
 /** Saved besides the stats. Times are epoch milliseconds (0 = never). */
-const EXTRA_FIELDS = ['rebuyStep', 'lastRebuyAt', 'rebuyReadyAt', 'cigarettes', 'packs'];
+const EXTRA_FIELDS = ['rebuyStep', 'lastRebuyAt', 'rebuyReadyAt', 'cigarettes', 'packs', 'darts21Best', 'darts21Points', 'darts21Marks'];
 const ALL_FIELDS = [...STAT_FIELDS, ...EXTRA_FIELDS];
 const SAVE_DELAY_MS = 250;
 
@@ -30,7 +30,7 @@ function hashKey(secret) {
 function blank(id, keyHash, name, chips) {
   return {
     id, keyHash, name, chips, handsPlayed: 0, handsWon: 0, biggestPot: 0, totalWon: 0, rebuys: 0,
-    rebuyStep: 0, lastRebuyAt: 0, rebuyReadyAt: 0, cigarettes: 0, packs: 0, updatedAt: new Date().toISOString(),
+    rebuyStep: 0, lastRebuyAt: 0, rebuyReadyAt: 0, cigarettes: 0, packs: 0, darts21Best: 0, darts21Points: 0, darts21Marks: 0, updatedAt: new Date().toISOString(),
   };
 }
 
@@ -64,7 +64,16 @@ class FileBackend {
       const raw = JSON.parse(await fs.promises.readFile(this.file, 'utf8'));
       (raw.players || []).forEach((r) => { if (r && r.id && r.keyHash) this.all.set(r.id, r); });
     } catch (err) {
-      if (err.code !== 'ENOENT') console.warn(`[store] could not read ${this.file}: ${err.message}. Starting empty.`);
+      if (err.code === 'ENOENT') return;
+      // Unreadable (a crash mid-write, a bad edit): the next save would overwrite it with an almost
+      // empty file and every wallet would be gone. Keep it under another name first.
+      const kept = `${this.file}.unreadable-${Date.now()}`;
+      try {
+        await fs.promises.rename(this.file, kept);
+        console.error(`[store] could not read ${this.file}: ${err.message}. It was kept as ${kept}; starting empty.`);
+      } catch (moveErr) {
+        throw new Error(`[store] ${this.file} is unreadable (${err.message}) and could not be set aside (${moveErr.message}). Not starting, so it isn't overwritten.`);
+      }
     }
   }
 
@@ -114,8 +123,8 @@ class PrismaBackend {
       "rebuys" INTEGER NOT NULL DEFAULT 0,
       "updatedAt" TIMESTAMP(3) NOT NULL,
       CONSTRAINT "PokerPlayer_pkey" PRIMARY KEY ("id"))`);
-    // Columns added later (rebuy cooldown, cigarettes): add them to tables made by older versions.
-    for (const col of ['"rebuyStep" INTEGER NOT NULL DEFAULT 0', '"lastRebuyAt" BIGINT NOT NULL DEFAULT 0', '"rebuyReadyAt" BIGINT NOT NULL DEFAULT 0', '"cigarettes" INTEGER NOT NULL DEFAULT 0', '"packs" INTEGER NOT NULL DEFAULT 0']) {
+    // Columns added later (rebuy cooldown, cigarettes, darts personal best): add them to tables made by older versions.
+    for (const col of ['"rebuyStep" INTEGER NOT NULL DEFAULT 0', '"lastRebuyAt" BIGINT NOT NULL DEFAULT 0', '"rebuyReadyAt" BIGINT NOT NULL DEFAULT 0', '"cigarettes" INTEGER NOT NULL DEFAULT 0', '"packs" INTEGER NOT NULL DEFAULT 0', '"darts21Best" INTEGER NOT NULL DEFAULT 0', '"darts21Points" INTEGER NOT NULL DEFAULT 0', '"darts21Marks" INTEGER NOT NULL DEFAULT 0']) {
       await this.db.$executeRawUnsafe(`ALTER TABLE "PokerPlayer" ADD COLUMN IF NOT EXISTS ${col}`);
     }
   }
@@ -192,7 +201,11 @@ class PlayerStore {
       if (rec) this.cache.set(id, rec);
     }
     if (!rec) return null;
-    if (rec.keyHash !== hashKey(secret)) throw new Error('That player ID is saved with a different key');
+    if (rec.keyHash !== hashKey(secret)) {
+      const err = new Error('That player ID is saved with a different key');
+      err.code = 'KEY_MISMATCH';
+      throw err;
+    }
     return rec;
   }
 

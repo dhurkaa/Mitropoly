@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { Ball, Pill } from './geo.js';
+import { Ball, Pill, setDetail } from './geo.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Avatar, STAND_EYE, DRINK_ACTIONS, ACTIONS, FLICK_RELEASE } from './avatar.js';
 import SPOTS from '/shared/roomSpots.js';
 import { buildRoom, ROOM, TABLES } from './room.js';
+import { Atmosphere } from './atmosphere.js';
 import { MonopolyTable, TABLE_TOP as MONO_TOP } from './monopolyTable.js';
 import { PokerTable } from './pokerTable.js';
 import { createDrink, DRINKS, DRINK_SIPS } from './drinks.js';
@@ -12,12 +13,12 @@ import { OkeyTable } from './okeyTable.js';
 import { DartsArea, DARTS, STANCE, WAIT_SPOT, nearOche, worldToBoard, boardToWorld, createDart } from './dartsArea.js';
 import { createCigarette, createLighter, createPack, createAshtray, createButt, Smoke, SMOKE_SECONDS } from './smoking.js';
 import * as sfx from './sfx.js';
-import { Quality, trimShadowCasters, mergeStatic } from './perf.js';
-import { setDetail } from './geo.js';
-import { FX, installSoftShadows, upgrade, setSurfaces } from './materials.js';
+import { Quality, trimShadowCasters, mergeStatic, loadGfx, saveGfx } from './perf.js';
+import { PropertyFan } from './propertyFan.js';
+import { FX, installSoftShadows, upgrade, setSurfaces, cloneLook } from './materials.js';
 import { PostFX } from './postfx.js';
 import { setTextureCap } from './textures.js';
-import { liteMaterials, liteAvatar, liteLights, bakeRoom, Blobs, tuneAvatars } from './lite.js';
+import { liteMaterials, liteAvatar, PARTS_LAYER, liteLights, bakeRoom, Blobs, tuneAvatars } from './lite.js';
 import { findPath } from './pathfind.js';
 import { frameCap, prefs, haptic } from './device.js';
 
@@ -52,8 +53,34 @@ const BARTENDER = {
 };
 const RUN = 6;
 const RADIUS = 0.3;
+const SPAWN = { z: 4.6, rx: 1.6, rz: 0.6 }; // ring players appear on, in front of the couch (z 6.05-7.15)
 const SIT_RANGE = 1.4;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** Rolling numbers for the debug overlay (F3): fps, frame time, the last frame's draw calls. */
+class FrameStats {
+  constructor() { this.t0 = performance.now(); this.n = 0; this.ms = 0; this.fps = 0; this.avgMs = 0; this.calls = 0; this.tris = 0; this.net = 0; this.netPerSec = 0; }
+  frame(ms, info) {
+    this.n += 1;
+    this.ms += ms;
+    this.calls = info.render.calls;
+    this.tris = info.render.triangles;
+    const now = performance.now();
+    if (now - this.t0 >= 1000) {
+      const s = (now - this.t0) / 1000;
+      this.fps = Math.round(this.n / s);
+      this.avgMs = this.ms / this.n;
+      this.netPerSec = Math.round(this.net / s);
+      this.t0 = now; this.n = 0; this.ms = 0; this.net = 0;
+    }
+  }
+}
+/** Okey seat view: about 55° down, from a little above and behind where your head would be. */
+const OKEY_PITCH = -0.96;
+const OKEY_EYE = { back: -0.25, up: 1.32 }; // back < 0: in front of the seat, over the near edge
+const FADE_TO = 0.25; // what something in the way of the table fades to
+/** Avatar actions that bring a first-person hand up at the Okey table: 0 left hand, 1 right. */
+const OKEY_GESTURES = { reach: 1, flick: 1, slam: 1, sipSeated: 1, puffSeated: 0, light: 0, give: 1, take: 1, lightOther: 0, stub: 0, grind: 0 };
 
 export class World {
   constructor(canvas, { board, low = false, mobile = null, onHover, onLocalMove, onPrompt }) {
@@ -83,14 +110,18 @@ export class World {
 
     // Renderer
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: Boolean(mobile), powerPreference: 'high-performance', stencil: false });
+    // Per-feature switches from Settings → Graphics, on top of the level (perf.js).
+    this.gfx = loadGfx();
+    // The debug overlay (F3) counts every pass of a frame, so the counters are reset by hand.
+    this.renderer.info.autoReset = false;
     this.quality = new Quality(this, mobile && { tablet: mobile.tablet, cap: frameCap, saver: () => prefs.saver });
     if (low) { this.quality.mode = 'low'; this.quality.level = 'low'; }
     const Q = this.quality.Q;
     this.lite = Boolean(mobile) && this.quality.level !== 'high';
     this.renderer.setPixelRatio(this.quality.ratio());
     installSoftShadows();
-    setSurfaces(mobile ? !this.lite : this.quality.level !== 'low');
-    setDetail(mobile ? { low: 0.8, medium: 1 }[this.quality.level] || 1.4 : { low: 1, medium: 1.4 }[this.quality.level] || 1.8);
+    setSurfaces(mobile ? !this.lite : !['potato', 'low'].includes(this.quality.level));
+    setDetail(mobile ? { low: 0.8, medium: 1 }[this.quality.level] || 1.4 : { potato: 0.8, low: 1, medium: 1.2, high: 1.4 }[this.quality.level] || 1.8);
     setTextureCap(mobile ? 1024 : Infinity);
     MonopolyTable.boardPixels = mobile && this.quality.level === 'low' && (navigator.deviceMemory || 4) < 4 ? 1024 : 2048;
     this.renderer.shadowMap.enabled = Boolean(Q.shadows);
@@ -104,12 +135,25 @@ export class World {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#120c08');
-    this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.studio = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    this.scene.environment = this.studio;
     this.scene.environmentIntensity = 0.28;
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.03, 80);
     this.camera.rotation.order = 'YXZ';
     this.camera.layers.enable(2); // name tags (left out of the floor's reflection)
+    this.scene.add(this.camera); // things held in front of you (the property fan) hang off the camera
+    this.fan = new PropertyFan(this.camera);
+    this.onFanPick = null;      // (space | -1) => void
+    this.onOkeyAction = null;   // ({ type: 'draw'|'move'|'discard'|'finish', ... }) => void
+    this.onActBubble = null;    // (playerId, text, kind) => void: a short line above someone's head
+    this.onDartLand = null;     // (event, dart, worldPos) => void
+    this.compactPrompts = false;  // immersive HUD: "E – Sit" instead of a sentence
+    this.okeyLookDown = false;    // immersive HUD: seated at Okey, look down at your rack
+    this.lookBlocked = false;     // the emote wheel is open: the mouse picks instead of looking
+    this.tagMoney = { monopoly: new Map(), poker: new Map() };
+    this.okeyDrag = null;
 
     this.room = buildRoom(this.scene, { low });
     this.monopoly = new MonopolyTable(this.scene, board, TABLES.monopoly, this.renderer);
@@ -120,6 +164,9 @@ export class World {
     this.tables = { monopoly: this.monopoly, poker: this.poker, okey: this.okey };
     this.room.rugs.push({ x: TABLES.okey.x, z: TABLES.okey.z, hw: 2.1, hd: 2.1 });
     this.darts.onClatter = (at) => sfx.play('clatter', { at, ref: 1.2 });
+    // New marks are chalked on the cabinet doors with a scratch; the coin flip clinks.
+    this.darts.onChalk = (strokes) => sfx.play('chalk', { at: new THREE.Vector3(DARTS.PLACE.board.x - 0.2, DARTS.PLACE.board.y, DARTS.PLACE.board.z), ref: 1.6, strokes: Math.min(6, strokes + 1) });
+    this.darts.onCoin = (what, at) => sfx.play(what === 'flip' ? 'clink' : 'coin', { at, ref: 1.4 });
     this.dartsState = null;
     this.stance = false;     // standing at the oche, aiming
     this.aim = { pull: -1, t0: 0, steadyUntil: 0, steadyReady: 0, lastThrow: 0 };
@@ -149,6 +196,14 @@ export class World {
     this.flights = [];  // flicked butts in the air
     this.onFlickNote = null; // (text) => void: "BULLSEYE?!"
     this.fpHand = this.buildFpHand();
+    // At the Okey table your own arms are hidden; these two hands rest just below the screen and
+    // come up at the sides for a moment when you draw, place or throw a tile, drink or smoke.
+    this.okeyHands = [this.buildFpHand(), this.buildFpHand()];
+    this.okeyHands.forEach((h, i) => { h.scale.x = i === 0 ? -1 : 1; h.renderOrder = 0; });
+    this.okeyGesture = null; // { t0, side: 0 left | 1 right }
+    // Things between your eyes and the table (heads, hoods, arms, drinks, smoke) fade out of the way.
+    this.fades = new Map(); // owner Object3D -> { k, mats: [[mesh, original, faded]] }
+    this.fadeFrame = 0;
 
     // Sound: table props report their own contacts; the fireplace crackles on its own.
     this.monopoly.onSound = (name, at, opts) => {
@@ -175,8 +230,27 @@ export class World {
 
     // Surfaces: normal and roughness maps plus procedural noise on everything that has none yet.
     [this.monopoly.root, this.poker.root, this.okey.root, this.darts.root].forEach((g) => { if (g) upgrade(g); });
+
+    // The air: reflections captured from the room itself, contact shadows and dust (atmosphere.js).
+    const foot = (c, a) => ({ x: (c.minX + c.maxX) / 2, z: (c.minZ + c.maxZ) / 2, w: (c.maxX - c.minX) * 1.3, d: (c.maxZ - c.minZ) * 1.3, a });
+    const contacts = [...this.room.footprints];
+    Object.values(this.tables).forEach((tb) => {
+      contacts.push({ ...foot(tb.collider(), 0.8), round: tb !== this.okey && tb !== this.monopoly });
+      tb.seats.forEach((s) => contacts.push({ x: s.x, z: s.z, w: 1.15, d: 1.15, round: true, a: 0.8 }));
+    });
+    this.atmo = new Atmosphere(this.scene, this.renderer, {
+      room: ROOM,
+      contacts,
+      lamps: [
+        ...this.room.tableLamps.map((l) => ({ x: l.x, z: l.z, r: l.wide ? 3.4 : 2.8, glow: 1 })),
+        { x: 0, z: ROOM.halfZ - 2.6, r: 3.2, glow: 0.8 },   // the fire
+        { x: 0, z: -ROOM.halfZ + 2.4, r: 3.6, glow: 0.7 },  // the bar and its neon
+        { x: TABLES.okey.x, z: TABLES.okey.z, r: 2.4, glow: 0.45 },
+      ],
+    });
+
     // Fewer draw calls: small props don't cast shadows; the tables' static parts are merged.
-    [this.okey.statics, this.poker.statics].forEach((g) => { if (g) mergeStatic(g); });
+    [this.okey.statics, this.poker.statics, this.darts.root].forEach((g) => { if (g) mergeStatic(g); });
     trimShadowCasters(this.scene);
     this.shadowLights = [];
     this.scene.traverse((o) => { if (o.isLight && o.castShadow) this.shadowLights.push(o); });
@@ -187,15 +261,13 @@ export class World {
       lamps: [...air.lamps, this.okey.lights[0][0]],
       moon: air.moon,
       glows: air.glows,
-      hideInMirror: [this.room.floor, this.poker.chipGroup, this.monopoly.objects],
+      hideInMirror: [this.room.floor, this.poker.chipGroup, this.monopoly.objects, this.fan.group],
     });
-    this.applyShadows(Q);
-    this.post.configure(Q);
+    this.applyQuality(Q);
 
     if (this.lite) this.makeLite();
 
     this.bindInput();
-    this.resize();
     window.addEventListener('resize', () => this.resize());
   }
 
@@ -219,6 +291,7 @@ export class World {
     });
     this.blobs = new Blobs(this.scene);
     this.shadowLights = [];
+    this.atmo.contact.visible = false; // painted by bakeRoom
   }
 
   /** Shadows under characters and tokens, and the props of far tables left out. */
@@ -261,17 +334,34 @@ export class World {
       this.dragging = false;
       if (e.button === 0 && this.aim.pull >= 0) this.release();
     });
-    window.addEventListener('mousemove', (e) => {
-      if (this.locked() || this.dragging) {
-        const k = this.locked() ? 0.0022 : 0.004;
-        this.me.yaw -= e.movementX * k;
-        this.me.pitch = THREE.MathUtils.clamp(this.me.pitch - e.movementY * k, -1.45, 1.45);
-      }
+    const point = (e) => {
       const r = c.getBoundingClientRect();
       this.mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       this.mouseClient = { x: e.clientX, y: e.clientY };
       this.mouseOverCanvas = e.target === c;
+    };
+    window.addEventListener('mousemove', (e) => {
+      if ((this.locked() || this.dragging) && !this.lookBlocked) {
+        const k = this.locked() ? 0.0022 : 0.004;
+        this.me.yaw -= e.movementX * k;
+        this.me.pitch = THREE.MathUtils.clamp(this.me.pitch - e.movementY * k, -1.45, 1.45);
+      }
+      point(e);
     });
+    // Seated: click your property cards (Monopoly) or grab your Okey tiles straight off the 3D rack.
+    c.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || this.locked() || this.inputBlocked) return;
+      const seat = this.mySeat();
+      if (!seat) return;
+      if (seat.table === 'monopoly' && this.fan.open) {
+        point(e); // a click without a move first (touchpads, touch screens)
+        if (this.onFanPick) this.onFanPick(this.fan.pick(this.mouse));
+        return;
+      }
+      if (seat.table === 'okey' && this.okeyLookDown) this.okeyDown(e);
+    });
+    window.addEventListener('pointermove', (e) => { if (this.okeyDrag || (this.okeyLookDown && this.mySeat()?.table === 'okey')) this.okeyMove(e); });
+    window.addEventListener('pointerup', (e) => { if (this.okeyDrag) this.okeyUp(e); });
     c.addEventListener('wheel', (e) => {
       if (!this.mySeat()) return;
       this.camera.fov = THREE.MathUtils.clamp(this.camera.fov + Math.sign(e.deltaY) * 4, 28, 80);
@@ -288,14 +378,37 @@ export class World {
   }
 
   locked() { return document.pointerLockElement === this.canvas; }
-  unlock() { if (this.locked()) document.exitPointerLock(); }
+  unlock() { if (this.locked()) { this.selfUnlock = true; document.exitPointerLock(); } }
 
   /** Graphics level from the Quality manager (perf.js). */
   applyQuality(Q) {
-    this.renderer.setPixelRatio(this.quality.ratio());
+    // The Settings → Graphics switches on top of the level.
+    const G = this.gfx;
+    Q = this.Q = { ...Q, shadows: G.shadows ? Q.shadows : null, moon: Q.moon && G.shadows, bloom: Q.bloom && G.bloom, mirror: G.reflections ? Q.mirror : 0, envSize: G.reflections ? Q.envSize : 0 };
     this.applyShadows(Q);
     this.post.configure(Q);
+    this.atmo.applyQuality(Q);
+    this.applyReflections();
+    this.smoke.particles = G.smoke;
     this.resize();
+  }
+
+  /**
+   * What shiny things reflect: the room as it is lit right now (atmosphere.js), which also lights
+   * the shadows with the colours of the room. Players are left out, so nobody is frozen into the
+   * brass. Low graphics, phones and "Reflections" off use a plain studio light instead.
+   */
+  applyReflections(again = false) {
+    if (!this.ready) return;
+    const size = this.low || this.mobile ? 0 : this.Q.envSize;
+    if (!size) { this.scene.environment = this.studio; this.scene.environmentIntensity = 0.28; return; }
+    if (again || this.atmo.envSize !== size) {
+      const people = [...this.players.values()].map((e) => e.avatar.group);
+      if (this.bartender) people.push(this.bartender.group);
+      this.atmo.captureEnvironment(size, people);
+    }
+    this.scene.environment = this.atmo.env;
+    this.scene.environmentIntensity = 1.3;
   }
 
   /** Shadow type, resolution and softness, and whether the moon shines. */
@@ -319,31 +432,17 @@ export class World {
     map.needsUpdate = true;
   }
 
-  /**
-   * What shiny things reflect: a picture of this very room (all six directions), taken once per
-   * theme. It also lights the shadows with the colours of the room.
-   */
-  captureSurroundings() {
-    if (!this.ready || this.low || this.mobile || this.quality.level === 'low') return;
-    const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
-    const eye = new THREE.CubeCamera(0.05, 40, rt);
-    eye.position.set(0, 1.9, 0.3);
-    const people = [...this.players.values()].map((e) => e.avatar.group).filter((g) => g.visible);
-    people.forEach((g) => { g.visible = false; });
-    this.renderer.shadowMap.needsUpdate = true;
-    eye.update(this.renderer, this.scene);
-    people.forEach((g) => { g.visible = true; });
-    const old = this.surroundings;
-    this.surroundings = this.pmrem.fromCubemap(rt.texture);
-    this.scene.environment = this.surroundings.texture;
-    this.scene.environmentIntensity = 1.3;
-    if (old) old.dispose();
-    rt.dispose();
-    this.renderer.shadowMap.needsUpdate = true;
+  /** Change one graphics switch (Settings → Graphics) and apply it. */
+  setGfx(key, value) {
+    this.gfx[key] = value;
+    saveGfx(this.gfx);
+    if (key === 'resolution') this.quality.setScale(value === 'auto' ? this.quality.scale : Number(value));
+    this.applyQuality(this.quality.Q);
   }
 
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
+    this.renderer.setPixelRatio(this.quality.ratio()); // the level's resolution × the dynamic (or fixed) scale
     this.renderer.setSize(w, h, false);
     const px = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.post.setSize(px.x, px.y);
@@ -372,10 +471,14 @@ export class World {
       if (!e) {
         const avatar = new Avatar(p.avatar, { name: p.name });
         if (this.lite) liteAvatar(avatar);
+        if (p.id === this.localId) {
+          // Your Okey hands come up at the side of the screen when your character uses a hand.
+          const play = avatar.play.bind(avatar);
+          avatar.play = (name, dur) => { play(name, dur); if (OKEY_GESTURES[name] !== undefined) this.okeyHandGesture(OKEY_GESTURES[name]); };
+        }
         this.scene.add(avatar.group);
         this.attachSounds(avatar);
-        const a = Math.random() * Math.PI * 2;
-        const sp = { x: Math.cos(a) * 2, z: 6.5 + Math.sin(a) * 1.2 };
+        const sp = this.spawnPoint();
         avatar.group.position.set(sp.x, 0, sp.z);
         e = { avatar, target: { x: sp.x, y: 0, z: sp.z, ry: 0, rx: 0 }, table: null, seat: null, fresh: true };
         this.players.set(p.id, e);
@@ -396,13 +499,14 @@ export class World {
       e.connected = p.connected;
       e.avatar.setName(p.name);
       e.avatar.setConfig(p.avatar);
+      e.avatar.seatKind = p.table || null;
       e.avatar.group.visible = p.connected || Boolean(p.table);
       if (p.id === this.localId) {
         if (p.table && !wasSeated) {
           // Just sat down: face the table.
           const s = this.seatPose(p.table, p.seat);
           this.me.yaw = s.yaw;
-          this.me.pitch = -0.55;
+          this.me.pitch = p.table === 'okey' ? OKEY_PITCH : -0.55;
           this.unlock();
           this.camera.fov = 62;
           this.camera.updateProjectionMatrix();
@@ -419,6 +523,105 @@ export class World {
         e.lastSeat = p.seat ?? e.lastSeat;
       }
     });
+    this.applyTagMoney();
+  }
+
+  /** Name tags read "Eris · 1,240" at the Monopoly and poker tables; cash piles sit in front of Monopoly seats. */
+  applyTagMoney() {
+    const fmt = (n) => Number(n).toLocaleString('en-US');
+    this.players.forEach((e, id) => {
+      const m = e.table && this.tagMoney[e.table];
+      e.avatar.setTagSub(m && m.has(id) ? fmt(m.get(id)) : '');
+    });
+    const g = this.monopoly.game;
+    const entries = [];
+    if (g) {
+      g.players.forEach((gp) => {
+        const e = this.players.get(gp.id);
+        if (e && e.table === 'monopoly' && !gp.bankrupt) entries.push({ seat: e.seat, cash: gp.cash });
+      });
+    }
+    this.monopoly.syncCash(entries);
+  }
+
+  // ---------------- Okey in 3D (immersive HUD) ----------------
+  okeyRay(e) {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    return this.raycaster.ray;
+  }
+
+  okeyLeftSeat() {
+    const s = this.okey.state;
+    const r = s && s.round;
+    const me = this.okey.mySeat;
+    if (!r || me < 0) return -1;
+    const list = r.active && r.active.length ? r.active : [0, 1, 2, 3];
+    for (let k = 1; k <= 4; k++) { const seat = (me - k + 8) % 4; if (list.includes(seat)) return seat; }
+    return -1;
+  }
+
+  okeyDown(e) {
+    const ray = this.okeyRay(e);
+    const hit = this.raycaster.intersectObjects(this.okey.myTileMeshes(), false)[0];
+    const local = this.okey.pointOnTable(ray);
+    let src = null;
+    if (hit) src = { kind: 'rack', id: hit.object.userData.id };
+    else {
+      const zone = this.okey.zoneAt(local, this.okeyLeftSeat());
+      if (zone === 'middle') src = { kind: 'pile' };
+      else if (zone === 'left') src = { kind: 'left' };
+    }
+    if (!src) return;
+    e.preventDefault();
+    this.okeyDrag = { ...src, x0: e.clientX, y0: e.clientY, moved: false };
+  }
+
+  okeyMove(e) {
+    const d = this.okeyDrag;
+    const ray = this.okeyRay(e);
+    if (!d) {
+      // Hovering: a hand cursor over things you can pick up.
+      const over = this.raycaster.intersectObjects(this.okey.myTileMeshes(), false).length > 0
+        || ['middle', 'left'].includes(this.okey.zoneAt(this.okey.pointOnTable(ray), this.okeyLeftSeat()));
+      this.canvas.style.cursor = over ? 'grab' : '';
+      return;
+    }
+    if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 5) return;
+    d.moved = true;
+    this.canvas.style.cursor = 'grabbing';
+    const local = this.okey.pointOnTable(ray);
+    if (d.kind === 'rack') {
+      if (this.okey.draggingId !== d.id) this.okey.liftTile(d.id, true);
+      this.okey.draggingId = d.id;
+      this.okey.dragTile(d.id, local);
+    }
+    this.okey.markSlot(this.okey.slotAt(local));
+  }
+
+  okeyUp(e) {
+    const d = this.okeyDrag;
+    this.okeyDrag = null;
+    this.canvas.style.cursor = '';
+    this.okey.markSlot(null);
+    const local = this.okey.pointOnTable(this.okeyRay(e));
+    const slot = this.okey.slotAt(local);
+    const act = (a) => { if (this.onOkeyAction) this.onOkeyAction(a); };
+    if (d.kind === 'rack') {
+      if (this.okey.draggingId !== null) this.okey.liftTile(this.okey.draggingId, false);
+      this.okey.draggingId = null;
+      if (d.moved) {
+        const zone = this.okey.zoneAt(local, this.okeyLeftSeat());
+        if (slot) { act({ type: 'move', id: d.id, slot }); this.okeyHandGesture(1); }
+        else if (zone === 'middle') act({ type: 'finish', id: d.id });
+        else if (zone === 'discard' || (local && Math.hypot(local.x, local.z) < 0.4)) act({ type: 'discard', id: d.id });
+      }
+      this.okey.render(false); // back onto the rack (or wherever the server puts it)
+      return;
+    }
+    // From the pile or your left: a click draws; a drag onto your rack draws into that slot.
+    act({ type: 'draw', from: d.kind, slot: d.moved ? slot : null });
   }
 
   removePlayer(id) {
@@ -428,6 +631,10 @@ export class World {
     this.syncSmoke(e, null);
     if (e.table === 'poker') this.poker.setPeek(e.seat, false);
     this.scene.remove(e.avatar.group);
+    // A faded copy of their materials (things in the way at a table) goes with them.
+    const f = this.fades.get(e.avatar.group);
+    if (f && f.mats) f.mats.forEach(([, , faded]) => [].concat(faded).forEach((x) => x.dispose()));
+    this.fades.delete(e.avatar.group);
     e.avatar.dispose();
     this.players.delete(id);
   }
@@ -1257,7 +1464,9 @@ export class World {
   syncDarts(state, fresh = []) {
     const prev = this.dartsState;
     this.dartsState = state;
-    this.darts.sync(state);
+    // Marks are chalked when the dart that made them lands.
+    const flying = fresh.filter((ev) => ev.t === 'dart').map((ev) => (ev.dart.flight || 0.4) * 1000);
+    this.darts.sync(state, flying.length ? Math.max(...flying) + 120 : 0);
     const g = state.game;
     const colorOf = (id) => { const i = g ? g.players.findIndex((p) => p.id === id) : 0; return DART_COLORS[Math.max(0, i) % DART_COLORS.length]; };
     const center = new THREE.Vector3(DARTS.PLACE.board.x - 0.5, DARTS.PLACE.board.y, DARTS.PLACE.board.z);
@@ -1268,6 +1477,7 @@ export class World {
         if (e) e.avatar.play('dartThrow', ACTIONS.dartThrow);
         sfx.play('whoosh', { at: d.from || center, ref: 1.2, gain: 0.7 });
         this.darts.throwDart(d, d.from, (dart, at) => {
+          if (this.onDartLand) this.onDartLand(ev, dart, at);
           if (dart.where === 'board') sfx.play('thunk', { at, ref: 1.5 });
           else if (dart.where === 'wall') sfx.play('thunk', { at, ref: 1.5, surface: 'wall' });
         }, colorOf(ev.id));
@@ -1277,7 +1487,7 @@ export class World {
       if (ev.t === 'oneEighty') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3, big: true }); this.playEmote(ev.id, 'cheer'); this.say(ev.id, 'One hundred and eighty!'); }, after);
       if (ev.t === 'bull') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3 }); this.say(ev.id, ev.double ? 'Bullseye!' : 'Bull!'); }, after);
       if (ev.t === 'bust') setTimeout(() => { sfx.play('groan', { at: center, ref: 3 }); this.playEmote(ev.id, 'facepalm'); }, after);
-      if (ev.t === 'win') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3, big: true }); this.playEmote(ev.id, 'dance'); }, after);
+      if (ev.t === 'win') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3, big: true }); (ev.ids || [ev.id]).forEach((id) => this.playEmote(id, 'dance')); }, after);
       if (ev.t === 'pull') {
         setTimeout(() => {
           this.darts.pullOut();
@@ -1288,6 +1498,10 @@ export class World {
         if (ev.id === this.localId && this.stance) this.stepBackAt = performance.now() + after + 900;
       }
       if ((ev.t === 'start' || ev.t === 'closed') && this.darts.stuck.length) this.darts.pullOut();
+      // 21 head-to-head: a coin flip decides who throws first.
+      if (ev.t === 'coin') this.darts.flipCoin(ev.heads, () => { if (this.onActBubble) this.onActBubble(ev.id, '🪙 throws first', 'info'); });
+      if (ev.t === 'tiebreak') setTimeout(() => ev.ids.forEach((id) => { if (this.onActBubble) this.onActBubble(id, 'Tiebreak!', 'info'); }), after);
+      if (ev.t === 'full21') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3 }); this.playEmote(ev.id, 'cheer'); }, after);
     });
     // Your turn: step up to the line (if you're near it). Not your turn any more: step back.
     const mine = Boolean(g && g.state === 'playing' && g.turn === this.localId);
@@ -1486,6 +1700,8 @@ export class World {
   syncMonopoly(state, fresh, animate) {
     if (state) state.players.forEach((gp) => { const e = this.players.get(gp.id); if (e) e.avatar.setTagColor(gp.color); });
     const end = this.monopoly.sync(state, fresh, animate, (id) => this.avatarOf(id));
+    this.tagMoney.monopoly = new Map(state ? state.players.filter((gp) => !gp.bankrupt).map((gp) => [gp.id, gp.cash]) : []);
+    this.applyTagMoney();
     const seat = this.mySeat();
     if (animate && this.autoCam && seat && seat.table === 'monopoly' && fresh.some((e) => e.t === 'dice')) {
       if (!this.isOverview(performance.now())) sfx.play('swoosh');
@@ -1513,6 +1729,8 @@ export class World {
 
   syncPoker(state, fresh) {
     this.poker.sync(state, this.localId, fresh);
+    this.tagMoney.poker = new Map(state.seats.filter(Boolean).map((s) => [s.id, s.chips]));
+    this.applyTagMoney();
     const center = { x: this.poker.center.x, y: TABLE_Y, z: this.poker.center.z };
     const seatOf = (id) => state.seats.find((s) => s && s.id === id);
     fresh.forEach((ev) => {
@@ -1534,6 +1752,8 @@ export class World {
           const n = s.name;
           const text = { Check: `${n} checks`, Call: `${n} calls`, Raise: `${n} raises to ${ev.bet}`, Bet: `${n} bets ${ev.bet}`, 'All-in': `${n} is all in!`, Fold: `${n} folds` }[ev.action];
           this.speakLine(s.id, LINE_OF[ev.action], text, ev.action === 'All-in' ? pickLine(LINES.allIn) : null);
+          const amount = ['Raise', 'Bet', 'Call', 'All-in'].includes(ev.action) && ev.bet ? ` ${ev.bet}` : '';
+          if (this.onActBubble) this.onActBubble(s.id, `${ev.action}${amount}`, ev.action === 'Fold' ? 'fold' : '');
         }
       }
       if (ev.t === 'win') {
@@ -1541,6 +1761,7 @@ export class World {
         ev.winners.forEach((w, i) => {
           const s = seatOf(w.id);
           if (s) setTimeout(() => this.speakLine(w.id, 'win', i === 0 ? `${s.name} wins ${w.amount}` : null, pickLine(LINES.winPot)), 400 + i * 900);
+          if (this.onActBubble) setTimeout(() => this.onActBubble(w.id, `🏆 ${w.hand ? `${w.hand} · ` : ''}+${w.amount}`, 'win'), 500 + i * 300);
           this.playEmote(w.id, ev.showdown ? 'cheer' : 'clap');
         });
       }
@@ -1554,7 +1775,8 @@ export class World {
     const T = this.room.setTheme(name);
     this.monopoly.setFelt(T.felt.monopoly);
     this.poker.setFelt(T.felt.poker);
-    this.captureSurroundings();
+    this.atmo.setTint(T.spot[0]);
+    this.applyReflections(true);
   }
 
   /** True while the dice or a token are still showing the last roll. */
@@ -1563,6 +1785,185 @@ export class World {
   toggleTableView(force) {
     this.tableView = typeof force === 'boolean' ? force : !this.tableView;
     return this.tableView;
+  }
+
+
+  // ---------------- keeping the table in view ----------------
+  /** Your Okey hands come up at one side for a moment (draw, place, throw, drink, smoke). */
+  okeyHandGesture(side = 1) {
+    const seat = this.mySeat();
+    if (!seat || seat.table !== 'okey') return;
+    this.okeyGesture = { t0: performance.now(), side };
+  }
+
+  updateOkeyHands(now) {
+    const seat = this.mySeat();
+    const on = seat && seat.table === 'okey' && !this.isOverview(now) && !(this.touchMode && this.touchMode()); // phones: your rack is there
+    const g = this.okeyGesture;
+    const dur = 420;
+    const u = g ? (now - g.t0) / dur : 1;
+    if (g && u >= 1) this.okeyGesture = null;
+    const cam = this.camera;
+    const skin = (this.mine() && this.mine().avatar.cfg.skin) || '#e8b08f';
+    this.okeyHands.forEach((h, i) => {
+      // Up and down again in ~0.4 s; only the gesturing hand comes up, at the screen edge.
+      const lift = on && g && g.side === i ? Math.sin(Math.min(1, u) * Math.PI) : 0;
+      h.visible = Boolean(on && lift > 0.01);
+      if (!h.visible) return;
+      if (!h.parent) this.scene.add(h);
+      h.userData.skin.color.set(skin);
+      const sx = i === 0 ? -1 : 1;
+      const rest = new THREE.Vector3(sx * 0.34, -0.4, -0.45);
+      const up = new THREE.Vector3(sx * 0.31, -0.19, -0.45);
+      h.position.copy(rest.lerp(up, lift).applyQuaternion(cam.quaternion)).add(cam.position);
+      h.quaternion.copy(cam.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.5, -sx * 0.35, sx * (0.25 + lift * 0.3))));
+      h.userData.middle.rotation.x = 1.1 - lift * 0.5; // a little grab
+    });
+  }
+
+  /**
+   * Points of the table that must stay visible from your seat, in world space. `grid`: in the Okey
+   * top-down view, also points all over the table top (nothing may lean over any of it).
+   */
+  keepVisible(seat, grid = true) {
+    const pts = [];
+    if (seat.table === 'okey') {
+      const o = this.okey;
+      const k = seat.seat;
+      const rack = o.rackWorld(k);
+      const right = o.right(k);
+      [-0.36, 0, 0.36].forEach((a) => pts.push(rack.clone().addScaledVector(right, a)));
+      pts.push(o.pileWorld());
+      const r = o.state && o.state.round;
+      const ind = r && o.tiles.get(r.indicator);
+      if (ind) pts.push(ind.getWorldPosition(new THREE.Vector3()));
+      pts.push(o.root.localToWorld(o.discardSpot(k)));
+      const left = this.okeyLeftSeat();
+      if (left >= 0 && left !== k) pts.push(o.root.localToWorld(o.discardSpot(left)));
+      if (grid && this.isOverview(performance.now())) {
+        // Top-down: the table top stays clear of drinks and smoke too (heads: see updateFades).
+        for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) pts.push(o.root.localToWorld(new THREE.Vector3(i * 0.31, 0.8, j * 0.31)));
+      }
+    } else if (seat.table === 'poker') {
+      pts.push(this.poker.cardsWorld(seat.seat), new THREE.Vector3(TABLES.poker.x, TABLE_Y + 0.05, TABLES.poker.z));
+    } else if (seat.table === 'monopoly') {
+      const c = new THREE.Vector3(TABLES.monopoly.x, MONO_TOP + 0.05, TABLES.monopoly.z);
+      pts.push(c, c.clone().add(new THREE.Vector3(0.8, 0, 0)), c.clone().add(new THREE.Vector3(-0.8, 0, 0)), c.clone().add(new THREE.Vector3(0, 0, 0.8)), c.clone().add(new THREE.Vector3(0, 0, -0.8)));
+    }
+    return pts;
+  }
+
+  /**
+   * Seated: anything between your eyes and the important parts of the table (another player's
+   * head, nose, hood or arms, a drink, smoke) fades to 25% while it's in the way, then back.
+   * A few rays every other frame; only on your screen.
+   */
+  updateFades(dt) {
+    const seat = this.mySeat();
+    const hits = new Set();
+    // Every 3rd frame is plenty for a fade that takes a few frames anyway.
+    if (seat && (this.fadeFrame++ % 3) === 0) {
+      const owners = [];
+      this.players.forEach((e, id) => {
+        if (id === this.localId || !e.avatar.group.visible) return;
+        if (e.avatar.group.position.distanceToSquared(this.camera.position) > 16) return;
+        e.avatar.group.userData.avatar = true;
+        owners.push(e.avatar.group);
+        if (e.drink && e.drink.view && e.drink.view.group) owners.push(e.drink.view.group);
+      });
+      const mine = this.mine();
+      if (mine && mine.drink && mine.drink.view && mine.drink.view.group) owners.push(mine.drink.view.group);
+      const eye = this.camera.position;
+      // Cheap first test: only rays that pass through an owner's bounding sphere look closer.
+      const boxes = owners.map((o) => new THREE.Box3().setFromObject(o));
+      const spheres = boxes.map((b) => b.getBoundingSphere(new THREE.Sphere()));
+      if (seat.table === 'okey' && this.isOverview(performance.now())) {
+        // Looking straight down, a neighbour's head, nose or hood over any part of the table is in
+        // the way: compare their outline on screen with the table's.
+        const rect = (pts) => { const r = { x0: 1, y0: 1, x1: -1, y1: -1 }; pts.forEach((p) => { const v = p.clone().project(this.camera); r.x0 = Math.min(r.x0, v.x); r.x1 = Math.max(r.x1, v.x); r.y0 = Math.min(r.y0, v.y); r.y1 = Math.max(r.y1, v.y); }); return r; };
+        const o = this.okey;
+        const table = rect([[-0.6, -0.6], [0.6, -0.6], [0.6, 0.6], [-0.6, 0.6]].map(([x, z]) => o.root.localToWorld(new THREE.Vector3(x, 0.8, z))));
+        owners.forEach((ow, i) => {
+          if (!this.players.has(ow.userData.playerId) && !ow.userData.avatar) return;
+          const b = boxes[i];
+          const r = rect([0, 1, 2, 3, 4, 5, 6, 7].map((k) => new THREE.Vector3(k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z)));
+          if (r.x1 > table.x0 + 0.02 && r.x0 < table.x1 - 0.02 && r.y1 > table.y0 + 0.02 && r.y0 < table.y1 - 0.02) hits.add(ow);
+        });
+      }
+      this.raycaster.camera = this.camera;
+      if (this.lite) this.raycaster.layers.enable(PARTS_LAYER); // phones: test the simple body parts
+      this.keepVisible(seat).forEach((pt) => {
+        const dir = pt.clone().sub(eye);
+        const far = dir.length() - 0.04;
+        if (far <= 0) return;
+        this.raycaster.set(eye, dir.normalize());
+        this.raycaster.far = far;
+        const ray = this.raycaster.ray;
+        owners.forEach((o, i) => {
+          if (hits.has(o) || !ray.intersectsSphere(spheres[i])) return;
+          if (this.raycaster.intersectObject(o, true).length) hits.add(o);
+        });
+      });
+      this.raycaster.far = Infinity;
+      this.raycaster.layers.set(0);
+      this.fadeHits = hits;
+    }
+    const want = this.fadeHits || new Set();
+    if (!seat) this.fadeHits = null;
+    this.fadeSmoke(seat);
+    want.forEach((o) => { if (!this.fades.has(o)) this.fades.set(o, { k: 1, mats: null }); });
+    this.fades.forEach((f, o) => {
+      const target = seat && want.has(o) ? FADE_TO : 1;
+      f.k += (target - f.k) * Math.min(1, dt * 8);
+      if (Math.abs(f.k - target) < 0.01) f.k = target;
+      if (!f.mats) {
+        // Swap in see-through copies of the materials (the originals may be shared).
+        f.mats = [];
+        o.traverse((m) => {
+          if (!m.isMesh || m.layers.isEnabled(PARTS_LAYER)) return; // (phones: the parts aren't drawn themselves)
+          const orig = m.material;
+          const faded = [].concat(orig).map((x) => { const c = cloneLook(x); c.transparent = true; c.depthWrite = false; return c; });
+          f.mats.push([m, orig, Array.isArray(orig) ? faded : faded[0]]);
+          m.material = Array.isArray(orig) ? faded : faded[0];
+        });
+      }
+      f.mats.forEach(([, orig, faded]) => [].concat(faded).forEach((x, i) => { x.opacity = [].concat(orig)[i].opacity * f.k; }));
+      if (f.k === 1) {
+        f.mats.forEach(([m, orig, faded]) => { m.material = orig; [].concat(faded).forEach((x) => x.dispose()); });
+        this.fades.delete(o);
+      }
+    });
+  }
+
+  /**
+   * Smoke puffs come and go every frame, so they're checked every frame: a puff over a spot that
+   * must stay visible (or, looking down at the Okey table, over the table) is drawn at 25%.
+   */
+  fadeSmoke(seat) {
+    const list = this.smoke.list;
+    if (!seat || !list.length) return;
+    const cam = this.camera;
+    const pts = this.keepVisible(seat, false).map((p) => ({ v: p.clone().project(cam), d: p.distanceTo(cam.position) }));
+    let rect = null;
+    if (seat.table === 'okey' && this.isOverview(performance.now())) {
+      rect = { x0: 1, y0: 1, x1: -1, y1: -1 };
+      [[-0.68, -0.68], [0.68, -0.68], [0.68, 0.68], [-0.68, 0.68]].forEach(([x, z]) => {
+        const v = this.okey.root.localToWorld(new THREE.Vector3(x, 0.8, z)).project(cam);
+        rect.x0 = Math.min(rect.x0, v.x); rect.x1 = Math.max(rect.x1, v.x); rect.y0 = Math.min(rect.y0, v.y); rect.y1 = Math.max(rect.y1, v.y);
+      });
+    }
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+    list.forEach((p) => {
+      const pos = p.s.position;
+      const d = pos.distanceTo(cam.position);
+      const v = pos.clone().project(cam);
+      if (v.z > 1) { p.faded = false; return; }
+      const r = (p.s.scale.x / 2) / (d * tanHalf); // its radius on screen (NDC, vertical)
+      const over = (rect && v.x > rect.x0 - r && v.x < rect.x1 + r && v.y > rect.y0 - r && v.y < rect.y1 + r)
+        || pts.some((q) => q.d > d && Math.abs(q.v.x - v.x) < r / cam.aspect * 1.2 + 0.02 && Math.abs(q.v.y - v.y) < r * 1.2 + 0.02);
+      p.faded = over;
+      if (over) p.s.material.opacity *= FADE_TO;
+    });
   }
 
   // ---------------- loop ----------------
@@ -1581,23 +1982,36 @@ export class World {
         });
       });
       this.ready = true;
-      this.captureSurroundings();
+      this.applyReflections();
     };
     // Shaders depend on where they draw to: compile them for the HDR target the frames use.
     if (this.post.level.post) r.setRenderTarget(this.post.sceneRT);
     try {
       // On the driver's own threads where possible. Nothing is drawn until they're done (or 15 s have passed).
-      if (r.compileAsync && r.extensions.has('KHR_parallel_shader_compile')) { r.compileAsync(this.scene, this.camera).then(done, done); setTimeout(done, 15000); }
-      else { r.compile(this.scene, this.camera); done(); }
+      const waiting = r.compile(this.scene, this.camera);
+      if (r.extensions.has('KHR_parallel_shader_compile')) {
+        // (Not compileAsync: it breaks when something it waits for is removed meanwhile, like a character
+        // being rebuilt with simpler shapes.)
+        const giveUp = performance.now() + 15000;
+        const check = () => {
+          waiting.forEach((m) => { const p = r.properties.get(m).currentProgram; if (!p || p.isReady()) waiting.delete(m); });
+          if (!waiting.size || performance.now() > giveUp) done(); else setTimeout(check, 10);
+        };
+        setTimeout(check, 10);
+      } else done();
     } catch { done(); }
     r.setRenderTarget(null);
   }
 
   start() {
     this.warmUp();
+    this.stats = new FrameStats();
     let last = performance.now();
     const loop = () => {
       requestAnimationFrame(loop);
+      // Tests with several players in one machine pause the pages they aren't looking at.
+      if (this.paused) { this.clock.getDelta(); return; }
+      this.frameNo = (this.frameNo || 0) + 1;
       const t0 = performance.now();
       // Phones: a steady 30 (or 60) frames; less when saving battery and nobody touches the screen.
       let cap = this.mobile && this.quality.checked !== undefined ? frameCap() : 0;
@@ -1606,24 +2020,30 @@ export class World {
         if (t0 < this.nextFrame - 2) return;
         this.nextFrame = Math.max((this.nextFrame || t0) + 1000 / cap, t0); // even pacing on any screen (60, 90, 120 Hz)
       }
-      const dt = Math.min(0.1, this.clock.getDelta());
-      this.update(dt);
+      // Animation never takes a long step; walking gets the real time (in sub-steps), so a slow
+      // device shows fewer frames but you still cross the room at the same speed.
+      const real = Math.min(0.25, this.clock.getDelta());
+      this.update(Math.min(this.mobile ? 0.1 : 0.05, real), real);
       if (this.renderer.shadowMap.enabled && this.quality.shadowFrame()) this.renderer.shadowMap.needsUpdate = true;
+      this.renderer.info.reset();
       this.renderFrame();
-      this.quality.sample(t0 - last);
+      this.stats.frame(t0 - last, this.renderer.info);
+      if (this.ready) this.quality.sample(t0 - last); // frames while the shaders compile say nothing
       last = t0;
     };
     loop();
   }
 
-  update(dt) {
+  update(dt, real = dt) {
     const now = performance.now();
     const t = this.clock.elapsedTime;
-    this.updateLocal(dt);
+    const steps = Math.max(1, Math.ceil(real / 0.05 - 1e-6));
+    for (let i = 0; i < steps; i++) this.updateLocal(real / steps);
     this.updateRemotes(dt);
     this.updateAvatars(dt);
     this.room.update(dt, t);
-    this.monopoly.update(now);
+    this.atmo.update(t);
+    this.monopoly.update(now, dt, this.camera);
     this.poker.update(now, dt);
     this.updateBartender(dt);
     this.updateCamera(dt, now);
@@ -1633,6 +2053,9 @@ export class World {
     this.updateSmoking(dt, now);
     this.updateButts(dt, now);
     this.chalk.update(now);
+    this.updateOkeyHands(now);
+    this.updateFades(dt);
+    this.fan.update(dt, this.mouseOverCanvas && !this.locked() ? this.mouse : null);
     this.updatePrompt();
     this.updateHover();
     this.updateLite(now);
@@ -1640,8 +2063,10 @@ export class World {
   }
 
   /**
-   * Characters you can see animate every frame; ones behind you or far away every 4th frame
-   * (with the time they missed), which keeps big lobbies smooth.
+   * Characters: level of detail by distance (full within 6 m, simpler to 15 m, simplest beyond;
+   * one rebuild a frame at most, with a little slack so nobody flickers between two levels), and
+   * animation at full rate nearby, every other frame past 8 m, not at all off screen.
+   * Settings → character detail "low" moves everyone one level down.
    */
   updateAvatars(dt) {
     const cam = this.camera;
@@ -1649,12 +2074,6 @@ export class World {
     this.projScreen.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreen);
     this.avFrame = (this.avFrame || 0) + 1;
-    const step = (av, k) => {
-      av.skipDt = (av.skipDt || 0) + dt;
-      if (k && this.avFrame % 4 !== k % 4) return;
-      av.update(Math.min(0.12, av.skipDt));
-      av.skipDt = 0;
-    };
     if (this.lite) {
       if (this.avFrame % 10 === 1 || !this.avEvery) this.avEvery = tuneAvatars(this.players, this.localId, cam);
       let i = 0;
@@ -1671,14 +2090,35 @@ export class World {
       });
       return;
     }
-    let k = 0;
+    const lowDetail = this.gfx && this.gfx.characters === 'low';
+    let rebuilt = false;
     this.players.forEach((e, id) => {
       const av = e.avatar;
-      k++;
-      if (id === this.localId || av.action) { step(av, 0); return; }
+      av.skipDt = (av.skipDt || 0) + dt;
       this.avSphere.center.copy(av.group.position).setY(av.group.position.y + 1);
-      const near = this.avSphere.center.distanceToSquared(cam.position) < 196;
-      step(av, near && this.frustum.intersectsSphere(this.avSphere) ? 0 : k);
+      const d = Math.sqrt(this.avSphere.center.distanceToSquared(cam.position));
+      const seen = this.frustum.intersectsSphere(this.avSphere);
+      if (id !== this.localId && !rebuilt) {
+        const cur = av.lod || 0;
+        const near = lowDetail ? 3 : 6;
+        const far = lowDetail ? 9 : 15;
+        // Half a metre of slack each way, so standing on a boundary doesn't flip back and forth.
+        let want = cur;
+        if (cur === 0 && d > near + 0.5) want = d > far + 0.5 ? 2 : 1;
+        else if (cur === 1 && d < near - 0.5) want = 0;
+        else if (cur === 1 && d > far + 0.5) want = 2;
+        else if (cur === 2 && d < far - 0.5) want = d < near - 0.5 ? 0 : 1;
+        if (lowDetail) want = Math.max(1, want);
+        if (want !== cur && av.setLod(want)) { rebuilt = true; this.renderer.shadowMap.needsUpdate = true; }
+      }
+      let run = true;
+      if (id !== this.localId && !av.action) {
+        if (!seen) run = false;                          // off screen: frozen
+        else if (d > 8) run = (this.avFrame + e.avatar.group.id) % 2 === 0; // far: half rate
+      }
+      if (!run) { av.skipDt = Math.min(av.skipDt, 0.25); return; }
+      av.update(Math.min(0.12, av.skipDt));
+      av.skipDt = 0;
     });
   }
 
@@ -1749,6 +2189,12 @@ export class World {
       }
     } else if (seat) {
       const s = this.seatPose(seat.table, seat.seat);
+      if (seat.table === 'okey' && !this.dragging && !this.locked() && !this.looking) {
+        // Let go of the right mouse button: the view eases back to the seat view.
+        const k = Math.min(1, dt * 5);
+        me.yaw += wrap(s.yaw - me.yaw) * k;
+        me.pitch += (OKEY_PITCH - me.pitch) * k;
+      }
       me.x = s.x; me.z = s.z; me.y = 0; me.speed = 0;
       av.group.position.set(s.x, 0, s.z);
       av.group.rotation.y = s.yaw;
@@ -1760,8 +2206,12 @@ export class World {
     }
     const overview = this.isOverview(performance.now());
     // First person: hide your own head (and everything while walking).
-    av.group.visible = overview || Boolean(seat);
-    av.j.neck.visible = overview;
+    // At the Okey seat view the camera sits over your rack, so your own body is left out entirely.
+    av.group.visible = overview || (Boolean(seat) && seat.table !== 'okey');
+    av.j.neck.visible = overview && !seat;
+    const okeyArms = !(seat && seat.table === 'okey');
+    av.j.shL.visible = okeyArms;
+    av.j.shR.visible = okeyArms;
     if (av.tag) av.tag.visible = overview;
 
     const now = performance.now();
@@ -1777,12 +2227,6 @@ export class World {
         this.onLocalMove(t);
       }
     }
-  }
-
-  /** Can a person stand here? */
-  canStand(x, z) {
-    if (Math.abs(x) > ROOM.halfX - RADIUS || Math.abs(z) > ROOM.halfZ - RADIUS) return false;
-    return !this.colliders.some((c) => x > c.minX - RADIUS && x < c.maxX + RADIUS && z > c.minZ - RADIUS && z < c.maxZ + RADIUS);
   }
 
   // ---------------- tap to walk ----------------
@@ -1911,9 +2355,41 @@ export class World {
   }
   jump() { if (this.me.grounded && !this.mySeat() && !this.stance) { this.me.vy = 4.6; this.me.grounded = false; } }
 
+  /** Can a player stand here without touching a wall or furniture? */
+  canStand(x, z) { return this.overlap(x, z) === 0; }
+
+  /** How deep a player at (x, z) is stuck in walls and furniture (0 = free). */
+  overlap(x, z) {
+    let d = Math.max(0, Math.abs(x) - (ROOM.halfX - RADIUS)) + Math.max(0, Math.abs(z) - (ROOM.halfZ - RADIUS));
+    this.colliders.forEach((c) => {
+      const pen = Math.min(x - (c.minX - RADIUS), c.maxX + RADIUS - x, z - (c.minZ - RADIUS), c.maxZ + RADIUS - z);
+      if (pen > 0) d += pen;
+    });
+    return d;
+  }
+
+  /** Where you appear when you walk in: open floor in front of the lounge, never inside the couch or a table. */
+  spawnPoint() {
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const p = { x: Math.cos(a) * SPAWN.rx, z: SPAWN.z + Math.sin(a) * SPAWN.rz };
+      if (this.canStand(p.x, p.z)) return p;
+    }
+    // Crowded or the furniture moved: search outward from the middle of the room for any free spot.
+    for (let r = 0; r < 10; r += 0.25) {
+      for (let k = 0; k < 16; k++) {
+        const p = { x: Math.cos((k / 16) * Math.PI * 2) * r, z: SPAWN.z + Math.sin((k / 16) * Math.PI * 2) * r };
+        if (this.canStand(p.x, p.z)) return p;
+      }
+    }
+    return { x: 0, z: SPAWN.z };
+  }
+
   moveWithCollision(dx, dz) {
     const me = this.me;
-    const ok = (nx, nz) => this.canStand(nx, nz);
+    // A step is fine if it lands on free floor, or (if you are already caught in something) gets you less stuck,
+    // so a bad spawn or standing up into a chair never freezes you in place.
+    const ok = (nx, nz) => this.canStand(nx, nz) || this.overlap(nx, nz) < this.overlap(me.x, me.z);
     if (ok(me.x + dx, me.z)) me.x += dx;
     if (ok(me.x, me.z + dz)) me.z += dz;
   }
@@ -1966,7 +2442,12 @@ export class World {
       ({ pos, quat } = seat.table === 'monopoly' ? this.monopoly.boardCamera(s.yaw) : this.tables[seat.table].tableCamera(s.yaw));
     } else {
       const e = this.mine();
-      if (seat && e) {
+      if (seat && seat.table === 'okey') {
+        // Above and a little behind your seat: the whole rack at the bottom of the screen, the
+        // pile, the indicator and both neighbours' discards above it.
+        const s = this.seatPose('okey', seat.seat);
+        pos = new THREE.Vector3(s.x + Math.sin(s.yaw) * OKEY_EYE.back, OKEY_EYE.up, s.z + Math.cos(s.yaw) * OKEY_EYE.back);
+      } else if (seat && e) {
         pos = e.avatar.headWorld(new THREE.Vector3()).add(new THREE.Vector3(-Math.sin(me.yaw), 0.02, -Math.cos(me.yaw)).multiplyScalar(0.12));
       } else {
         const bob = Math.sin(performance.now() * 0.011) * 0.025 * Math.min(1, me.speed / 3);
@@ -2015,23 +2496,27 @@ export class World {
     });
     this.nearSeat = best;
     this.nearBar = !best && this.inBarZone(me.x, me.z);
-    if (best) { this.setPrompt(`Press <kbd>E</kbd> to sit at the ${TABLE_NAMES[best.table]} table`); return; }
+    const C = this.compactPrompts;
+    if (best) { this.setPrompt(C ? `<kbd>E</kbd> – Sit <span class="ph">${TABLE_NAMES[best.table]}</span>` : `Press <kbd>E</kbd> to sit at the ${TABLE_NAMES[best.table]} table`); return; }
     this.nearMachine = false;
     this.nearOche = !this.stance && nearOche(me.x, me.z, 2.2);
     if (this.stance) {
-      this.setPrompt(this.myDartsTurn() ? '🎯 Hold <kbd>left mouse</kbd> to wind up, release to throw · hold <kbd>right mouse</kbd> to steady · <kbd>WASD</kbd> steps back' : '🎯 Waiting… <kbd>WASD</kbd> steps back from the line');
+      if (C) this.setPrompt(this.myDartsTurn() ? '<kbd>LMB</kbd> hold – Throw · <kbd>RMB</kbd> – Steady' : '<span class="ph">Waiting…</span> <kbd>WASD</kbd> – Step back');
+      else this.setPrompt(this.myDartsTurn() ? '🎯 Hold <kbd>left mouse</kbd> to wind up, release to throw · hold <kbd>right mouse</kbd> to steady · <kbd>WASD</kbd> steps back' : '🎯 Waiting… <kbd>WASD</kbd> steps back from the line');
       return;
     }
     if (this.nearOche) {
       const g = this.dartsState && this.dartsState.game;
-      this.setPrompt(g && g.state === 'playing' && g.turn === this.localId ? '🎯 Your throw! Press <kbd>E</kbd> to step up to the line' : '🎯 Press <kbd>E</kbd> to play darts');
+      if (C) this.setPrompt(g && g.state === 'playing' && g.turn === this.localId ? '<kbd>E</kbd> – Throw <span class="ph">your turn</span>' : '<kbd>E</kbd> – Darts');
+      else this.setPrompt(g && g.state === 'playing' && g.turn === this.localId ? '🎯 Your throw! Press <kbd>E</kbd> to step up to the line' : '🎯 Press <kbd>E</kbd> to play darts');
       return;
     }
     this.nearMachine = this.inZone(this.machine.zone, me.x, me.z);
-    if (this.nearMachine) { this.setPrompt('🚬 Press <kbd>E</kbd> to buy cigarettes'); return; }
+    if (this.nearMachine) { this.setPrompt(C ? '<kbd>E</kbd> – Cigarettes' : '🚬 Press <kbd>E</kbd> to buy cigarettes'); return; }
     if (this.nearBar) {
       const d = this.mine() && this.mine().drink;
-      this.setPrompt(d ? `🍹 <kbd>G</kbd> sip your ${DRINKS[d.type].name.toLowerCase()} · <kbd>X</kbd> put it down on the bar` : '🍸 Press <kbd>E</kbd> for a drink');
+      if (C) this.setPrompt(d ? '<kbd>G</kbd> – Sip · <kbd>X</kbd> – Put down' : '<kbd>E</kbd> – Drink');
+      else this.setPrompt(d ? `🍹 <kbd>G</kbd> sip your ${DRINKS[d.type].name.toLowerCase()} · <kbd>X</kbd> put it down on the bar` : '🍸 Press <kbd>E</kbd> for a drink');
       return;
     }
     this.setPrompt(null);
@@ -2046,7 +2531,7 @@ export class World {
   updateHover() {
     if (this.touchMode && this.touchMode()) return; // fingers: touch.js shows the card on a long press
     const seat = this.mySeat();
-    if (!seat || seat.table !== 'monopoly' || this.locked() || this.dragging || !this.mouseOverCanvas) {
+    if (!seat || seat.table !== 'monopoly' || this.locked() || this.dragging || !this.mouseOverCanvas || this.fan.open) {
       this.monopoly.highlight.visible = false;
       this.onHover(-1);
       return;

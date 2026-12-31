@@ -93,16 +93,48 @@ function botStep(g, rng) {
 let seed = 1;
 const rng = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
-let finished = 0;
-const GAMES = 400;
-for (let n = 0; n < GAMES; n++) {
-  const count = 2 + (n % 7);
-  const g = new Game(Array.from({ length: count }, (_, i) => ({ id: `p${i}`, name: `P${i}`, seat: i })), { rng, now });
-  let steps = 0;
-  while (steps < 6000 && botStep(g, rng)) {
-    invariants(g);
-    steps++;
-  }
-  if (g.phase === 'over') finished++;
+const BOARDS = require('../server/game/boards');
+
+/** A random but valid custom board: other names, prices, rents, taxes, GO salary, card amounts. */
+function randomBoard(r) {
+  const b = BOARDS.blank();
+  const int = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1));
+  b.name = 'Random board'; b.currency = 'Lek'; b.goSalary = int(50, 500);
+  BOARDS.STREET_GROUPS.forEach((g) => { b.groups[g].houseCost = int(10, 400); });
+  BOARDS.STREETS.forEach((i, k) => {
+    const s = b.spaces[i];
+    s.name = `Rr. ${k + 1} ${['Dardania', 'Iliria', 'Tirana', 'Prishtina'][k % 4]}`;
+    s.price = int(20, 900);
+    let rent = int(1, 60);
+    s.rent = [0, 1, 2, 3, 4, 5].map(() => (rent += int(1, 500)));
+  });
+  BOARDS.TAXES.forEach((i) => { b.spaces[i].amount = int(0, 400); });
+  b.stationRent = [int(5, 40)]; for (let k = 1; k < 4; k++) b.stationRent.push(b.stationRent[k - 1] + int(1, 120));
+  b.utilityMult = [int(1, 6)]; b.utilityMult.push(b.utilityMult[0] + int(1, 8));
+  ['chance', 'chest'].forEach((d) => b[d].forEach((c) => { if (c.amount !== undefined) c.amount = int(0, 300); if (c.house !== undefined) { c.house = int(0, 80); c.hotel = int(0, 200); } }));
+  const { board, errors } = BOARDS.check(b);
+  assert.deepStrictEqual(errors, [], 'the random board is valid');
+  return BOARDS.compile(board);
 }
+
+function play(games, board) {
+  let done = 0;
+  for (let n = 0; n < games; n++) {
+    const count = 2 + (n % 7);
+    const g = new Game(Array.from({ length: count }, (_, i) => ({ id: `p${i}`, name: `P${i}`, seat: i })), { rng, now, board });
+    let steps = 0;
+    while (steps < 6000 && botStep(g, rng)) {
+      invariants(g);
+      steps++;
+    }
+    if (g.phase === 'over') done++;
+  }
+  return done;
+}
+
+const GAMES = 400;
+const finished = play(GAMES, undefined); // the built-in MITROPOLY board
 console.log(`OK: ${GAMES} games, ${finished} finished with a winner, invariants held.`);
+const classic = play(120, BOARDS.compile(BOARDS.classic()));
+const custom = [0, 1, 2].reduce((n) => n + play(40, randomBoard(rng)), 0);
+console.log(`OK: the same on the Classic board (120 games, ${classic} won) and on 3 random custom boards (120 games, ${custom} won).`);
