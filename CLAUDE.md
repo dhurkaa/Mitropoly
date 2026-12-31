@@ -18,9 +18,9 @@ MITROPOLY, and localStorage keys / the `mitropoly-player:` key-hash salt are unc
 ```
 npm ci                 # install (lockfile)
 npm start              # http://localhost:3000   (npm run dev = restart on change)
-npm test               # 14 node suites: rules, bot games (3 boards), poker, persistence, okey, darts, quality, security, boards…
+npm test               # 14 node suites: rules, bot games (3 boards), poker, persistence, okey, darts, security, boards, characters…
 npm run test:phone     # the game by touch on an emulated phone and iPad; ANGLE=d3d11 uses the graphics card
-npm run test:browser   # 7 headless-Chrome suites incl. Okey view and the 16-player benchmark (slow: software GL)
+npm run test:browser   # 8 headless-Chrome suites incl. characters, Okey view and the 16-player benchmark (slow: software GL)
 ```
 Env: see `.env.example`. With no `DATABASE_URL` wallets are saved in `data/players.json`.
 `npm ci` may report Prisma's install scripts as blocked (npm 12 `allowScripts`); the JSON store
@@ -38,6 +38,8 @@ works without Prisma. For PostgreSQL run `npx prisma generate` once.
   `atmosphere.js` captured reflections / contact shadows / dust. `postfx.js` the frame pipeline (floor
   mirror, ambient occlusion, light in the air, bloom, ACES, vignette). `perf.js` quality levels and
   static-mesh merging. `geo.js` high-poly shapes, `materials.js` surface detail. `avatar.js` procedural rig. One file per table and per HUD.
+- `server/characters/` picture → 3D character (job queue, picture check, paid 3D service, clean-up, test);
+  `public/js/rigPose.js` puts the caricature's animation on its skeleton, `modelBody.js` loads it, `fpArms.js` its arms.
 - No build step, no framework, no image or model assets: everything is procedural
   (canvas textures, Three.js geometry, WebAudio synthesis). Three.js r170 from `node_modules`.
 
@@ -58,6 +60,8 @@ works without Prisma. For PostgreSQL run `npx prisma generate` once.
 - Never use `transmission` materials: three.js then renders the whole scene twice per frame.
 - Characters: `mergeRig` merges each animated joint's static parts; mark anything moved at runtime
   `userData.dynamic` or make it a joint, or it gets baked in.
+- A new animation or seat: add it to `SCENES` in `server/characters/check.mjs`, so generated characters are tested with it.
+- Never call the real image-to-3D service from a test: it costs money. `IMG3D_PROVIDER=mock` with the test hooks.
 - Browser tests: `test/browserKit.mjs`; pause pages you aren't checking (`__app.world.paused`) and
   wait in frames, not seconds (four software-rendered pages are slow).
 - Comments explain why, in plain words. Match the existing voice.

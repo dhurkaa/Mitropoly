@@ -30,6 +30,12 @@ pipeline, high-poly shapes and surface detail on the desktop. The browser suites
 2026-12-09 pass now (with ANGLE=d3d11): the tests clicked without moving the mouse, checked the wrong screen for an update, or timed out while drawing in software.
 Not done: a check on real phones, the 30-minute session.
 
+## 2026-12-31: characters from a picture
+Upload a picture, play as that character: see README and ARCHITECTURE. Tested with generated sample bodies and
+four freely available models, and a pretend 3D service.
+Not done: a real run with Meshy or Tripo (needs the owner's key and costs money), so the look of real results
+and their API answers are unproven; real phones; the PostgreSQL tables.
+
 ## Verified (how)
 - `npm test`: 11 suites green, including new `test/quality.mjs` and `test/security.js`.
   `test/security.js` was checked to fail with the in-lobby guard removed.

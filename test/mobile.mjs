@@ -2,7 +2,7 @@
  * The whole game with touch only, on emulated phones and an iPad, with a desktop player in the same
  * lobby. Every group is independent (its own server and browser), so they can run side by side:
  *
- *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet
+ *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | character
  *
  * Without a group, all of them run, two at a time. SHOTS=<folder> saves screenshots.
  */
@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { start, sleep } from './phone.mjs';
 
-const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet'];
+const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'character'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -477,6 +477,36 @@ await T.run(async () => {
   }
 
   // ======================================================================
+  if (group === 'character') {
+    // A character from a picture, made and worn on a phone.
+    const { samplePicture } = await import('./sampleRigs.mjs');
+    const picture = `data:image/png;base64,${Buffer.from(await samplePicture({})).toString('base64')}`;
+    const A = await T.page('Ana', 'android', { upright: true });
+    await A.setName('Ana');
+    await A(`document.querySelector('.cz-tab[data-tab=picture]').scrollIntoView({ inline: 'center' })`); await sleep(200);
+    await A.tap('.cz-tab[data-tab=picture]');
+    await A.until(shown('.pc-slots'), 8000);
+    await A(`(async () => { const b = await (await fetch(${JSON.stringify(picture)})).blob(); const t = new DataTransfer(); t.items.add(new File([b], 'me.png', { type: 'image/png' })); const i = document.querySelector('[data-pic=front]'); i.files = t.files; i.dispatchEvent(new Event('change')); })()`);
+    await A.until(shown('.pc-slot.has'), 8000);
+    await screenCheck(A, 'character from a picture, upright', { needs: [], free: [] }); await A.shot('character-upload');
+    await A(`document.querySelector('#pc-rights').click(); document.querySelector('#pc-go').scrollIntoView({ block: 'center' })`); await sleep(200);
+    await A.tap('#pc-go');
+    await A.until(shown('.pc-result'), 60000);
+    await A.until('__app.menuStage.avatar.model && __app.menuStage.avatar.model.fade >= 1', 20000);
+    await screenCheck(A, 'the finished character', { needs: [], free: [] }); await A.shot('character-result');
+    await A(`document.querySelector('.pc-result [data-use]').scrollIntoView({ block: 'center' })`); await sleep(200);
+    await A.tap('.pc-result [data-use]');
+    await A.until('Boolean(__app.profile.character)', 5000);
+    await screenCheck(A, 'my characters', { needs: [], free: [] }); await A.shot('character-mine');
+    await A.turn(false);
+    const code = await T.host(A); const aId = await id(A);
+    await A.until(`(() => { const m = __app.world.players.get('${aId}').avatar.model; return Boolean(m && m.fade >= 1); })()`, 20000);
+    ok(await A(`(() => { const m = __app.world.players.get('${aId}').avatar.model; return m.lod >= 1 && !m.levels[0]; })()`), 'phones use the lighter model and never download the big one');
+    const B = await T.page('Bo', 'desktop'); await T.join(B, code);
+    await B.until(`Boolean(__app.world.players.get('${aId}').avatar.model?.ready)`, 20000);
+    ok(true, 'a desktop player sees the phone player’s character');
+    await A.until(shown('[data-plain], #m-menu'), 3000); await A.shot('character-room');
+  }
   if (group === 'tablet') {
     const A = await T.page('Ana', 'ipad');
     ok(await A(`document.documentElement.classList.contains('tablet')`), 'an iPad gets Mobile mode, tablet size');

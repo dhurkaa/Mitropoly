@@ -24,9 +24,9 @@ const PALETTES = {
 export function loadProfile() {
   try {
     const p = JSON.parse(localStorage.getItem(PROFILE_KEY)) || {};
-    return { name: p.name || '', avatar: { ...DEFAULT_AVATAR, ...(p.avatar || {}) }, image: p.image || null };
+    return { name: p.name || '', avatar: { ...DEFAULT_AVATAR, ...(p.avatar || {}) }, image: p.image || null, character: typeof p.character === 'string' ? p.character : null };
   } catch {
-    return { name: '', avatar: { ...DEFAULT_AVATAR }, image: null };
+    return { name: '', avatar: { ...DEFAULT_AVATAR }, image: null, character: null };
   }
 }
 
@@ -75,13 +75,16 @@ const TABS = [
   { id: 'face', label: '👃 Face', focus: 'face' },
   { id: 'outfit', label: '👕 Outfit', focus: 'body' },
   { id: 'token', label: '🎲 Token', focus: 'token' },
+  { id: 'picture', label: '📷 From a picture', focus: 'body' },
 ];
 
 /**
  * Tabbed character editor. onChange(profile) fires on every edit.
  * opts.stage: AvatarStage to focus the camera / play emotes.
+ * opts.pictures: PictureCharacters (pictureCharacter.js), the "From a picture" tab.
  */
-export function renderCustomizer(root, profile, onChange, { showName = true, stage = null, tab = 'body' } = {}) {
+export function renderCustomizer(root, profile, onChange, { showName = true, stage = null, tab = 'body', pictures = null, only = null } = {}) {
+  if (only) tab = only;
   const p = { ...profile, avatar: { ...profile.avatar } };
   const emit = () => onChange({ ...p, avatar: { ...p.avatar } });
   const a = p.avatar;
@@ -126,15 +129,24 @@ export function renderCustomizer(root, profile, onChange, { showName = true, sta
       ${field('Try an emote', `<div class="pills">${Object.entries(EMOTES).map(([k, e]) => `<button type="button" class="pill" data-emote="${k}">${e.label}</button>`).join('')}</div>`)}`,
   };
 
+  if (pictures) pictures.unmount();
   root.innerHTML = `
     ${showName ? `<label class="field name-field"><span>Your name</span><input id="cz-name" maxlength="16" placeholder="Type your name" value="${(p.name || '').replace(/"/g, '&quot;')}"></label>` : ''}
-    <div class="cz-tabs">${TABS.map((t) => `<button type="button" class="cz-tab ${t.id === tab ? 'on' : ''}" data-tab="${t.id}">${t.label}</button>`).join('')}
+    <div class="cz-tabs">${TABS.filter((t) => (only ? t.id === only : t.id !== 'picture' || pictures)).map((t) => `<button type="button" class="cz-tab ${t.id === tab ? 'on' : ''}" data-tab="${t.id}">${t.label}</button>`).join('')}
       <button type="button" class="cz-tab dice" id="cz-random" title="Randomize everything">🎲 Random</button></div>
-    <div class="cz-pane">${panes[tab]}</div>`;
+    <div class="cz-pane">${tab !== 'picture' && pictures && pictures.shown() ? '<p class="cz-note">You’re playing as a character from a picture. This is your caricature. <button type="button" class="linkish" id="cz-plain">Play as it</button></p>' : ''}${panes[tab] || ''}</div>`;
 
   if (stage) stage.focus(TABS.find((t) => t.id === tab).focus);
-  const rerender = (nextTab = tab) => renderCustomizer(root, p, onChange, { showName, stage, tab: nextTab });
+  const rerender = (nextTab = tab) => renderCustomizer(root, p, onChange, { showName, stage, tab: nextTab, pictures, only });
   const $ = (sel) => root.querySelector(sel);
+
+  if (tab === 'picture') {
+    // It changes what you play as, and (match my colours) the caricature itself.
+    pictures.recolour = (c) => { Object.assign(p.avatar, c); emit(); };
+    pictures.onUse = (id) => { p.character = id; };
+    pictures.mount($('.cz-pane'), stage);
+  } else if (stage) stage.wear(null);
+  if ($('#cz-plain')) $('#cz-plain').onclick = () => pictures.use(null).then(() => { p.character = null; rerender(); }, () => {});
 
   if (showName) $('#cz-name').addEventListener('input', (e) => { p.name = e.target.value; emit(); });
   root.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => rerender(b.dataset.tab); });

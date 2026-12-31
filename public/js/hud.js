@@ -12,7 +12,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
  * anything with text inputs (trade) is built once per open so typing isn't clobbered.
  */
 export class Hud {
-  constructor({ board, me, act, emit, onEditCharacter, onLeave, onSitAny, onGift, onDarts, onHouseRules, onChangeBoard }) {
+  constructor({ board, me, act, emit, onEditCharacter, onLeave, onSitAny, onGift, onDarts, onHouseRules, onChangeBoard, onPlain, isPlain }) {
     this.board = board;
     this.me = me;
     this.act = act;
@@ -24,6 +24,8 @@ export class Hud {
     this.onDarts = onDarts || (() => {});
     this.onHouseRules = onHouseRules || (() => {});
     this.onChangeBoard = onChangeBoard || (() => {});
+    this.onPlain = onPlain || (() => {});
+    this.isPlain = isPlain || (() => false);
     this.room = null;
     this.game = null;
     this.speaking = new Set();
@@ -181,6 +183,7 @@ export class Hud {
             ${p.smoke ? '<span title="Smoking">🚬</span>' : ''}
             ${where(p)}
             ${p.id !== this.me && p.connected ? `<button class="x gift" data-gift="${p.id}" title="Offer ${esc(p.name)} a cigarette or a pack">🤝</button>` : ''}
+            ${p.character && p.id !== this.me ? `<button class="x plain ${this.isPlain(p.id) ? 'on' : ''}" data-plain="${p.id}" title="${this.isPlain(p.id) ? 'Show their own character' : 'Show as default character (only on your screen)'}">${this.isPlain(p.id) ? '🧙' : '📷'}</button>` : ''}
             ${isHost && p.id !== this.me ? `<button class="x" data-kick="${p.id}" title="Remove from lobby">✕</button>` : ''}
           </li>`).join('')}
       </ul>
@@ -222,6 +225,7 @@ export class Hud {
     this.el.lobby.querySelectorAll('[data-sit]').forEach((b) => { b.onclick = () => this.onSitAny(b.dataset.sit); });
     this.el.lobby.querySelectorAll('[data-gift]').forEach((b) => { b.onclick = () => this.onGift(b.dataset.gift); });
     this.el.lobby.querySelectorAll('[data-darts]').forEach((b) => { b.onclick = () => this.onDarts(); });
+    this.el.lobby.querySelectorAll('[data-plain]').forEach((b) => { b.onclick = () => this.onPlain(b.dataset.plain); });
     const rules = $('#btn-rules', this.el.lobby);
     if (rules) rules.onclick = () => this.onHouseRules();
     this.el.lobby.querySelectorAll('[data-board-pick]').forEach((b) => { b.onclick = () => this.onChangeBoard(); });
@@ -1017,6 +1021,9 @@ export class Hud {
         <p>Walk up to a chair and press <kbd>E</kbd> to sit. <kbd>Q</kbd> stands you up again.</p>
         <h4>The screen</h4>
         <p>The HUD stays out of the way: a dot in the middle, a short hint when you look at something you can use (<kbd>E</kbd> – Sit), and buttons only when you have a decision to make. <kbd>Esc</kbd> opens the menu (invite code, voice, settings, stand up, leave); the game keeps running behind it. Hold <kbd>TAB</kbd> for everything: players, your table's scores and money, your wallet and the chat history. <kbd>Enter</kbd> opens the chat line. Prefer the old panels? ⚙️ Settings → Immersive HUD off (and a HUD opacity slider).</p>
+        <h4>Your character</h4>
+        <p><b>🎨 Edit character</b> (when you're not at a table) changes your caricature. The tab <b>📷 From a picture</b> turns a photo, drawing or figurine into a 3D character you play as: whole body visible, plain background. It takes a few minutes and you can keep playing meanwhile. Keep up to 5 and switch any time you're not seated. If this server has no 3D service, <b>Match my colours</b> dresses your caricature like the picture instead.</p>
+        <p>📷 next to someone's name in the lobby list shows them as their caricature, only on your screen. The host can switch these characters off for everyone under 🏠 House rules.</p>
         <h4>Emotes</h4>
         <p>Hold <kbd>B</kbd> for the emote wheel: move the mouse to pick, let go to play it. Or <kbd>1</kbd> wave · <kbd>2</kbd> dance · <kbd>3</kbd> laugh · <kbd>4</kbd> facepalm · <kbd>5</kbd> cheer · <kbd>6</kbd> clap. Characters also react by themselves when they buy, pay big rent, go to jail or win a pot.</p>
         <h4>At a table</h4>

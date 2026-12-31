@@ -131,6 +131,8 @@ function sanitizeSettings(s = {}) {
     rebuyWaits: sanitizeWaits(s.rebuyWaits),
     cigPrice: int(s.cigPrice, 0, 10000, 50),
     dartsFee: int(s.dartsFee, 0, 10000, 0),
+    // Characters made from pictures: off = everybody appears as their caricature.
+    generated: s.generated !== false,
   };
 }
 
@@ -210,11 +212,19 @@ class Room {
   publicPlayers() {
     return [...this.players.values()].map((p) => ({
       id: p.id, name: p.name, avatar: p.avatar, imageVersion: p.imageVersion,
+      character: this.settings.generated ? p.character || null : null, // made from a picture (server/characters)
       connected: p.connected, voice: p.voice, voiceTable: Boolean(p.voiceTable), table: p.table, seat: p.seat,
       drink: p.drink ? { type: p.drink.type, sips: p.drink.sips, cloudy: Boolean(p.drink.cloudy) } : null,
       smoke: p.smoke ? { age: this.now() - p.smoke.since, puffs: p.smoke.puffs, finishing: Boolean(p.smoke.finishAt) } : null,
       lines: Object.fromEntries(Object.entries(p.lines || {}).map(([k, v]) => [k, v.v])),
     }));
+  }
+
+  /** Somebody changed (info) or deleted (null) a generated character: update whoever is wearing it. */
+  characterChanged(id, info) {
+    let any = false;
+    this.players.forEach((p) => { if (p.character && p.character.id === id) { p.character = info; any = true; } });
+    if (any) this.broadcastRoom();
   }
 
   /** The session chalkboard: one row per player who has sat at the poker table in this lobby. */
@@ -413,7 +423,7 @@ class Room {
       p = {
         id: clientId, socketId: socket.id, name: sanitizeName(name), avatar: sanitizeAvatar(avatar),
         image: sanitizeImage(image) || null, imageVersion: 0, connected: true, voice: false,
-        table: null, seat: null, transform: null, drink: null, lines: {}, peeking: false, smoke: null,
+        table: null, seat: null, transform: null, drink: null, lines: {}, peeking: false, smoke: null, character: null,
       };
       if (p.image) p.imageVersion = 1;
       this.players.set(clientId, p);
@@ -847,6 +857,7 @@ class Room {
     this.settings.rebuyWaits = next.rebuyWaits;
     this.settings.cigPrice = next.cigPrice;
     this.settings.dartsFee = next.dartsFee;
+    if (rules.generated !== undefined) this.settings.generated = next.generated;
     if (rules.boardPicker !== undefined) this.settings.boardPicker = next.boardPicker;
     this.broadcastRoom();
     this.broadcastPoker();

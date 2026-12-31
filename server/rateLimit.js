@@ -18,6 +18,8 @@ const RULES = {
   avatar: [6, 0.5],      // every change is re-sent to the whole lobby (the shirt picture is up to 200 KB)
   voiceLine: [14, 0.5],  // 7 lines uploaded on join, then the odd re-record
   lobby: [6, 0.1],       // create / join
+  characters: [30, 2],   // my characters: list, rename, height, use
+  pictures: [4, 0.05],   // pictures to look at (each one keeps a processor busy for seconds)
   boards: [20, 1],       // the board editor: list, open, save, delete, import (saves carry pictures)
 };
 

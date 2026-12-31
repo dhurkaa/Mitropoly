@@ -148,7 +148,7 @@ function blobs(points, material) {
   return g;
 }
 
-function nameTexture(name, color, speaking, sub) {
+function nameTexture(name, color, speaking, sub, ring) {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 128;
   const g = c.getContext('2d');
@@ -159,6 +159,8 @@ function nameTexture(name, color, speaking, sub) {
   const x = (512 - w) / 2;
   g.fillStyle = speaking ? 'rgba(46,160,67,0.95)' : 'rgba(15,18,28,0.8)';
   g.beginPath(); g.roundRect(x, 18, w, 90, 45); g.fill();
+  // Generated faces don't move their lips: a bright ring around the tag shows who is talking.
+  if (ring) { g.lineWidth = 9; g.strokeStyle = '#7dff9a'; g.shadowColor = '#3cff6b'; g.shadowBlur = 14; g.beginPath(); g.roundRect(x + 3, 21, w - 6, 84, 42); g.stroke(); g.shadowBlur = 0; }
   if (color) { g.fillStyle = color; g.beginPath(); g.arc(x + 42, 63, 15, 0, Math.PI * 2); g.fill(); }
   g.fillStyle = '#fff';
   g.textAlign = 'center';
@@ -214,6 +216,7 @@ export class Avatar {
   setLod(lod) {
     if (lod === (this.lod || 0)) return false;
     this.lod = lod;
+    if (this.model) { this.model.setLod(lod); return false; } // (the caricature under it is only a puppet now)
     if (this.rig) { this.group.remove(this.rig); this.disposeRig(); }
     this.build();
     if (this.image) this.setImage(this.image, true);
@@ -233,7 +236,7 @@ export class Avatar {
   build() {
     // High-poly up close, plain shapes from a few metres away.
     withDetail([Infinity, 1, 0.7][this.lod || 0], () => this.buildRig());
-    if (this.onBuilt) this.onBuilt();
+    if (this.model && this.model.fade >= 1) { this.caricatureOff = false; this.showCaricature(false); } else if (this.onBuilt) this.onBuilt();
   }
 
   buildRig() {
@@ -371,7 +374,7 @@ export class Avatar {
     this.buildFace(J.head);
     this.buildHat(J.head);
 
-    if (this.tag) this.tag.position.y = 2.32 * c.height;
+    this.placeTag();
     this.pose = {};
     // Far away: fewer facets, no fingers, no shadow (see lowerGeometry).
     if (this.lod) {
@@ -619,6 +622,26 @@ export class Avatar {
     }
   }
 
+  // ---------- generated characters (modelBody.js) ----------
+  /** The caricature leaves the picture (but keeps animating) while a generated character is worn. */
+  showCaricature(on, rebuild = false) {
+    if (on !== Boolean(this.caricatureOff)) { if (on && rebuild) Object.values(this.mats).forEach((m) => { if (m.alphaHash) { m.alphaHash = false; m.opacity = m === this.mats.lens ? 0.35 : 1; m.needsUpdate = true; } }); return; }
+    this.caricatureOff = !on;
+    if (!on) {
+      if (this.body) { this.body.dispose(); this.body = null; }
+      this.rig.removeFromParent();
+      return;
+    }
+    // Back again: built afresh, at the detail it should have by now.
+    this.rig.removeFromParent();
+    this.disposeRig();
+    this.build();
+    if (this.image) this.setImage(this.image, true);
+  }
+  placeTag() { if (this.tag) this.tag.position.y = this.model ? this.model.tagHeight : 2.32 * this.cfg.height; }
+  /** How high your eyes are when you stand. */
+  eyeHeight() { return this.model ? this.model.eyeHeight : STAND_EYE * this.cfg.height; }
+
   disposeRig() {
     // Merged geometries belong to this character (the shared cached ones are left alone).
     this.rig.traverse((o) => { if (o.userData.merged && o.geometry) o.geometry.dispose(); });
@@ -647,11 +670,11 @@ export class Avatar {
   /** Flap the mouth for `seconds` (a voice-over line is playing). */
   talk(seconds) { this.voUntil = this.time + seconds; }
   isTalking() { return this.time < (this.voUntil || 0); }
-  footWorld(side = 'L', out = new THREE.Vector3()) { return this.j[`foot${side}`].getWorldPosition(out); }
+  footWorld(side = 'L', out = new THREE.Vector3()) { return this.model ? this.model.footWorld(side, out) : this.j[`foot${side}`].getWorldPosition(out); }
   refreshTag() {
     if (!this.tag) return;
     const old = this.tag.material.map;
-    this.tag.material.map = nameTexture(this.name || '', this.tagColor, this.speaking, this.tagSub);
+    this.tag.material.map = nameTexture(this.name || '', this.tagColor, this.speaking, this.tagSub, this.model && this.ring);
     this.tag.material.needsUpdate = true;
     if (old) old.dispose();
   }
@@ -663,10 +686,11 @@ export class Avatar {
   }
 
   handWorld(side = 'R', out = new THREE.Vector3()) {
+    if (this.model) return this.model.handWorld(side, out);
     return this.j[`hand${side}`].localToWorld(out.set(0, -0.07, -0.02));
   }
-  headWorld(out = new THREE.Vector3()) { return this.j.head.getWorldPosition(out); }
-  mouthWorld(out = new THREE.Vector3()) { return this.mouth.getWorldPosition(out); }
+  headWorld(out = new THREE.Vector3()) { return this.model ? this.model.headWorld(out) : this.j.head.getWorldPosition(out); }
+  mouthWorld(out = new THREE.Vector3()) { return this.model ? this.model.mouthWorld(out) : this.mouth.getWorldPosition(out); }
 
   // ---------- animation ----------
   targetPose(t) {
@@ -1067,6 +1091,13 @@ export class Avatar {
     b.rotation.y += (bodyRot[1] - b.rotation.y) * k;
     b.rotation.z += (bodyRot[2] - b.rotation.z) * k;
 
+    if (this.model) {
+      const ring = this.speaking || this.isTalking();
+      if (ring !== this.ring) { this.ring = ring; this.refreshTag(); }
+      this.model.update(dt);
+      if (this.model.fade >= 1) return; // nobody sees the caricature's eyes, lips and hood
+    }
+
     // Blink
     this.blinkAt -= dt;
     if (this.blinkAt <= 0) { this.blink = 0.14; this.blinkAt = 2 + Math.random() * 4; }
@@ -1122,6 +1153,8 @@ export class Avatar {
   }
 
   dispose() {
+    this.disposed = true;
+    if (this.model) { this.model.dispose(); this.model = null; }
     if (this.body) this.body.dispose(); // phones (lite.js)
     this.disposeRig();
     if (this.imageTex) this.imageTex.dispose();

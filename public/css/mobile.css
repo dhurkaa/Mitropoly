@@ -342,3 +342,9 @@ html.mobile #menu .field > span { font-size: 14px; }
   html.mobile .modal-box:has(.t-grid) :is(.t-grid, p) { grid-column: 1 / -1; }
 }
 html.mobile #hud:has(#auction-panel:not(.hidden)) #trade-offers { display: none; } /* bidding has a clock; offers wait */
+
+/* ---------- characters from a picture ---------- */
+html.mobile #char-chip { bottom: auto; top: calc(10px + var(--st)); min-height: 44px; font-size: 14px; } html.mobile.in-room #char-chip { top: calc(62px + var(--st)); }
+html.mobile .pc-tips { grid-template-columns: repeat(2, 1fr); } html.mobile .pc-tip { font-size: 14px; flex-direction: row; text-align: left; } html.mobile .pc-slots { grid-template-columns: 1fr 1fr; } html.mobile .pc-slot, html.mobile .pc-card { font-size: 14px; } html.mobile .pc-slot .x { width: 44px; height: 44px; }
+html.mobile .pc-rights, html.mobile .gen-check, html.mobile .pc-match summary { min-height: 44px; } html.mobile .pc-match summary { padding-top: 12px; } html.mobile .pc-rights input, html.mobile .gen-check input { width: 26px; height: 26px; }
+html.mobile .pc-mine .btn, html.mobile .pc-go .btn { min-height: 44px; } html.mobile .pc-confirm img { width: 40%; } html.mobile .pc-card em { font-size: 14px; }
