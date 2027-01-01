@@ -40,7 +40,7 @@ export const ROOM_THEMES = {
 const M = (color, rough = 0.7, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, ...extra });
 
 /** Windows on the east wall (z of their middle); 2.4 × 1.8 m, middle at y = 2.2. */
-const WINDOWS = [-6.5, 7];
+export const WINDOWS = [-6.5, 7]; // along the east wall
 
 /**
  * Two directional lights with soft shadows:

@@ -10,6 +10,9 @@ const RAIL = 0.155;             // wood and cushion around the cloth
 const CUSHION = 0.05;           // how deep the cushion is, nose to wood
 const CUE = 1.47;
 const STROKE_MS = 260;          // the cue comes forward before the balls move (server/game/pool.js counts on it)
+const REST = 0.03, DRAW = 0.3; // tip to ball: at rest, and how much further a full drag takes it (m)
+/** How long the cue takes from all the way back to the ball: the harder, the shorter (never longer than STROKE_MS). */
+const forwardMs = (power) => STROKE_MS - 180 * power;
 const WALK = 2.3;               // m/s around the table
 export const BALL_COLORS = { 1: '#e8b81c', 2: '#1f4fb4', 3: '#cf2b2b', 4: '#5b2c83', 5: '#e8701c', 6: '#1c7a45', 7: '#7d1f2a', 8: '#15161a' };
 export const colorOf = (n) => BALL_COLORS[n > 8 ? n - 8 : n];
@@ -362,8 +365,9 @@ export class PoolTable3D extends ClubTable {
       this.shot.own = false;
       return;
     }
-    this.strokes[ev.seat] = { t0: now, ms: STROKE_MS, yaw: Math.atan2(-ev.ax, -ev.az), power: ev.power, lift: ev.lift, side: ev.side, top: ev.top };
-    this.begin(rec, now + Math.max(0, STROKE_MS - Math.max(0, this.serverNow() - ev.at)), ev, false);
+    const hit = now + Math.max(0, STROKE_MS - Math.max(0, this.serverNow() - ev.at));
+    this.swing(ev.seat, { yaw: Math.atan2(-ev.ax, -ev.az), power: ev.power, lift: ev.lift, side: ev.side, top: ev.top }, now, hit, this.aims[ev.seat] ? this.aims[ev.seat].pull : 0);
+    this.begin(rec, hit, ev, false);
   }
 
   begin(rec, t0, ev, own) {
@@ -376,8 +380,15 @@ export class PoolTable3D extends ClubTable {
     const v = this.view;
     const balls = this.onTable();
     const res = P.simulate(balls, shot, { swerve: v.swerve });
-    this.strokes[this.mySeat()] = { t0: performance.now() - STROKE_MS * 0.55, ms: STROKE_MS, yaw: this.mine.yaw, power: shot.power, lift: shot.lift, side: shot.side, top: shot.top };
-    this.begin(res, performance.now() + STROKE_MS * 0.45, shot, true);
+    const now = performance.now();
+    const hit = now + forwardMs(shot.power);
+    this.swing(this.mySeat(), { yaw: this.mine.yaw, power: shot.power, lift: shot.lift, side: shot.side, top: shot.top }, now, hit, this.mine.pull);
+    this.begin(res, hit, shot, true);
+  }
+  /** The cue comes forward by itself and meets the ball at `hit`. drawn: how far back it is now (0…1). */
+  swing(k, shot, now, hit, drawn) {
+    const from = REST + (drawn > 0.02 ? drawn : Math.sqrt(shot.power)) * DRAW;
+    this.strokes[k] = { ...shot, t0: now, hit, ms: forwardMs(shot.power), from, start: REST + drawn * DRAW };
   }
   /** The server said no. */
   undo() { this.shot = null; this.strokes = {}; if (this.view) this.layout(this.view, true); }
@@ -506,12 +517,13 @@ export class PoolTable3D extends ClubTable {
         const a = st || this.aimOf(k);
         const c = this.cueBall();
         const base = st && this.struckFrom ? this.struckFrom : { x: a.x ?? c.x, z: a.z ?? c.z };
-        let pull = 0.03 + (a.pull || 0) * 0.3;
+        let pull = REST + (a.pull || 0) * DRAW;
         if (st) {
-          const u = (now - st.t0) / st.ms;
-          const from = 0.05 + st.power * 0.25;
-          pull = u < 0.45 ? 0.03 + (from - 0.03) * (u / 0.45) : Math.max(-0.07, from - (from + 0.07) * ((u - 0.45) / 0.4));
-          if (u > 3.2) { delete this.strokes[k]; }
+          const t = now - st.hit;
+          if (t < -st.ms) pull = st.start + (st.from - st.start) * Math.min(1, (now - st.t0) / Math.max(1, st.hit - st.ms - st.t0)); // others: still drawing back
+          else if (t < 0) { const u = (t + st.ms) / st.ms; pull = st.from * (1 - u * u); } // faster and faster, to the ball
+          else pull = -(0.02 + 0.06 * st.power) * (1 - Math.exp(-t / 50)); // and a little through it
+          if (t > 570) { delete this.strokes[k]; }
         } else if (k !== this.mySeat() || !a.pull) pull += Math.sin(now * 0.0021) * 0.006;
         if (!st) this.struckFrom = { x: base.x, z: base.z };
         this.poseCue(cue, base, a, pull, k);
@@ -696,6 +708,8 @@ export class PoolTable3D extends ClubTable {
   }
 
   // ---------------- for the controls ----------------
+  /** A point at the height of the balls, in the room. */
+  ballAt(x, z) { return this.world(new THREE.Vector3(x, TOP + R, z)); }
   /** The point of the cloth under a ray, or null. */
   clothPoint(ray) {
     const t = (TOP + R - ray.origin.y) / ray.direction.y;

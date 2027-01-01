@@ -358,6 +358,9 @@ html.mobile #overview .ov-row small { font-size: 14px; } html.mobile #overview .
 /* ---------- pool: the wheel on one side, the slider on the other ---------- */
 html.mobile #pool-ui.aim :is(.pl-fine, .pl-slide) { display: block; position: absolute; pointer-events: auto; top: 50%; transform: translateY(-58%); height: min(46dvh, 260px); border-radius: 16px; border: 1px solid var(--line); background: rgba(12,16,28,.62); }
 html.mobile .pl-slide { right: calc(10px + var(--sr)); width: 52px; } html.mobile .pl-fine { left: calc(10px + var(--sl)); width: 44px; background-image: repeating-linear-gradient(0deg, rgba(255,255,255,.3) 0 2px, transparent 2px 11px) !important; }
+html.mobile #pool-ui.aim .pl-slide { height: 214px; } /* the knob goes as far as a full drag: 150 px (poolStroke.js) */
+html.mobile #pool-ui:not(.pulling) .pl-slide i { transition: transform .12s; }
+html.mobile #pool-ui.pulling .pl-x { display: grid; place-items: center; position: absolute; pointer-events: auto; touch-action: none; right: calc(74px + var(--sr)); top: 50%; transform: translateY(-62px); width: 56px; height: 56px; border-radius: 50%; border: 1px solid var(--line); background: rgba(140,28,38,.88); color: #fff; font-size: 22px; }
 html.mobile .pl-slide i { position: absolute; left: 3px; right: 3px; top: 3px; height: 58px; border-radius: 13px; background: linear-gradient(#ffd667, #d99b1c); box-shadow: 0 3px 10px rgba(0,0,0,.5); }
 html.mobile .pl-slide span { position: absolute; left: 0; right: 0; bottom: 12px; text-align: center; font-size: 20px; opacity: .6; pointer-events: none; }
 html.mobile .pl-spin { right: calc(74px + var(--sr)); bottom: auto; top: 50%; transform: translateY(40%); } html.mobile .pl-ball { width: 66px; height: 66px; } html.mobile .pl-spin small, html.mobile .pl-lift span { font-size: 14px; }

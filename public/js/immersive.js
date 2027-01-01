@@ -26,6 +26,7 @@ const HINTS = {
   liars: "<b>Liar's Table</b> · hold <kbd>SPACE</kbd> to look at your cards · click 1 to 3 of them and play them face down · <kbd>L</kbd> calls LIAR! · 📜 has the rules",
   spy: '<b>Spy</b> · hold <kbd>SPACE</kbd> to open your folder · ask your questions out loud, then click who you asked · one of you has no idea where you are · 📜 has the rules',
   werewolf: '<b>Werewolf</b> · hold <kbd>SPACE</kbd> to look at your card · at night the screen goes dark until it is your turn · by day: talk, then vote · 📜 has the rules',
+  pool: '<b>Pool</b> · move the mouse to aim, <kbd>A</kbd> <kbd>D</kbd> for a hair · hold <kbd>left mouse</kbd>: <b>Drag back to set power, release to shoot</b> · <kbd>right mouse</kbd> or <kbd>Esc</kbd> while holding: no shot · 📜 has the rules',
   darts: '<b>Darts</b> · aim with the mouse · hold <kbd>left mouse</kbd> to wind up, release to throw · <kbd>right mouse</kbd> steadies your hand · hold <kbd>TAB</kbd> for the scoreboard (rules: Esc → Controls &amp; rules)',
 };
 

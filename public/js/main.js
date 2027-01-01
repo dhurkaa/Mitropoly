@@ -482,7 +482,9 @@ function setupMobile() {
     hold: (space, x, y) => app.hud.hover(space, x, y),
     holdEnd: () => app.hud.hover(-1),
     doubleTap: () => toggleView(),
-    drag: (x, y, dx, dy) => Boolean(app.pool && app.pool.active() && app.pool.touchDrag(x, y, dx, dy)),
+    drag: (x, y, dx, dy, f) => Boolean(app.pool && app.pool.active() && app.pool.touchDrag(x, y, dx, dy, f)),
+    dragEnd: (f, cancelled) => { if (app.pool) app.pool.touchEnd(f, cancelled); },
+    busy: () => Boolean(app.pool && app.pool.pull),
     seatedTap: (x, y) => {
       if (myTable() === 'pool') return Boolean(app.pool && app.pool.touchTap(x, y));
       if (myTable() !== 'okey') return false;
@@ -1354,7 +1356,7 @@ function deviceSettingsHtml() {
       ${sel('fpsCap', 'Frame rate', [[0, `Automatic (${isTablet() ? 60 : 30})`], [30, '30 per second'], [60, '60 per second']])}` : ''}
     </div>
     ${M ? `${check('saver', 'Battery saver (30 frames, half resolution)')}${check('lefty', 'Left-handed (joystick on the right)')}${isIOS() ? '' : check('haptics', 'Vibrate')}${check('easyAim', 'Darts: easy aim (hold to fill the meter, let go to throw)')}` : ''}
-    ${M ? '' : check('poolBar', 'Pool: shoot with a power bar (hold the left button, let go at the strength you want)')}${check('faceUp', 'Poker: my cards always face up (only I see them)')}${check('ptt', M ? 'Hold the microphone button to talk' : 'Hold K to talk')}${check('voiceTable', 'Voice: my table only')}`;
+    ${check('faceUp', 'Poker: my cards always face up (only I see them)')}${check('ptt', M ? 'Hold the microphone button to talk' : 'Hold K to talk')}${check('voiceTable', 'Voice: my table only')}`;
 }
 function bindDeviceSettings(root) {
   root.querySelectorAll('[data-pref]').forEach((el) => {
@@ -1624,6 +1626,7 @@ function openCharacterEditor() {
 window.addEventListener('keydown', (e) => {
   if (!app.hud) return;
   const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+  if (e.key === 'Escape' && app.pool && app.pool.escape()) return; // the cue goes back, no shot
   if (e.key === 'Escape' && app.hud.modalKind) { app.hud.closeModal(); return; }
   if (e.key === 'Escape' && !$('#fullsheet').classList.contains('hidden')) { $('#fullsheet .x').click(); return; }
   if (e.key === 'Escape' && app.float) { closeFloat(); return; }
@@ -1688,6 +1691,7 @@ document.addEventListener('pointerlockchange', () => {
   // Esc while walking frees the mouse (the browser eats that key press): open the menu, like any game.
   const ours = w.selfUnlock;
   w.selfUnlock = false;
+  if (app.pool && app.pool.escape()) return; // Esc with the cue drawn back only puts the cue back
   if (!ours && app.imm.on && !app.hud.modalKind && !app.float && !app.imm.wheel) app.imm.openMenu();
 });
 

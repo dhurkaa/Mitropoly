@@ -31,7 +31,7 @@ deployed: new work goes on a branch, and merging stays the owner's decision).
 | 9 | Shared rules for tables | Built, with chalkboards |
 | 10 | Main menu | Built, except the options the server has no support for (see below) |
 | 11 | Progression and events | Mostly built: levels, achievements, challenges, wheel, locker, cat, happy hour, power cuts, raids, photo mode, bounties, side bets, tipsy/asleep, real sky and weather |
-| 12 | Tests | Built: 22 node suites, browser and phone groups for every new table and the club's life |
+| 12 | Tests | Built: 23 node suites, browser and phone groups for every new table and the club's life |
 | 13 | Interior redesign and themes | Built: six interiors and seasonal decor |
 
 ### Not built
@@ -73,6 +73,9 @@ deployed: new work goes on a branch, and merging stays the owner's decision).
 - The name stays MAK PUB. Characters from a picture were removed because the 3D service costs money;
   the code is on the branch `characters-from-a-picture`. Don't bring it back or add paid services.
 - Maka is never bought or cashed out with real money.
+- **Pool:** drag back sets the power, release shoots (`poolStroke.js`). The push forward and the power-bar setting
+  in `docs/CLUB_SPEC.md` are gone on purpose.
+- **Sound:** no wind and no steady noise anywhere. The only loop allowed is rain on the windows while it rains.
 - **Keys:** M opens the map (mute / push-to-talk moved to K), P is photo mode, H hides in a raid.
 - This PC has Windows animations off, so the club starts in "less movement" here and nobody sways.
 - The server asks Open-Meteo for Mitrovica's weather; `WEATHER=off` stops it.
@@ -83,7 +86,7 @@ deployed: new work goes on a branch, and merging stays the owner's decision).
 ```
 npm ci                 # install (lockfile)
 npm start              # http://localhost:3000   (npm run dev = restart on change)
-npm test               # 22 node suites: rules, bot games, poker, persistence, okey, darts, security, blackjack, pool, progress, raids, venue…
+npm test               # 23 node suites: rules, bot games, poker, persistence, okey, darts, security, blackjack, pool, progress, raids, venue…
 npm run test:phone     # the game by touch on an emulated phone and iPad; ANGLE=d3d11 uses the graphics card
 npm run test:browser   # 8 headless-Chrome suites incl. Okey view and the 16-player benchmark (slow: software GL)
 ```

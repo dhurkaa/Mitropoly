@@ -2,20 +2,19 @@ import * as THREE from 'three';
 import P from '/shared/poolPhysics.js';
 import { isMobile, prefs, haptic } from './device.js';
 import { colorOf } from './poolTable.js';
+import { Stroke, MOUSE_FULL, TOUCH_FULL } from './poolStroke.js';
 import * as sfx from './sfx.js';
 
 const $ = (s, r = document) => r.querySelector(s);
-const PULL_PX = 230;     // how far the mouse comes back for a full stroke
-const FULL_SPEED = 2.6;  // px/ms forward: a full-power stroke
 const FOLLOW_KEY = 'mitropoly.poolFollow';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 /**
  * Hands on the pool cue.
- *   mouse  move: aim (A/D: a hair) · hold left, pull back, push forward: strike · right: from above
- *          (with the power bar setting: hold left, let go at the strength you want)
+ *   mouse  move: aim (A/D: a hair) · hold left, drag back, let go: shoot · right: from above
  *          Space + mouse, or drag on the picture of the cue ball: where the tip hits
- *   touch  drag: aim · the wheel: a hair · the slider: pull down, let go
+ *   touch  drag: aim · the wheel: a hair · the slider, or the cloth behind the cue ball: drag back, let go
+ * While you drag back (this.pull) the aim stands still. Back to 0%, the right button, Esc or ✕: no shot.
  * Everything ends in shoot(); the server checks it.
  */
 export class PoolControls {
@@ -27,15 +26,19 @@ export class PoolControls {
       <label class="pl-lift"><span>Cue up</span><input type="range" min="0" max="100" value="0" aria-label="How steep the cue is"></label>
       <div class="pl-power"><i></i><b></b></div>
       <div class="pl-fine" aria-label="Fine aim"><i></i></div>
-      <div class="pl-slide" aria-label="Pull down and let go to shoot"><i></i><span>⬇</span></div>`;
+      <div class="pl-slide" aria-label="Drag down for power, let go to shoot"><i></i><span>⬇</span></div>
+      <button class="pl-x" aria-label="Don't shoot">✕</button>`;
     this.dot = $('.pl-ball i', this.el);
+    this.knob = $('.pl-slide i', this.el);
     this.pull = null;
     this.keysAt = 0;
     this.lastSend = 0;
     const c = app.world.canvas;
     const on = () => this.active() && !isMobile();
     c.addEventListener('mousedown', (e) => { if (on()) this.mouseDown(e); });
-    window.addEventListener('mouseup', (e) => { if (e.button === 0) this.mouseUp(); });
+    window.addEventListener('mouseup', (e) => { if (e.button === 0) this.release('mouse'); });
+    window.addEventListener('mousedown', (e) => { if (e.button === 2 && this.pull) this.cancel(); }); // the free mouse may be over a button by now
+    window.addEventListener('blur', () => this.cancel()); // the button could be let go where nobody tells us
     window.addEventListener('mousemove', (e) => { if (on()) this.mouseMove(e); });
     this.spinBall();
     this.touchBits();
@@ -80,12 +83,13 @@ export class PoolControls {
       if (!t.myShot()) return;
       if (!this.lockedOnce) { this.lockedOnce = true; return; } // the first click only takes the mouse
     }
-    if (t.myShot()) this.draw();
+    if (t.placing()) this.toast('🎱 Put the cue ball down first.', 'err');
+    else if (t.myShot()) this.draw('mouse');
   }
   mouseMove(e) {
     const t = this.t;
     if (!t.myShot() || this.w.inputBlocked || this.w.dragging) return;
-    if (this.pull) { this.stroke(e.movementX, e.movementY, e.timeStamp || performance.now()); return; }
+    if (this.pull) { if (this.pull.by === 'mouse') this.drag(e.movementY); return; }
     if (this.w.keys.has('Space') && !this.above) { this.setSpin(t.mine.side + e.movementX / 130, t.mine.top - e.movementY / 130); return; }
     if (this.above) {
       if (e.target !== this.w.canvas) return;
@@ -99,32 +103,29 @@ export class PoolControls {
     t.mine.yaw -= e.movementX * 0.0011;
     if (!this.w.locked()) this.w.me.pitch = clamp(this.w.me.pitch - e.movementY * 0.002, -1.25, -0.1); // locked: world.js turns the head
   }
-  mouseUp() {
-    if (!this.pull) return;
-    if (prefs.poolBar) { const p = this.pull.power; this.pull = null; this.shoot(Math.max(0.04, p)); return; }
-    this.cancel(); // let go without a push: nothing happens
-  }
-  draw() { this.pull = { back: 0, far: 0, power: 0, t0: performance.now(), trail: [] }; }
-  cancel() { this.pull = null; if (this.w && this.w.club) this.t.mine.pull = 0; }
 
-  /** The mouse while the button is down: back is down the screen, forward is up. */
-  stroke(dx, dy, now) {
+  // ---------------- drag back, let go ----------------
+  /** The cue is in your hand: from here on only the way back counts. */
+  draw(by) { this.pull = new Stroke(by, by === 'mouse' ? MOUSE_FULL : TOUCH_FULL); this.pitch = this.w.me.pitch; }
+  /** So many pixels further back (negative: forward again). */
+  drag(d) {
     const p = this.pull;
-    if (prefs.poolBar) return;
-    if (dy < 0 && p.far > 24) p.trail.push({ t: now, d: -dy });
-    else if (dy > 0) p.trail = [];
-    p.back = clamp(p.back + dy, 0, PULL_PX);
-    p.far = Math.max(p.far, p.back);
-    this.t.mine.pull = p.back / PULL_PX;
-    if (p.trail.length && p.back <= p.far * 0.35) {
-      const ms = Math.max(12, now - p.trail[0].t);
-      const speed = p.trail.reduce((a, k) => a + k.d, 0) / ms;
-      // How fast you push decides; a short backswing can't become a hard shot.
-      const power = clamp(speed / FULL_SPEED, 0.05, 1) * (0.25 + 0.75 * (p.far / PULL_PX));
-      this.pull = null;
-      this.shoot(power);
-    }
+    if (!p) return;
+    if (p.move(d)) { sfx.play('poolTick', { step: p.mark }); haptic('tap'); }
+    this.t.mine.pull = p.drawn;
   }
+  /** Let go: the shot, at the strength on the meter. At 0% nothing happens. */
+  release(by) {
+    const p = this.pull;
+    if (!p || p.by !== by) return;
+    if (!p.power) { this.cancel(); return; }
+    this.pull = null;
+    this.shoot(p.power);
+  }
+  /** No shot. The cue goes back to the ball by itself (update). */
+  cancel() { this.pull = null; }
+  /** Esc. True: it was for the cue. */
+  escape() { if (!this.pull) return false; this.cancel(); return true; }
 
   cloth(e) {
     const r = this.w.canvas.getBoundingClientRect();
@@ -206,28 +207,45 @@ export class PoolControls {
 
   // ---------------- touch ----------------
   touchBits() {
-    const fine = $('.pl-fine', this.el), slide = $('.pl-slide', this.el), knob = $('.pl-slide i', this.el);
+    const fine = $('.pl-fine', this.el), slide = $('.pl-slide', this.el);
     let fx = null, sy = null;
     fine.addEventListener('pointerdown', (e) => { e.preventDefault(); fine.setPointerCapture(e.pointerId); fx = e.clientY; });
-    fine.addEventListener('pointermove', (e) => { if (fx === null) return; this.t.mine.yaw += (e.clientY - fx) * 0.00055; fx = e.clientY; fine.style.backgroundPositionY = `${e.clientY}px`; });
-    const pull = (y) => { const h = slide.clientHeight - knob.clientHeight; const k = clamp((y - sy) / h, 0, 1); knob.style.transform = `translateY(${k * h}px)`; this.t.mine.pull = k; return k; };
-    slide.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!this.t.myShot()) return; slide.setPointerCapture(e.pointerId); sy = e.clientY; this.slid = 0; });
-    slide.addEventListener('pointermove', (e) => { if (sy !== null) this.slid = pull(e.clientY); });
-    const end = (ok) => {
-      if (sy === null) return;
-      sy = null;
-      const k = this.slid;
-      knob.style.transform = '';
-      if (ok && k > 0.06) this.shoot(k); else this.t.mine.pull = 0;
-    };
-    slide.addEventListener('pointerup', () => end(true));
-    slide.addEventListener('pointercancel', () => end(false));
+    fine.addEventListener('pointermove', (e) => { if (fx === null) return; if (!this.pull) this.t.mine.yaw += (e.clientY - fx) * 0.00055; fx = e.clientY; fine.style.backgroundPositionY = `${e.clientY}px`; });
+    slide.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!this.t.myShot() || this.pull) return; slide.setPointerCapture(e.pointerId); sy = e.clientY; this.draw('slide'); });
+    slide.addEventListener('pointermove', (e) => { if (sy === null) return; if (this.pull && this.pull.by === 'slide') this.drag(e.clientY - sy); sy = e.clientY; });
+    slide.addEventListener('pointerup', () => { if (sy !== null) this.release('slide'); sy = null; });
+    slide.addEventListener('pointercancel', () => { if (sy !== null) this.cancel(); sy = null; });
+    $('.pl-x', this.el).addEventListener('pointerdown', (e) => { e.preventDefault(); this.cancel(); });
     ['pointerup', 'pointercancel'].forEach((n) => fine.addEventListener(n, () => { fx = null; }));
   }
-  /** A finger on the 3D view (touch.js). true: used. */
-  touchDrag(x, y, dx, dy) {
+  /** Did this finger take the cue: down behind the cue ball, and then straight back? The way back on the screen, or null. */
+  takesCue(f, x, y) {
     const t = this.t;
-    if (!t.myShot()) return false;
+    if (t.placing()) return null;
+    const r = this.w.canvas.getBoundingClientRect();
+    const at = (ax, az) => { const v = t.ballAt(ax, az).project(this.w.camera); return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height }; };
+    const ball = at(t.mine.x, t.mine.z);
+    let back = { x: 0, y: 1 };
+    if (this.above) { // along the cue, as it lies on the screen
+      const b = at(t.mine.x + Math.sin(t.mine.yaw) * 0.3, t.mine.z + Math.cos(t.mine.yaw) * 0.3);
+      const d = Math.hypot(b.x - ball.x, b.y - ball.y) || 1;
+      back = { x: (b.x - ball.x) / d, y: (b.y - ball.y) / d };
+    }
+    const from = { x: f.x0 - ball.x, y: f.y0 - ball.y };
+    const behind = from.x * back.x + from.y * back.y, beside = Math.abs(from.x * back.y - from.y * back.x);
+    const way = (x - f.x0) * back.x + (y - f.y0) * back.y, off = Math.abs((x - f.x0) * back.y - (y - f.y0) * back.x);
+    return behind > 8 && beside < (this.above ? 34 : 70) && way > off * 1.4 ? back : null;
+  }
+  /** A finger on the 3D view (touch.js; f: where it came down). true: used. */
+  touchDrag(x, y, dx, dy, f = {}) {
+    const t = this.t;
+    if (!t.myShot()) { f.cue = null; return false; }
+    if (f.cue) { if (this.pull && this.pull.by === 'table') this.drag(dx * f.cue.x + dy * f.cue.y); return true; } // after ✕ the finger does nothing more
+    if (this.pull) return true;
+    if (f.cue === undefined && f.x0 !== undefined) { // decided once, by the finger's first move
+      f.cue = this.takesCue(f, x, y);
+      if (f.cue) { this.draw('table'); this.drag((x - f.x0) * f.cue.x + (y - f.y0) * f.cue.y); return true; }
+    }
     if (this.above) {
       const p = this.cloth({ clientX: x, clientY: y });
       if (!p) return true;
@@ -239,6 +257,8 @@ export class PoolControls {
     this.w.me.pitch = clamp(this.w.me.pitch - dy * 0.003, -1.2, -0.1);
     return true;
   }
+  /** The finger is off the glass (cancelled: the phone took it away). */
+  touchEnd(f, cancelled) { if (f.cue && this.pull && this.pull.by === 'table') { if (cancelled) this.cancel(); else this.release('table'); } }
   touchTap(x, y) {
     if (!this.above) return false;
     const p = this.cloth({ clientX: x, clientY: y });
@@ -258,24 +278,24 @@ export class PoolControls {
     t.lamp.visible = !this.above;
     this.turned();
     const mine = t.myShot() && !t.placing();
-    if (mine !== this.wasMine) { this.wasMine = mine; this.el.classList.toggle('aim', mine); if (!mine) this.pull = null; }
+    if (mine !== this.wasMine) { this.wasMine = mine; this.el.classList.toggle('aim', mine); }
+    if (this.pull && (!mine || this.w.inputBlocked)) this.cancel(); // out of time, or a window opened
     this.el.classList.toggle('lift', Boolean(mine && t.view.liftOn));
     if (mine) {
       const k = this.w.keys;
       const fine = (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) - (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0);
-      if (fine) { this.held = Math.min(1.2, (this.held || 0) + dt); t.mine.yaw += fine * dt * (0.012 + this.held * this.held * 0.16); } else this.held = 0;
-      if (this.pull && prefs.poolBar) { // the bar runs up and down until you let go
-        const u = ((now - this.pull.t0) / 1300) % 2;
-        this.pull.power = u < 1 ? u : 2 - u;
-        t.mine.pull = this.pull.power;
-      }
+      if (fine && !this.pull) { this.held = Math.min(1.2, (this.held || 0) + dt); t.mine.yaw += fine * dt * (0.012 + this.held * this.held * 0.16); } else this.held = 0;
+      if (this.pull) this.w.me.pitch = this.pitch; // the head keeps still too
+      else if (t.mine.pull) t.mine.pull = Math.max(0, t.mine.pull - dt * 5); // not shot: the cue goes back to the ball
       if (!this.above) this.w.me.yaw = t.mine.yaw;
     }
     const bar = $('.pl-power', this.el);
-    const pull = mine ? t.mine.pull : 0;
-    bar.classList.toggle('on', pull > 0.01);
-    bar.firstElementChild.style.height = `${pull * 100}%`;
-    bar.lastElementChild.textContent = `${Math.round(pull * 100)}%`;
+    const pct = this.pull ? Math.round(this.pull.power * 100) : 0;
+    bar.classList.toggle('on', Boolean(this.pull));
+    this.el.classList.toggle('pulling', Boolean(this.pull));
+    bar.firstElementChild.style.height = `${pct}%`;
+    bar.lastElementChild.textContent = `${pct}%`;
+    this.knob.style.transform = `translateY(${this.pull ? this.pull.back : 0}px)`;
     // The others see your cue move.
     if (t.myShot() && now - this.lastSend > 90) {
       this.lastSend = now;
@@ -340,6 +360,6 @@ export function poolBar(hud, v) {
     g.inHand ? `<button class="btn" data-c="liftBall">✋ Move the cue ball${K('R')}</button>` : '',
     `<button class="btn icon" data-c="above" title="From above" aria-label="From above">🔭</button>`, rules,
   ].join('');
-  const how = M ? 'Drag to aim, pull the slider down and let go.' : prefs.poolBar ? 'Hold the left button, let go at the strength you want.' : 'Hold the left button, pull back, push forward.';
+  const how = M ? 'Drag to aim. Drag the slider back to set power, release to shoot.' : 'Hold the left button. Drag back to set power, release to shoot.';
   return { status: `${what} <span class="muted">${how}</span>`, main: tools, extra: score };
 }

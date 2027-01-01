@@ -1,17 +1,19 @@
 import * as audio from './audio.js';
 import { zoneAt } from './venueLayout.js';
+import { WINDOWS } from './room.js';
+import { VIP_WINDOWS } from './venue.js';
+import { sky } from './sky.js';
 
 /**
- * What each area sounds like when nothing happens: people murmuring in the Main Hall, rain on the
- * Back Room's windows, a creaking floor and a piano that plays by itself in Liar's Corner, a hum
- * in the restroom. Everything is made here (no files), very quiet, and only one or two loops run.
+ * What the club sounds like when nothing happens: nothing, apart from a piano that plays by itself in
+ * Liar's Corner now and then, and rain on the windows while it rains in Mitrovica. Everything is made
+ * here (no files). No steady noise of any kind: the murmur, the hum and the wobbling rain that used to
+ * be here all sounded like wind. (The fireplace is in sfx.js.)
  */
-const LEVELS = { // loop → how loud in which area
-  murmur: { main: 1, games: 0.5, entrance: 0.35, hall: 0.25, vip: 0.12 },
-  rain: { back: 1, liars: 0.22, entrance: 0.3 },
-  hum: { rest: 1, liars: 0.35, entrance: 0.15 },
-};
-const GAIN = { murmur: 0.05, rain: 0.045, hum: 0.018 };
+const GLASS = [...WINDOWS, ...VIP_WINDOWS].map((z) => ({ x: 14.9, y: 2.1, z })); // all in the east wall
+const RAIN_REACH = 5; // m: further from a window you don't hear it
+const RAIN_GAIN = 0.2;
+const wet = () => ['rain', 'storm'].includes(sky().kind);
 // Slow, a little out of tune: [beat, semitones from A3, beats long].
 const TUNES = [
   [[0, 0, 1.5], [1.5, 3, 0.5], [2, 7, 2], [4, 5, 1.5], [5.5, 3, 0.5], [6, 0, 2], [8, -4, 1.5], [9.5, 0, 0.5], [10, 3, 2], [12, 2, 1], [13, -1, 1], [14, 0, 3]],
@@ -21,49 +23,57 @@ const TUNES = [
 export class Ambience {
   constructor(world) {
     this.world = world;
-    this.loops = {};
+    this.rain = null;
     this.nextPiano = performance.now() + 25000;
     this.timer = setInterval(() => this.tick(), 400);
   }
 
-  /** Two seconds of noise, looped, shaped by filters and a slow wobble. */
-  loop(name) {
+  /** Six seconds of single drops on glass, dulled by the pane. They wrap around, so the loop has no seam. */
+  drops() {
+    if (this.buf) return this.buf;
     const c = audio.context();
-    const buf = c.createBuffer(1, c.sampleRate * 3, c.sampleRate);
-    const d = buf.getChannelData(0);
-    let low = 0;
-    for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; low = low * 0.96 + w * 0.04; d[i] = name === 'rain' ? w * 0.5 : low * 6; }
-    for (let i = 0; i < 2000; i++) d[i] = d[i] * (i / 2000) + d[d.length - 2000 + i] * (1 - i / 2000); // no click where it repeats
-    const src = c.createBufferSource();
-    src.buffer = buf; src.loop = true; src.loopEnd = 3 - 2000 / c.sampleRate;
-    const f = c.createBiquadFilter();
-    f.type = name === 'rain' ? 'highpass' : name === 'hum' ? 'lowpass' : 'bandpass';
-    f.frequency.value = { rain: 2600, hum: 130, murmur: 420 }[name];
-    f.Q.value = name === 'murmur' ? 0.8 : 0.5;
-    const wob = c.createGain();
-    if (name !== 'hum') [0.31, 0.83, 2.3].forEach((hz, i) => { const o = c.createOscillator(); const g = c.createGain(); o.frequency.value = hz * (name === 'murmur' ? 1.7 : 0.6); g.gain.value = [0.25, 0.2, 0.15][i]; o.connect(g).connect(wob.gain); o.start(); });
-    const g = c.createGain();
-    g.gain.value = 0;
-    src.connect(f).connect(wob).connect(g).connect(audio.bus('sfx'));
+    const R = c.sampleRate, n = R * 6;
+    const d = (this.buf = c.createBuffer(1, n, R)).getChannelData(0);
+    for (let i = 0; i < 6 * 60; i++) {
+      const at = Math.floor(Math.random() * n), hz = 500 + Math.random() * 900, v = 0.08 + Math.random() ** 3 * 0.5, len = R * (0.006 + Math.random() * 0.01);
+      for (let k = 0; k < len * 4; k++) d[(at + k) % n] += v * Math.sin((2 * Math.PI * hz * k) / R) * Math.exp(-k / len) * Math.min(1, k / 24);
+    }
+    return this.buf;
+  }
+
+  /** The window you would hear the rain on, or null: it has to rain, and you have to stand near one. */
+  rainAt(zone) {
+    if (!wet()) return null;
+    const { x, z } = this.world.me;
+    const near = GLASS.filter((g) => zoneAt(g.x, g.z) === zone).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0];
+    return near && Math.hypot(near.x - x, near.z - z) < RAIN_REACH ? near : null;
+  }
+  startRain(at) {
+    const c = audio.context();
+    const src = c.createBufferSource(); src.buffer = this.drops(); src.loop = true;
+    const pane = c.createBiquadFilter(); pane.type = 'lowpass'; pane.frequency.value = 1100;
+    const g = c.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(RAIN_GAIN, c.currentTime, 0.5);
+    const p = audio.panner(at, { ref: 1, max: RAIN_REACH, rolloff: 1, distance: 'linear' });
+    src.connect(pane).connect(g).connect(p);
     src.start();
-    return g;
+    this.rain = { src, g, p, at };
+  }
+  stopRain() {
+    const { src, g, p } = this.rain;
+    this.rain = null;
+    const t = audio.context().currentTime;
+    g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, 0.15);
+    src.onended = () => { src.disconnect(); g.disconnect(); audio.release(p); };
+    src.stop(t + 0.9);
   }
 
   tick() {
-    if (!audio.running() || document.hidden) return;
-    const c = audio.context();
-    const w = this.world;
-    const zone = zoneAt(w.me.x, w.me.z);
-    const busy = Math.min(1, 0.45 + w.players.size * 0.06); // a fuller club murmurs more
-    Object.entries(LEVELS).forEach(([name, at]) => {
-      const v = (at[zone] || 0) * GAIN[name] * (name === 'murmur' ? busy : 1);
-      if (!v && !this.loops[name]) return;
-      const g = this.loops[name] || (this.loops[name] = this.loop(name));
-      if (g.want === v) return;
-      g.want = v;
-      g.gain.setTargetAtTime(v, c.currentTime, 0.7);
-    });
-    if (performance.now() > this.nextPiano) {
+    if (!audio.running()) return;
+    const zone = zoneAt(this.world.me.x, this.world.me.z);
+    const at = this.rainAt(zone);
+    if (this.rain && this.rain.at !== at) this.stopRain();
+    if (at && !this.rain) this.startRain(at);
+    if (performance.now() > this.nextPiano && !document.hidden) {
       this.nextPiano = performance.now() + 80000 + Math.random() * 90000;
       if (['liars', 'entrance', 'back'].includes(zone)) this.piano();
     }
@@ -90,6 +100,6 @@ export class Ambience {
       });
     });
     this.pianoUntil = performance.now() + end * 1000;
-    setTimeout(() => { out.disconnect(); if (out.muffler) out.muffler.disconnect(); }, end * 1000 + 500);
+    setTimeout(() => { audio.release(out); }, end * 1000 + 500);
   }
 }

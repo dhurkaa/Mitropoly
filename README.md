@@ -108,7 +108,7 @@ Prefer panels? **⚙️ Settings → Immersive HUD** off brings back the classic
 | Poker | **F** fold, **C** check or call (while it's your turn). Type an amount in the bet box and press **Enter** to bet or raise. Min, ½ Pot, Pot and Max fill in the box |
 | Peeking | Hold **Space** to look at your cards. On a touch screen, press and hold the cards |
 | The bar | Walk up to the counter and press **E** to order. **G** sip, **X** put it down (on the bar) or throw it away |
-| Pool | Move the mouse to aim. Hold **left mouse**, pull back and push forward to shoot; or choose the power bar in Settings. Click the small ball for spin, **V** the view from above. With the cue ball in hand, click where it goes |
+| Pool | Move the mouse to aim. Hold **left mouse**, drag back to set the power (0–100%), release to shoot. Back to 0%, **right mouse** or **Esc** while holding: no shot. Click the small ball for spin, **V** the view from above. With the cue ball in hand, click where it goes |
 | The club | **E** uses what you stand next to: the wheel, the cat, the evidence locker, the Wall of Fame. **P** opens photo mode while you are on your feet |
 | A police raid | **H** to hide, then the key it shows. On a phone: tap HIDE, then swipe the way it points |
 | Blackjack, Spy, Werewolf, Liar's Table | Buttons at the bottom of the screen for everything you can do, and 📜 for the rules. Blackjack: **H** hit, **S** stand, **D** double, **P** split, **U** surrender. Liar's Table: **P** play the picked cards, **L** call LIAR! Hold **Space** to look at your folder, role card, cards or dice |
@@ -148,7 +148,7 @@ It then opens fullscreen and starts faster. The menus and the character editor w
 | Giving | Tap a player and pick what to give |
 | Map | ☰ → 🗺️ Map: tap **Go** and you walk there |
 | Blackjack, Spy, Werewolf, Liar's Table | Big buttons at the bottom. Press and hold 👀 to look at your folder, role card, cards or dice |
-| Pool | Drag to aim; the wheel at the side aims finely. Pull the power slider down and let go to shoot. Tap the small ball for spin. With the cue ball in hand, drag it into place |
+| Pool | Drag to aim; the wheel at the side aims finely. Drag back on the power slider, or on the table behind the cue ball, to set the power; lift your finger to shoot. Back to 0% or ✕: no shot. Tap the small ball for spin. With the cue ball in hand, drag it into place |
 | Any table | Drag to look, pinch to zoom, double-tap for the view from above |
 | Monopoly | The buttons at the bottom show what you can do now. Hold a space to see its card. 🏠 your properties, 🤝 trade |
 | Poker | Hold your cards to peek. Fold, Call and Raise at the bottom right; Raise opens a number pad |
@@ -269,7 +269,7 @@ Both are played by talking. Nobody else ever receives your secret: the server on
 
 - The opening is a lag or a coin flip. After a legal break the first ball potted on purpose decides who has solids and who has stripes. Clear your group, call a pocket for the 8 and pot it.
 - **Fouls** (the wrong ball first, no ball to a cushion, the cue ball in a pocket or off the table, out of time) give the other side the cue ball in hand. The 8 potted early, in the wrong pocket or together with the cue ball loses the frame.
-- You walk round the table and play with the cue: aim, spin, raised cue for jumps and curves, and a shot clock. A guide line shows where the ball goes, as long as the host allows it.
+- You walk round the table and play with the cue: aim, drag back to set the power, release to shoot. Only the distance you drag counts, never the speed, and the aim stands still meanwhile. There is also spin, a raised cue for jumps and curves, and a shot clock. A guide line shows where the ball goes, as long as the host allows it.
 - The slate on the wall shows the frames. **House rules** has the stake, the clock, the length of the match, the guide lines, the opening, who breaks next, and how strict the 8 is.
 
 ## Darts
@@ -331,7 +331,8 @@ Every sound is generated in code and comes from where it happens in the room. Th
 - **Footsteps** on each step of the walk cycle: a wooden thump and click, sometimes a creak. They are muffled on the rugs and louder when running. Landing a jump makes a thump.
 - **Chairs** creak when anyone sits down or stands up.
 - **Tables:** dice rattle in the roller's hand and click on each bounce, and tokens tap on every space. At poker you hear cards being dealt, chips, and a knock on the table for a check.
-- **Fireplace:** a low roar with quiet crackles and pops. It's local: silent beyond about 6 m and louder as you walk up to it.
+- **Windows:** soft rain on the glass, only near a window and only while it rains in Mitrovica. There is no wind, hum or murmur anywhere: between sounds the club is silent.
+- **Fireplace:** quiet crackles and pops, nothing in between. It's local: silent beyond about 6 m and louder as you walk up to it.
 - **Bar:** the bartender pours, glasses clink, sips gulp, and a thrown-away glass breaks.
 - **Chalkboard:** the eraser and the chalk scratching out new numbers.
 - **Darts:** a whoosh as the dart leaves the hand, a thunk in the board (harder in the wall), a clatter on the floor, the darts being pulled out, a cheer for 180s and bulls, a groan for a bust.
@@ -410,10 +411,10 @@ public/
   js/room.js        The detailed club room (bar, fireplace, posters, lights…)
   js/venueLayout.js Floor plan of the club: areas, doorways, what can be seen and heard from where
   js/venue.js       The other areas: walls, furniture, signs, lamps, and drawing only what is in view
-  js/ambience.js    Music and sounds of each area
+  js/ambience.js    The piano that plays by itself, and rain on the windows while it rains in Mitrovica
   js/clubWorld.js   The newer tables in the 3D room; js/clubKit.js is their common base (ClubTable)
   js/blackjackTable.js / js/liarsTable.js / js/backRoomTables.js   Those tables and their animations
-  js/poolTable.js   The pool table in 3D, cues and shots; js/poolHud.js aiming, power and spin
+  js/poolTable.js   The pool table in 3D, cues and shots; js/poolHud.js aiming, power and spin, js/poolStroke.js drag distance → power
   js/dealer.js      The live dealer
   js/held.js        Cards, folders and dice you look at in your hands
   js/clubHud.js     Their buttons; js/clubRules.js the rules sheets; js/clubMenus.js host options, own places, map
@@ -474,12 +475,13 @@ test/
   diff.mjs          Phone state patches rebuild the exact state (20,000 random changes)
   blackjack.js / social.js / club.js   Rules of the newer tables, and how they behave in a lobby
   pool.js           Pool: the physics, every rule, 25 simulated matches
+  cue.mjs           The pool cue: the same drag is the same power, whatever the frame rate; clicks never shoot
   progress.js       XP, levels, every achievement can be earned, challenges, the wheel, cosmetics, rivals
   raid.js           Raids: who is caught, clocks standing still, locked Maka, bail
   fun.js            The Wall of Fame, bounties and side bets (no Maka lost or made), tipsy, the weather
   venue.mjs         The floor plan: every area can be reached, nothing blocks a door, sound through walls
   browser-club.mjs  Poker and Blackjack with their dealers, Spy, Werewolf, Liar's Table, Pool, the map, the club's own life,
-                    raids, photo mode, the start screen and the interiors, played in Chrome (clubPlay.mjs has the
+                    raids, photo mode, the start screen, the interiors, and a minute of silence in every area (no steady noise), played in Chrome (clubPlay.mjs has the
                     play-throughs, shared with the phone tests)
   mobile.mjs        The whole game by touch on an emulated phone and iPad, with a desktop player in the lobby;
                     checks every screen for covered, tiny or cut-off controls

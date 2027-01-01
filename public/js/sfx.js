@@ -3,7 +3,7 @@
  *
  *   play(name, { at, gain, delay, ...params })  – a one-shot effect; `at` places it in 3D
  *   say(text, { getPos, pitch })                – gibberish character voice on the voice-over channel
- *   startFire(pos)                              – looping fireplace roar + random crackles
+ *   startFire(pos)                              – the fireplace: random crackles
  */
 import * as A from './audio.js';
 
@@ -19,7 +19,6 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 
 // ---------------- noise buffers ----------------
 let whiteBuf = null;
-let brownBuf = null;
 function white(c) {
   if (!whiteBuf) {
     whiteBuf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
@@ -27,18 +26,6 @@ function white(c) {
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   }
   return whiteBuf;
-}
-function brown(c) {
-  if (!brownBuf) {
-    brownBuf = c.createBuffer(1, c.sampleRate * 4, c.sampleRate);
-    const d = brownBuf.getChannelData(0);
-    let last = 0;
-    for (let i = 0; i < d.length; i++) {
-      last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
-      d[i] = last * 3.5;
-    }
-  }
-  return brownBuf;
 }
 
 // ---------------- building blocks ----------------
@@ -333,6 +320,8 @@ const SOUNDS = {
     hiss(c, d, t, { type: 'bandpass', f: 1500 + 1500 * k, q: 1.2, dur: 0.018, gain: 0.3 * k });
     return 0.1;
   },
+  /** The power meter passes a quarter: a tiny tick, higher the harder. */
+  poolTick(c, d, t, o) { return tone(c, d, t, { type: 'triangle', f: 1150 + 170 * (o.step || 0), dur: 0.018, gain: 0.09, attack: 0.0008 }); },
   /** Two balls: a bright, short click. */
   poolClick(c, d, t, o) {
     const k = Math.max(0.03, o.strength ?? 0.4);
@@ -470,7 +459,8 @@ const SOUNDS = {
   cuffs(c, d, t) { [0, 0.07, 0.14, 0.34, 0.41].forEach((k) => { hiss(c, d, t + k, { type: 'highpass', f: 3600, dur: 0.02, gain: 0.2 }); tone(c, d, t + k, { type: 'square', f: 2100, f2: 1500, dur: 0.02, gain: 0.04 }); }); return 0.5; },
   chain(c, d, t) { [0, 0.05, 0.11, 0.15].forEach((k) => tone(c, d, t + k, { type: 'square', f: rnd(2200, 3600), dur: 0.025, gain: 0.018 })); return hiss(c, d, t, { type: 'bandpass', f: 380, q: 1, attack: 0.05, dur: 0.25, gain: 0.08 }); },
   shutter(c, d, t) { hiss(c, d, t, { type: 'highpass', f: 2200, dur: 0.03, gain: 0.35 }); return hiss(c, d, t + 0.09, { type: 'highpass', f: 1500, dur: 0.05, gain: 0.25 }); },
-  snore(c, d, t) { hiss(c, d, t, { type: 'bandpass', f: 180, f2: 260, q: 2.5, attack: 0.35, dur: 1, gain: 0.35 }); return hiss(c, d, t + 1.35, { type: 'bandpass', f: 950, f2: 520, q: 1.5, attack: 0.2, dur: 0.9, gain: 0.07 }) + 1.35; },
+  /** Only the rumble: breathing out again and again sounded like wind. */
+  snore(c, d, t) { return hiss(c, d, t, { type: 'bandpass', f: 180, f2: 260, q: 2.5, attack: 0.35, dur: 1, gain: 0.35 }); },
   hiccup(c, d, t) { tone(c, d, t, { type: 'triangle', f: 290, f2: 660, attack: 0.01, dur: 0.07, gain: 0.16 }); hiss(c, d, t, { type: 'bandpass', f: 1300, q: 2, dur: 0.05, gain: 0.12 }); return 0.1; },
   gasp(c, d, t) { return hiss(c, d, t, { type: 'bandpass', f: 700, f2: 1900, q: 1.4, attack: 0.12, dur: 0.22, gain: 0.2 }); },
   sigh(c, d, t) { return hiss(c, d, t, { type: 'bandpass', f: 900, f2: 380, q: 0.8, attack: 0.15, dur: 0.8, gain: 0.16 }); },
@@ -508,7 +498,7 @@ export function play(name, opts = {}) {
     out.gain.value = opts.gain ?? 1;
     out.connect(p || A.bus('sfx'));
     const dur = fn(c, out, t, opts) || 1;
-    setTimeout(() => { out.disconnect(); if (p) p.disconnect(); }, (dur + delay) * 1000 + 400);
+    setTimeout(() => { out.disconnect(); if (p) A.release(p); }, (dur + delay) * 1000 + 400);
     return dur;
   } catch (err) { warn(name, err); return 0; }
 }
@@ -580,7 +570,7 @@ export function say(text, { getPos, pitch = 160, gain = 1 } = {}) {
     src.start(t0); vib.start(t0);
     src.stop(t0 + total); vib.stop(t0 + total);
     if (getPos) A.track(p, getPos, total + 0.2);
-    setTimeout(() => { out.disconnect(); p.disconnect(); }, total * 1000 + 500);
+    setTimeout(() => { out.disconnect(); A.release(p); }, total * 1000 + 500);
     return total;
   } catch (err) { warn('say', err); return 0; }
 }
@@ -608,64 +598,40 @@ export function playClip(buffer, { getPos, gain = 1, max = 4 } = {}) {
     out.gain.linearRampToValueAtTime(0, t + len);
     src.stop(t + len + 0.02);
     if (getPos) A.track(p, getPos, len + 0.2);
-    setTimeout(() => { out.disconnect(); p.disconnect(); }, len * 1000 + 400);
+    setTimeout(() => { out.disconnect(); A.release(p); }, len * 1000 + 400);
     return len;
   } catch (err) { warn('clip', err); return 0; }
 }
 
 // ---------------- ambience ----------------
-/** The fireplace: a low breathing roar, an airy hiss, and random crackles and pops. */
+/** The fireplace: crackles and pops, and silence between them. Made only while you are near enough to hear them. */
+const FIRE_REACH = 6; // m
 export function startFire(pos) {
-  const st = { started: false, stopped: false, out: null, nodes: [] };
-  const begin = (c) => {
-    // Local to the lounge: full at 1 m, fading to silence at 6 m. On the sfx bus, so it follows that slider.
-    const p = A.panner(pos, { ref: 1, max: 6, rolloff: 1, distance: 'linear', hold: true });
-    st.out = c.createGain();
-    st.out.connect(p);
-    st.panner = p;
-    const roar = c.createBufferSource();
-    roar.buffer = brown(c);
-    roar.loop = true;
-    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 320;
-    const rg = c.createGain(); rg.gain.value = 0.3;
-    const lfo = c.createOscillator(); lfo.frequency.value = 0.23;
-    const lfoAmt = c.createGain(); lfoAmt.gain.value = 0.1;
-    lfo.connect(lfoAmt).connect(rg.gain);
-    roar.connect(lp).connect(rg).connect(st.out);
-    const air = c.createBufferSource();
-    air.buffer = white(c);
-    air.loop = true;
-    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2400; bp.Q.value = 0.6;
-    const ag = c.createGain(); ag.gain.value = 0.018;
-    air.connect(bp).connect(ag).connect(st.out);
-    roar.start(); air.start(); lfo.start();
-    st.nodes = [roar, air, lfo];
-  };
+  let out = null;
+  let panner = null;
+  const quiet = () => { if (!out) return; out.disconnect(); A.release(panner); out = panner = null; };
   const tick = () => {
-    if (st.stopped || !A.running()) return;
+    if (!A.running()) return;
+    if (!enabled || A.distance(pos) > FIRE_REACH) { quiet(); return; }
     const c = A.context();
-    if (!st.started) { begin(c); st.started = true; }
-    st.out.gain.setTargetAtTime(enabled ? 1 : 0, c.currentTime, 0.1);
-    if (!enabled) return;
+    if (!out) {
+      // Local to the lounge: full at 1 m, fading to silence at 6 m. On the sfx bus, so it follows that slider.
+      panner = A.panner(pos, { ref: 1, max: FIRE_REACH, rolloff: 1, distance: 'linear', hold: true });
+      out = c.createGain();
+      out.connect(panner);
+    }
+    if (panner.muffler) panner.muffler.set(pos, 0.1);
     const n = Math.random() < 0.7 ? 1 + Math.floor(Math.random() * 3) : 0;
     for (let i = 0; i < n; i++) {
       const tt = c.currentTime + 0.02 + Math.random() * 0.15;
       const big = Math.random() < 0.12;
       // Crackles at 40% of their old level.
-      hiss(c, st.out, tt, { type: 'highpass', f: rnd(1200, 4000), q: 0.8, dur: big ? rnd(0.01, 0.03) : rnd(0.002, 0.012), gain: (big ? rnd(0.3, 0.5) : rnd(0.06, 0.25)) * 0.4 });
-      if (big) tone(c, st.out, tt, { f: rnd(90, 140), f2: 60, dur: 0.05, gain: 0.14 * 0.4 });
+      hiss(c, out, tt, { type: 'highpass', f: rnd(1200, 4000), q: 0.8, dur: big ? rnd(0.01, 0.03) : rnd(0.002, 0.012), gain: (big ? rnd(0.3, 0.5) : rnd(0.06, 0.25)) * 0.4 });
+      if (big) tone(c, out, tt, { f: rnd(90, 140), f2: 60, dur: 0.05, gain: 0.14 * 0.4 });
     }
   };
-  const timer = setInterval(() => { if (st.panner && st.panner.muffler) st.panner.muffler.set(pos, 0.1); tick(); }, 150);
-  return {
-    stop() {
-      st.stopped = true;
-      clearInterval(timer);
-      st.nodes.forEach((n) => { try { n.stop(); } catch { /* already stopped */ } });
-      if (st.out) st.out.disconnect();
-      if (st.panner) st.panner.disconnect();
-    },
-  };
+  const timer = setInterval(tick, 150);
+  return { stop() { clearInterval(timer); quiet(); } };
 }
 
 export function setEnabled(on) { enabled = on; }

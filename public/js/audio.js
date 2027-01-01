@@ -145,6 +145,12 @@ export function panner(pos, { ref = 1.5, rolloff = 1.2, max = 40, channel = 'sfx
   return p;
 }
 
+/** How far your ears are from a point (m). */
+export function distance(p) { const e = ears(); return e ? Math.hypot(e.x - p.x, e.y - p.y, e.z - p.z) : Infinity; }
+
+/** A 3D sound is over: take its panner (and the muffler behind it) out of the graph. */
+export function release(p) { p.disconnect(); if (p.muffler) p.muffler.disconnect(); }
+
 /** Keep a panner glued to a moving object until `seconds` from now. */
 export function track(node, getPos, seconds) {
   if (!ctx) return;

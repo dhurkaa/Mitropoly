@@ -85,8 +85,8 @@ export const CLUB_RULES = {
         ${row(big('🔁'), 'You go on as long as you pot your own. A miss or a foul ends your turn. 2 against 2: partners take turns at the table.')}
         ${row(big('🎱'), 'Only the 8 left? <b>Call its pocket</b> first: aim and press <kbd>E</kbd>, or click / tap the pocket from above.')}` },
       { label: 'Shooting', html: `
-        ${row(big('🖱️'), '<b>Mouse</b>: move to aim, <kbd>A</kbd> <kbd>D</kbd> for a hair. Hold the left button, pull back, push forward: the speed of the push is the strength. Right button: from above. Settings has a power bar instead.')}
-        ${row(big('👆'), '<b>Touch</b>: drag to aim, the wheel at the side for a hair. Pull the slider down and let go. Double-tap: from above. Pinch: closer.')}
+        ${row(big('🖱️'), '<b>Mouse</b>: move to aim, <kbd>A</kbd> <kbd>D</kbd> for a hair. Hold the left button and <b>drag back to set the power, release to shoot</b>. Only how far you drag counts, and the aim stands still meanwhile. No shot after all? Back to 0% and let go, or press the right button or <kbd>Esc</kbd>. Right button without the left: from above.')}
+        ${row(big('👆'), '<b>Touch</b>: drag to aim, the wheel at the side for a hair. <b>Drag back to set the power, release to shoot</b>: on the slider, or on the table behind the cue ball. Back to 0% or ✕: no shot. Double-tap: from above. Pinch: closer.')}
         ${row(big('🌀'), '<b>Spin</b>: drag the red dot on the cue ball (or hold <kbd>Space</kbd> and move the mouse). High: it follows. Low: it comes back. Left or right: it turns off the cushions.')}
         ${row(big('✋'), '<b>Ball in hand</b>: put the cue ball where you like, green is fine, red is not. <kbd>R</kbd> picks it up again.')}` },
       { label: 'Fouls', html: `

@@ -67,6 +67,7 @@ export class Voice {
       this.localAnalyser = this.ctx.createAnalyser();
       this.localAnalyser.fftSize = 512;
       src.connect(this.localAnalyser);
+      this.localSource = src;
     } catch (err) {
       micError = err;
       this.stream = null; // listen-only
@@ -85,6 +86,7 @@ export class Voice {
     [...this.peers.keys()].forEach((id) => this.closePeer(id));
     if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
     this.stream = null;
+    if (this.localSource) { this.localSource.disconnect(); this.localSource = null; }
     this.localAnalyser = null; // the shared context stays open for sound effects
     this.ctx = null;
     this.socket.emit('voice', false);

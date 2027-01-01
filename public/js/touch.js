@@ -62,7 +62,8 @@ export class TouchControls {
     const f = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t0: now, moved: false, trail: [], kind: 'look' };
     const w = this.world;
     const seated = Boolean(w.mySeat());
-    if (e.clientY < 22) f.kind = 'top';
+    if (this.on.busy && this.on.busy()) f.kind = 'none'; // one hand on the pool cue: another finger on the view does nothing
+    else if (e.clientY < 22) f.kind = 'top';
     else if (seated) {
       if ([...this.fingers.values()].some((o) => o.kind === 'look' || o.kind === 'pinch')) this.startPinch(f);
       else if (w.mySeat().table === 'monopoly') f.hold = setTimeout(() => this.startHold(f), HOLD_MS);
@@ -91,7 +92,7 @@ export class TouchControls {
     if (f.kind === 'dart') { this.moveDart(f, dx, dy, e.timeStamp || now); return; } // the finger's own clock: right even when a frame is late
     if (f.kind !== 'look') return;
     if (f.holding) { this.on.hold(this.world.spaceAt(f.x, f.y), f.x, f.y); return; }
-    if (f.moved && this.on.drag && this.on.drag(f.x, f.y, dx, dy)) return;
+    if (f.moved && this.on.drag && this.on.drag(f.x, f.y, dx, dy, f)) return;
     const k = LOOK * prefs.look * (this.world.camera.fov / 70);
     if (f.moved) this.world.look(dx * k, dy * k);
   }
@@ -103,6 +104,8 @@ export class TouchControls {
     this.world.looking = this.fingers.size > 0;
     f.gone = true;
     clearTimeout(f.hold);
+    if (f.kind === 'none') return;
+    if (this.on.dragEnd) this.on.dragEnd(f, cancelled);
     const now = e.timeStamp || performance.now();
     if (f.kind === 'joy') this.endJoy();
     if (f.kind === 'pinch') { this.fingers.forEach((o) => { if (o.kind === 'pinch') { o.kind = 'look'; o.moved = true; } }); return; }

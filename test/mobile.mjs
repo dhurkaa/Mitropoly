@@ -2,16 +2,17 @@
  * The whole game with touch only, on emulated phones and an iPad, with a desktop player in the same
  * lobby. Every group is independent (its own server and browser), so they can run side by side:
  *
- *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | pool | map | life | raid
+ *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | pool | cue | map | life | raid
  *
  * Without a group, all of them run, two at a time. SHOTS=<folder> saves screenshots.
  */
+import { powerOf, TOUCH_FULL } from '../public/js/poolStroke.js';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { start, sleep } from './phone.mjs';
 import * as play from './clubPlay.mjs';
 
-const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map', 'life', 'raid', 'fun'];
+const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'cue', 'map', 'life', 'raid', 'fun'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -81,6 +82,49 @@ const tapWorld = async (P, vec) => { const p = await P(`(async () => { const T =
 /** A menu entry behind ☰. */
 const menu = async (P, item) => { await P.tap('#m-menu'); await P.until(shown(`.mm-item[data-m="${item}"]`), 4000); await sleep(260); await P.tap(`.mm-item[data-m="${item}"]`); await sleep(120); };
 const say = (P) => P(`[...document.querySelectorAll('.toast-item')].map((x) => x.innerText).join(' | ')`);
+
+/** The cue with real touches: the slider, the cloth behind the cue ball, and ✕. ways: held upright? (a phone is always held sideways) */
+async function cue(A, ways) {
+  const P = '__app.world.club.tables.pool';
+  await A.emit('sit', { table: 'pool', seat: 0 }); await sleep(600);
+  await A.emit('club', { table: 'pool', type: 'start', data: { mode: 'practice' } }); await A.until(`${P}.placing()`, 15000, 'practice');
+  await A('__app.pool.putDown()'); await A.until(`${P}.myShot() && !${P}.placing() && !__app.pool.above`, 5000); await sleep(1500);
+  await A(`(() => { const p = __app.pool; window.__shots = []; p.shoot = (k) => { __shots.push(k); p.t.mine.pull = 0; }; })()`);
+  const aim = () => A(`JSON.stringify([${P}.mine.yaw, __app.world.me.pitch])`);
+  const frames = () => A('new Promise((r) => { let n = 4; const f = () => (n-- ? requestAnimationFrame(f) : r()); f(); })');
+  const meter = () => A(`document.querySelector('.pl-power').innerText.trim()`);
+  const go = async ([x, y], [bx, by], d, n, end) => {
+    const was = await aim(); const to = (k) => [x + bx * d * k, y + by * d * k];
+    await A.touch('touchStart', [[x, y]]); for (let i = 1; i <= n; i++) { await sleep(16); await A.touch('touchMove', [to(i / n)]); }
+    await frames(); const r = { shown: await meter(), held: was === await aim() };
+    if (end) await end(to); else await A.touch('touchEnd', []);
+    await frames(); r.shots = JSON.parse(await A('JSON.stringify(__shots.splice(0))')); return r;
+  };
+  const knob = () => A(`(() => { const r = document.querySelector('.pl-slide i').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  /** A point of the cloth behind the cue ball, and the way back on the screen. */
+  const behind = (m) => A(`(() => { const t = ${P}; const at = (k) => { const v = t.ballAt(t.mine.x + Math.sin(t.mine.yaw) * k, t.mine.z + Math.cos(t.mine.yaw) * k).project(__app.world.camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; }; const a = at(0), b = at(0.3); const d = Math.hypot(b[0] - a[0], b[1] - a[1]); const w = __app.pool.above ? [(b[0] - a[0]) / d, (b[1] - a[1]) / d] : [0, 1]; return [[a[0] + w[0] * ${m}, a[1] + w[1] * ${m}], w]; })()`);
+  const good = (r) => r.shots.length === 1 && `${Math.round(r.shots[0] * 100)}%` === r.shown && r.held;
+  const seen = [];
+  for (const up of ways) {
+    await A.turn(up); await sleep(900); const way = up ? 'upright' : 'sideways';
+    await screenCheck(A, `Pool: the cue, ${way}`, { needs: ['.pl-slide', '.pl-fine', '.pl-ball'], free: [] });
+    const a = await go(await knob(), [0, 1], 75, 3); const b = await go(await knob(), [0, 1], 75, 15);
+    ok(good(a) && good(b), `${way}: drag the slider back, lift the finger: one shot at the strength shown (${a.shown}), the aim stands still`, JSON.stringify([a, b]));
+    const [at, w] = await behind(30); const c = await go(at, w, 75, 6);
+    ok(good(c), `${way}: the same on the table behind the cue ball (${c.shown})`, JSON.stringify([c, at]));
+    seen.push(a.shots[0], b.shots[0], c.shots[0]);
+    const full = await go(await knob(), [0, 1], 150, 8); ok(full.shots[0] === 1, `${way}: the whole slider is 100%`, JSON.stringify(full));
+    const zero = await go(await knob(), [0, 1], 90, 5, async (to) => { await A.touch('touchMove', [to(0)]); await frames(); ok(await meter() === '0%', 'back at the start the meter shows 0%'); await A.touch('touchEnd', []); });
+    ok(!zero.shots.length, `${way}: back to 0%: no shot`);
+    const x = await go(await knob(), [0, 1], 90, 5, async (to) => { const [cx, cy] = await A.at('.pl-x'); await A.shot(`club-pool-cue-${way}`); await A.touch('touchStart', [[...to(1), 0], [cx, cy, 1]]); await sleep(60); await A.touch('touchEnd', [[...to(1), 0]]); await A.touch('touchEnd', []); });
+    ok(!x.shots.length && !(await A(shown('.pl-x'))), `${way}: ✕ with the other thumb: no shot`, JSON.stringify(x));
+  }
+  ok(seen.every((p) => p === powerOf(75, TOUCH_FULL)), 'the same distance is the same power: slider or table, fast or slow, on this screen and every other', JSON.stringify(seen));
+  await A.turn(false); await sleep(700);
+  const side = await aim(); await A.drag([A.w * 0.62, A.h * 0.5], [A.w * 0.72, A.h * 0.5]); ok(await aim() !== side && await A('__shots.length === 0'), 'dragging sideways still aims');
+  await A('__app.pool.toggleAbove(true)'); await sleep(900);
+  const [at, w] = await behind(24); const top = await go(at, w, 75, 6); ok(good(top) && top.shots[0] === seen[0], `from above: back along the cue (${top.shown})`, JSON.stringify([top, at, w]));
+}
 
 await T.run(async () => {
   // ======================================================================
@@ -521,6 +565,9 @@ await T.run(async () => {
       }
     }
   }
+
+  // ======================================================================
+  if (group === 'cue') { const A = await T.page('Ana', 'android'); await T.host(A); await cue(A, [false]); const B = await T.page('Bo', 'ipad'); await T.host(B); await cue(B, [false, true]); }
 
   // ======================================================================
   if (group === 'tablet') {

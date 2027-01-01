@@ -20,7 +20,7 @@ export class MenuMusic {
     this.timer = setInterval(() => this.ahead(), 250);
   }
   setOn(on) { localStorage.setItem(KEY, on ? 'on' : 'off'); if (!on) this.hush(0.25); }
-  hush(s) { if (this.out) { const c = A.context(); this.out.gain.cancelScheduledValues(c.currentTime); this.out.gain.setTargetAtTime(0, c.currentTime, s / 3); this.out = null; } }
+  hush(s) { if (this.out) { const c = A.context(); this.out.gain.cancelScheduledValues(c.currentTime); const o = this.out; o.gain.setTargetAtTime(0, c.currentTime, s / 3); setTimeout(() => o.disconnect(), s * 1000 + 3500); /* after the last note */ this.out = null; } }
   stop() { clearInterval(this.timer); this.hush(1.2); }
 
   ahead() {
