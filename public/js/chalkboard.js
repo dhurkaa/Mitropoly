@@ -363,6 +363,71 @@ export class Chalkboard {
   }
 }
 
+/**
+ * The smaller slates next to the newer tables: a title, up to two lists (name, number) side by side,
+ * and a line at the bottom. Painted again only when something on it changes.
+ */
+const SLATE = { w: 960, h: 600, rows: 5 };
+export class ScoreSlate {
+  constructor({ w = 2.3, onSound = () => {} } = {}) {
+    this.onSound = onSound;
+    this.canvas = canvas(SLATE.w, SLATE.h);
+    this.tex = new THREE.CanvasTexture(this.canvas);
+    this.tex.colorSpace = THREE.SRGBColorSpace;
+    this.tex.anisotropy = 4;
+    const h = (w * SLATE.h) / SLATE.w;
+    const wood = new THREE.MeshStandardMaterial({ color: '#5b3a20', roughness: 0.55 });
+    this.group = new THREE.Group();
+    const back = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, h + 0.16, 0.05), wood); back.position.z = 0.025;
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: this.tex, color: new THREE.Color(0.72, 0.72, 0.72) })); face.position.z = 0.056;
+    face.userData.dynamic = true;
+    const ledge = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, 0.03, 0.1), wood); ledge.position.set(0, -h / 2 - 0.09, 0.07);
+    this.group.add(back, face, ledge);
+    this.key = null;
+    this.set({ title: '', lists: [] });
+    if (document.fonts && document.fonts.load) document.fonts.load(`60px ${CHALK_FONT}`).then(() => { const d = this.data; this.key = null; this.set(d, true); }).catch(() => {});
+  }
+
+  /** lists: [{ head, unit, rows: [[name, number], …] }], best first. */
+  set(data, quiet = false) {
+    const key = JSON.stringify(data);
+    if (key === this.key) return;
+    const first = this.key === null;
+    this.key = key;
+    this.data = data;
+    const g = this.canvas.getContext('2d');
+    const P = Chalkboard.prototype; // its chalk handwriting
+    const { w, h } = SLATE;
+    const layer = canvas(w, h);
+    const c = layer.getContext('2d');
+    P.text.call(P, c, data.title, 44, 84, 66, { max: w - 88, seed: data.title });
+    P.squiggle.call(P, c, 44, 104, Math.min(w - 90, P.measure.call(P, c, data.title, 66)), data.title);
+    const many = data.lists.length;
+    data.lists.forEach((l, i) => {
+      const x0 = 44 + (i * (w - 60)) / many, x1 = x0 + (w - 60) / many - 36;
+      P.text.call(P, c, l.head, x0, 168, 42, { alpha: 0.85, seed: l.head });
+      P.text.call(P, c, l.unit, x1, 168, 36, { align: 'right', alpha: 0.7, seed: l.unit });
+      P.line.call(P, c, x0, 184, x1, 186, l.head, 0.5);
+      if (!l.rows.length) P.text.call(P, c, 'Nobody yet', (x0 + x1) / 2, 320, 46, { align: 'center', alpha: 0.55, seed: 'none' });
+      l.rows.slice(0, SLATE.rows).forEach(([name, n], k) => {
+        const y = 244 + k * 62;
+        P.text.call(P, c, name, x0, y, 50, { max: (x1 - x0) * 0.68, seed: name });
+        P.text.call(P, c, typeof n === 'string' ? n : String(n), x1, y, 52, { align: 'right', seed: `${name}${n}`, color: String(n).startsWith(MINUS) ? '#ffe0dc' : String(n).startsWith('+') ? '#e9ffd9' : undefined });
+      });
+    });
+    if (data.foot) P.text.call(P, c, data.foot, w / 2, h - 28, 42, { align: 'center', color: '#ffe27a', max: w - 88, seed: data.foot });
+    const rnd = seeded('grain');
+    c.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 9000; i++) { c.fillStyle = `rgba(0,0,0,${0.25 + rnd() * 0.6})`; c.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 1.6, 1 + rnd() * 1.4); }
+    const s = seeded('slate');
+    g.fillStyle = '#26302c'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2600; i++) { g.fillStyle = s() > 0.5 ? 'rgba(255,255,255,.03)' : 'rgba(0,0,0,.06)'; g.fillRect(s() * w, s() * h, 2 + s() * 3, 2 + s() * 3); }
+    g.drawImage(layer, 0, 0);
+    this.tex.needsUpdate = true;
+    if (!first && !quiet) this.onSound('chalk');
+  }
+}
+
 /** The same scoreboard as an HTML table (the 📋 Scoreboard popup). */
 export function scoreTableHtml(rows, { me, esc }) {
   if (!rows || !rows.length) return '<p class="muted">No hands yet. Sit down at the poker table to get on the board.</p>';

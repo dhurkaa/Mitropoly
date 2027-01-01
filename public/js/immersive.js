@@ -5,6 +5,8 @@ import { tileHtml } from './okeyHud.js';
 import { fade } from './ui.js';
 import { isMobile, onPref } from './device.js';
 import * as DS from './dartsScore.js';
+import { TABLES, CLUB, whereText } from './tableList.js';
+import { placeLine } from './clubMenus.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -16,10 +18,14 @@ const WHEEL_HOLD_MS = 220;
 
 /** First-time hints, once per place. Dismissed ones never come back (until reset in Settings). */
 const HINTS = {
-  room: '<b>Welcome!</b> <kbd>WASD</kbd> walk · <kbd>E</kbd> use what you look at · hold <kbd>B</kbd> for emotes · <kbd>Enter</kbd> chat · hold <kbd>TAB</kbd> for players &amp; scores · <kbd>Esc</kbd> menu',
+  room: '<b>Welcome!</b> <kbd>WASD</kbd> walk · <kbd>E</kbd> use what you look at · hold <kbd>B</kbd> for emotes · <kbd>Enter</kbd> chat · hold <kbd>TAB</kbd> for players &amp; scores · <kbd>M</kbd> map · <kbd>Esc</kbd> menu',
   monopoly: '<b>Monopoly</b> · <kbd>R</kbd> roll · <kbd>B</kbd> buy · <kbd>E</kbd> end turn · <kbd>P</kbd> your property cards · <kbd>T</kbd> trade · <kbd>V</kbd> overhead view · hold <kbd>TAB</kbd> for money &amp; scores',
   poker: '<b>Poker</b> · hold <kbd>SPACE</kbd> to peek · <kbd>F</kbd> fold · <kbd>C</kbd> check / call · type an amount and <kbd>Enter</kbd> to raise · hold <kbd>TAB</kbd> for scores',
   okey: '<b>Okey</b> · drag tiles on your rack · click the pile (or your left neighbour\'s tile) to draw · drag a tile to your discard spot on the right to throw it, or into the middle to finish · hold <kbd>TAB</kbd> for scores',
+  blackjack: '<b>Blackjack</b> · put chips in your circle with the buttons, then <kbd>H</kbd> hit · <kbd>S</kbd> stand · <kbd>D</kbd> double · <kbd>P</kbd> split · get closer to 21 than the dealer · 📜 has the rules',
+  liars: "<b>Liar's Table</b> · hold <kbd>SPACE</kbd> to look at your cards · click 1 to 3 of them and play them face down · <kbd>L</kbd> calls LIAR! · 📜 has the rules",
+  spy: '<b>Spy</b> · hold <kbd>SPACE</kbd> to open your folder · ask your questions out loud, then click who you asked · one of you has no idea where you are · 📜 has the rules',
+  werewolf: '<b>Werewolf</b> · hold <kbd>SPACE</kbd> to look at your card · at night the screen goes dark until it is your turn · by day: talk, then vote · 📜 has the rules',
   darts: '<b>Darts</b> · aim with the mouse · hold <kbd>left mouse</kbd> to wind up, release to throw · <kbd>right mouse</kbd> steadies your hand · hold <kbd>TAB</kbd> for the scoreboard (rules: Esc → Controls &amp; rules)',
 };
 
@@ -119,11 +125,13 @@ export class Immersive {
       <div class="em-list">
         ${item('resume', '▶ Resume', 'primary', 'Esc')}
         ${item('lobby', `👥 Players &amp; tables${body.contains('pin-lobby') ? ' (shown)' : ''}`)}
-        ${item('voice', voiceLabel, v && v.enabled && !v.muted ? 'on' : '', v && v.enabled && v.stream ? 'M' : '')}
-        ${table ? item('table', `📋 ${{ monopoly: 'Monopoly', poker: 'Poker', okey: 'Okey' }[table]} panel${body.contains('pin-table') ? ' (shown)' : ''}`) : ''}
+        ${item('voice', voiceLabel, v && v.enabled && !v.muted ? 'on' : '', v && v.enabled && v.stream ? 'K' : '')}
+        ${item('map', '🧭 Map &amp; go to…', '', 'M')}
+        ${table ? item('table', `📋 ${TABLES[table].short || TABLES[table].name} panel${body.contains('pin-table') ? ' (shown)' : ''}`) : ''}
         ${table === 'monopoly' ? item('cam', `🎥 Dice camera: ${a.world.autoCam ? 'on' : 'off'}`) : ''}
         ${table ? item('view', '🗺️ Overhead view', '', 'V') : ''}
         ${table === 'poker' ? item('lines', '🎙️ My voice lines') + item('board', '📋 Poker scoreboard') : ''}
+        ${CLUB.includes(table) ? item('rules', `📜 ${TABLES[table].name}: rules`) : ''}
         ${table ? '' : item('character', '🎨 Edit character')}
         ${item('settings', '⚙️ Settings')}
         ${item('help', '❔ Controls &amp; rules')}
@@ -159,7 +167,7 @@ export class Immersive {
     const meId = a.session.clientId;
     const me = room.players.find((p) => p.id === meId);
     const table = me && me.table;
-    const where = (p) => ({ monopoly: '🎲 Monopoly', poker: '♠ Poker', okey: '🀄 Okey' }[p.table] || '🚶 Walking');
+    const where = (p) => whereText(p.table);
     const cur = 'Maka'; // the wallet, not the Monopoly board's money
     const lobby = `<section><h4>👥 ${esc(room.settings.lobbyName)} <span class="muted">· ${esc(room.code)} · ${room.players.length} here</span></h4>
       <ul class="tb-list">${room.players.map((p) => `<li class="${p.connected ? '' : 'off'}">
@@ -172,6 +180,7 @@ export class Immersive {
     if (table === 'monopoly') tableHtml = this.tabMonopoly(a.board ? a.board.currency : cur);
     else if (table === 'poker') tableHtml = this.tabPoker(cur);
     else if (table === 'okey') tableHtml = this.tabOkey();
+    else if (CLUB.includes(table)) tableHtml = `<section><h4>${TABLES[table].icon} ${TABLES[table].name}</h4>${a.clubHud.scores(table)}</section>${this.tabSummary()}`;
     const darts = a.darts && a.darts.game;
     const nearDarts = a.world && Math.hypot(a.world.me.x - 12.5, a.world.me.z + 0.8) < 7;
     if (!table && darts && (darts.players.some((p) => p.id === meId) || nearDarts)) tableHtml = this.tabDarts(darts);
@@ -252,14 +261,9 @@ export class Immersive {
   }
 
   tabSummary() {
-    const room = this.app.room;
-    const at = (t) => room.players.filter((p) => p.table === t).length;
-    return `<section><h4>🏠 Tables</h4><div class="tb-stats">
-      <div><span>🎲 Monopoly</span><b>${at('monopoly')}/8 ${room.monopolyStarted ? '· playing' : ''}</b></div>
-      <div><span>♠ Texas Hold'em</span><b>${at('poker')}/8</b></div>
-      <div><span>🀄 Okey</span><b>${at('okey')}/4</b></div>
-      <div><span>🎯 Darts</span><b>${this.app.darts && this.app.darts.game && this.app.darts.game.state !== 'over' ? `${this.app.darts.game.players.length} playing` : 'board free'}</b></div>
-    </div><p class="muted small">Walk up to a chair and press <kbd>E</kbd> to sit.</p></section>`;
+    const line = (k, name) => `<div><span>${name}</span><b>${esc(placeLine(this.app, k))}</b></div>`;
+    return `<section><h4>🏠 Tables</h4><div class="tb-stats">${Object.entries(TABLES).map(([k, T]) => line(k, `${T.icon} ${T.name}`)).join('')}${line('darts', '🎯 Darts')}</div>
+      <p class="muted small"><kbd>M</kbd> opens the map: it can walk you to any table.</p></section>`;
   }
 
   // ---------------- emote wheel (hold B) ----------------

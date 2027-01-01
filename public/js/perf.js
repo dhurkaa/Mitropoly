@@ -4,7 +4,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 /**
  * Performance helpers.
  *
- *   mergeStatic(root)        – bake every static mesh under `root` into one mesh per material
+ *   mergeStatic(root)        – bake every static mesh under `root` into one mesh per material;
+ *                              plain surfaces that differ only in colour share one too
  *                              (hundreds of draw calls become a few dozen)
  *   mergeRig(root, joints)   – the same for a character: one mesh per joint and material
  *   Quality                  – picks resolution, shadows and effects for this machine, and steps
@@ -26,19 +27,48 @@ const mergeable = (o) => o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh && !
   && !o.material.transparent && !o.userData.coarse && !o.renderOrder && o.geometry && o.geometry.attributes.position
   && !(o.geometry.morphAttributes && Object.keys(o.geometry.morphAttributes).length);
 
+/** A plain one-colour surface (no pictures, no glow): its colour can be baked into the mesh. */
+const plain = (m) => m.type === 'MeshStandardMaterial' && !m.map && !m.normalMap && !m.roughnessMap && !m.emissiveMap && !m.vertexColors
+  && !m.emissive.getHex() && !m.userData.keep;
+const shine = (m) => Math.round(m.roughness * 5) / 5;
+/** What plain surfaces must share to become one mesh: everything but the colour; nearly the same gloss will do. */
+const finish = (m) => ['plain', shine(m), Math.round(m.metalness * 5) / 5, m.envMapIntensity, m.side, m.flatShading, m.toneMapped, m.wireframe, m.customProgramCacheKey ? m.customProgramCacheKey() : ''].join('|');
+
+/** One material for many colours: a copy of `m` that takes its colour from the mesh. */
+function manyColours(m) {
+  const c = m.clone();
+  c.color.set('#ffffff');
+  c.vertexColors = true;
+  c.roughness = shine(m);
+  c.onBeforeCompile = m.onBeforeCompile; // clone() leaves these out
+  c.customProgramCacheKey = m.customProgramCacheKey;
+  return c;
+}
+
 function isDynamic(o, stop) {
   for (let a = o; a && a !== stop; a = a.parent) if (a.userData.dynamic) return true;
   return false;
 }
 
 /** Merge a list of { mesh, matrix } that share material and flags into one mesh. */
-function build(list, material, cast, receive) {
-  const geos = list.map(({ mesh, matrix }) => mesh.geometry.clone().applyMatrix4(matrix));
+function build(list, material, cast, receive, paint = false) {
+  const tints = paint && new Set(list.map(({ mesh }) => mesh.material)).size > 1;
+  const geos = list.map(({ mesh, matrix }) => {
+    const g = mesh.geometry.clone().applyMatrix4(matrix);
+    if (paint) Object.keys(g.attributes).forEach((k) => { if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); }); // no picture: no need for uv
+    if (!tints) return g;
+    const n = g.attributes.position.count;
+    const c = mesh.material.color;
+    const a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    return g;
+  });
   const merged = mergeGeometries(geos, false);
   geos.forEach((g) => g.dispose());
   if (!merged) return null;
   merged.computeBoundingSphere();
-  const m = new THREE.Mesh(merged, material);
+  const m = new THREE.Mesh(merged, tints ? manyColours(material) : material);
   m.castShadow = cast;
   m.receiveShadow = receive;
   m.userData.merged = list.length;
@@ -52,14 +82,15 @@ export function mergeStatic(root) {
   const groups = new Map();
   root.traverse((o) => {
     if (!mergeable(o) || isDynamic(o, root.parent)) return;
-    const key = `${look(o.material)}|${o.castShadow}|${o.receiveShadow}|${signature(o.geometry)}`;
-    if (!groups.has(key)) groups.set(key, { material: o.material, cast: o.castShadow, receive: o.receiveShadow, list: [] });
+    const paint = plain(o.material) && Boolean(o.geometry.attributes.normal);
+    const key = `${paint ? finish(o.material) : look(o.material)}|${o.castShadow}|${o.receiveShadow}|${paint ? Boolean(o.geometry.index) : signature(o.geometry)}`;
+    if (!groups.has(key)) groups.set(key, { paint, material: o.material, cast: o.castShadow, receive: o.receiveShadow, list: [] });
     groups.get(key).list.push({ mesh: o, matrix: new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld) });
   });
   let removed = 0;
   groups.forEach((e) => {
     if (e.list.length < 2) return;
-    const m = build(e.list, e.material, e.cast, e.receive);
+    const m = build(e.list, e.material, e.cast, e.receive, e.paint);
     if (!m) return;
     e.list.forEach(({ mesh }) => { mesh.parent.remove(mesh); });
     root.add(m);

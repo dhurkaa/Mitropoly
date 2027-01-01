@@ -114,18 +114,18 @@ html.mobile #toast { top: calc(10px + var(--st)); max-width: calc(100vw - var(--
 html.mobile .toast-item { padding: 7px 14px; border-radius: 999px; font-size: 14px; background: rgba(16,20,34,.92); text-align: center; }
 
 /* ---------- bottom sheets ---------- */
-html.mobile :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #chat) { display: none !important; }
-html.mobile :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #chat).sheet-open { display: block !important; }
-html.mobile :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #chat, #float-panel, #float-panel.wide, #keypad) {
+html.mobile :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #club-panel, #chat) { display: none !important; }
+html.mobile :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #club-panel, #chat).sheet-open { display: block !important; }
+html.mobile :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #club-panel, #chat, #float-panel, #float-panel.wide, #keypad) {
   position: fixed; inset: auto max(var(--sr), 0px) 0 max(var(--sl), 0px); width: auto; max-width: 780px; height: auto; margin: 0 auto; transform: none;
   max-height: 72vh; max-height: 72dvh; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none;
   padding: 20px 18px calc(12px + var(--sb)); border-radius: 20px 20px 0 0; border-bottom: 0; background: rgba(16,20,34,.96); backdrop-filter: none; box-shadow: 0 -10px 40px rgba(0,0,0,.5); z-index: 20; animation: sheetUp .22s cubic-bezier(.2,.9,.3,1); font-size: 15px;
 }
 html.mobile #modal .modal-box { touch-action: pan-y; }
 @keyframes sheetUp { from { transform: translateY(60%); opacity: .4; } }
-html.mobile :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #chat, #float-panel, #keypad, #modal .modal-box)::before { content: ''; position: absolute; top: 7px; left: 50%; width: 42px; height: 4px; margin-left: -21px; border-radius: 2px; background: rgba(255,255,255,.28); }
+html.mobile :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #club-panel, #chat, #float-panel, #keypad, #modal .modal-box)::before { content: ''; position: absolute; top: 7px; left: 50%; width: 42px; height: 4px; margin-left: -21px; border-radius: 2px; background: rgba(255,255,255,.28); }
 /* While you're at a table a sheet never takes more than half the screen. */
-html.mobile.m-seated :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #chat, #float-panel, #float-panel.wide, #keypad, #modal .modal-box) { max-height: 50vh; max-height: 50dvh; }
+html.mobile.m-seated :is(#lobby-panel, #players-panel, #poker-panel, #okey-panel, #club-panel, #chat, #float-panel, #float-panel.wide, #keypad, #modal .modal-box) { max-height: 50vh; max-height: 50dvh; }
 html.mobile :is(.pmeta, .loc, .p-stats, .check-row, .vol, .pc-body, .pc-foot, .vl-state, .hand-name, .peek-hint, .score-table, .dh-hint, .tag, .ptag, .field > span, .muted) { font-size: 14px; }
 html.mobile .check-row { min-height: 44px; margin-top: 2px; }
 html.mobile .check-row input { width: 22px; height: 22px; flex: none; accent-color: var(--gold); }
@@ -342,3 +342,23 @@ html.mobile #menu .field > span { font-size: 14px; }
   html.mobile .modal-box:has(.t-grid) :is(.t-grid, p) { grid-column: 1 / -1; }
 }
 html.mobile #hud:has(#auction-panel:not(.hidden)) #trade-offers { display: none; } /* bidding has a clock; offers wait */
+
+/* ---------- Blackjack, Spy, Werewolf, Liar's Table ---------- */
+html.mobile #club-bar { pointer-events: auto; left: 50%; bottom: calc(max(8px, var(--sheet-h) + 6px) + var(--sb)); max-width: calc(100vw - var(--sl) - var(--sr) - 16px); width: max-content; min-width: 0; padding: 9px 10px 10px; gap: 6px; z-index: 22; border-radius: 16px; }
+html.mobile #club-bar :is(.btn, .cb-places button, .die) { min-height: 44px; min-width: 44px; font-size: 15px; }
+html.mobile #club-bar .btn.big { min-height: calc(48px * var(--u)); padding: 0 14px; }
+html.mobile #club-bar .cb-status { font-size: 14px; line-height: 1.25; }
+html.mobile .lc { width: 48px; height: 58px; } html.mobile .die { width: 44px; }
+html.mobile #club-bar input[type=range] { height: 44px; touch-action: none; }
+html.mobile .cb-places { max-height: 40dvh; touch-action: pan-y; }
+html.mobile .cb-people { max-height: 104px; overflow-y: auto; touch-action: pan-y; }
+html.mobile #club-caption { top: calc(var(--btn, 44px) + 16px + var(--st)); font-size: 14px; padding: 6px 14px; } html.mobile #club-caption.big { font-size: 19px; }
+html.mobile .sp-row :is(small, .btn) { font-size: 14px; } html.mobile .sp-row .btn { min-width: 44px; min-height: 44px; } html.mobile .map-wrap { grid-template-columns: 1fr; }
+@media (orientation: landscape) and (max-height: 600px) { /* a phone held sideways: the whole map, and the list beside it */
+  html.mobile .map-wrap { grid-template-columns: auto 1fr; }
+  html.mobile #club-map { height: calc(72dvh - 78px - var(--sb)); width: auto; }
+  html.mobile .map-wrap .map-list { max-height: calc(72dvh - 78px - var(--sb)); overflow-y: auto; touch-action: pan-y; scrollbar-width: none; }
+}
+ html.mobile .map-list { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); } html.mobile .map-go { min-height: 48px; } html.mobile .map-go :is(small, i) { font-size: 14px; }
+html.mobile .rs-row { grid-template-columns: 96px 1fr; }
+html.mobile #overview .ov-row small { font-size: 14px; } html.mobile #overview .ov-row .btn { min-height: 44px; }

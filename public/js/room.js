@@ -5,9 +5,12 @@ import * as TX from './textures.js';
 import { wantedPoster, moviePoster, fightPoster } from './posters.js';
 import { mergeStatic } from './perf.js';
 import { enhance, surface, upgrade } from './materials.js';
+import { wallGeo, VIP_WINDOWS } from './venue.js';
+import { VENUE, holesOf, pieces } from './venueLayout.js';
 
 /**
- * The game room: a cosy club with a bar, fireplace lounge, bookshelves, posters, two game tables.
+ * The Main Hall: a cosy club with a bar, fireplace lounge, bookshelves, posters, game tables. The
+ * other areas are in venue.js; doorways lead to them through the west and south walls.
  * Returns colliders (XZ boxes) and an update(dt, t) for animated props.
  */
 export const ROOM = { halfX: 15, halfZ: 11, height: 4.6 };
@@ -39,7 +42,7 @@ const WINDOWS = [-6.5, 7];
  *          soft shadow at their feet, wherever they stand
  *   moon – moonlight that comes in through the windows and falls across the floor
  */
-function directionalLights(root, low) {
+function directionalLights(scene, low) {
   const { halfX: HX, halfZ: HZ, height: H } = ROOM;
   const shadowBox = (l, w, h, near, far) => {
     const c = l.shadow.camera;
@@ -47,7 +50,7 @@ function directionalLights(root, low) {
     c.updateProjectionMatrix();
     l.shadow.mapSize.set(2048, 2048);
     l.castShadow = !low;
-    root.add(l, l.target);
+    scene.add(l, l.target);
   };
   const fill = new THREE.DirectionalLight('#ffe2bd', 1.7);
   fill.position.set(0, H - 0.02, 0);
@@ -57,13 +60,13 @@ function directionalLights(root, low) {
   shadowBox(fill, HX + 0.5, HZ + 0.5, 0, H + 0.2);
 
   const moon = new THREE.DirectionalLight('#9fb9ff', 1.7);
-  moon.target.position.set(4, 0, 0);
-  moon.position.copy(moon.target.position).add(new THREE.Vector3(1, 0.56, 0.1).normalize().multiplyScalar(24));
+  moon.target.position.set(-10, 0, 7); // the middle of the whole building
+  moon.position.copy(moon.target.position).add(new THREE.Vector3(1, 0.56, 0.1).normalize().multiplyScalar(44));
   moon.shadow.bias = -0.0012;
   moon.shadow.normalBias = 0.02;
   moon.userData.soft = 14;
-  shadowBox(moon, 14, 14, 1, 52);
-  moon.shadow.camera.bottom = -7; // the room isn't centred in its view
+  shadowBox(moon, 20, 15.5, 1, 80);
+  moon.shadow.camera.bottom = -14; moon.shadow.camera.top = 18; // up to the ceiling of the far west wall
   moon.shadow.camera.updateProjectionMatrix();
   // Only its shadow map needs to know where the walls are: the shell of the house, with the windows cut out.
   const shell = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.FrontSide });
@@ -73,15 +76,16 @@ function directionalLights(root, low) {
     m.castShadow = true;
     m.userData.dynamic = true;
     m.userData.shell = true;
-    root.add(m);
+    scene.add(m); // not in the hall's group: it's needed even when the hall itself isn't drawn
   };
   const T = 0.3;
-  block(HX * 2 + 2, T, HZ * 2 + 2, 0, H + T / 2 + 0.05, 0);
-  [-1, 1].forEach((s) => block(HX * 2 + 2, H + 1, T, 0, H / 2, s * (HZ + T / 2 + 0.05)));
+  const VW = VENUE.maxX - VENUE.minX + 2, VD = VENUE.maxZ - VENUE.minZ + 2, vx = (VENUE.minX + VENUE.maxX) / 2, vz = (VENUE.minZ + VENUE.maxZ) / 2;
+  block(VW, T, VD, vx, H + T / 2 + 0.05, vz);
+  [VENUE.minZ - T / 2 - 0.05, VENUE.maxZ + T / 2 + 0.05].forEach((z) => block(VW, H + 1, T, vx, H / 2, z));
   const ex = HX + T / 2 + 0.05;
-  block(T, 1.3 + 0.5, HZ * 2 + 2, ex, 0.4, 0);        // below the windows
-  block(T, H - 3.1 + 0.5, HZ * 2 + 2, ex, (3.1 + H + 0.5) / 2, 0); // above them
-  const edges = [-HZ - 1, ...WINDOWS.flatMap((z) => [z - 1.2, z + 1.2]), HZ + 1];
+  block(T, 1.3 + 0.5, VD, ex, 0.4, vz);        // below the windows
+  block(T, H - 3.1 + 0.5, VD, ex, (3.1 + H + 0.5) / 2, vz); // above them
+  const edges = [-HZ - 1, ...WINDOWS.flatMap((z) => [z - 1.2, z + 1.2]), ...VIP_WINDOWS.flatMap((z) => [z - 1.3, z + 1.3]), VENUE.maxZ + 1];
   for (let i = 0; i < edges.length; i += 2) block(T, 1.8, edges[i + 1] - edges[i], ex, 2.2, (edges[i] + edges[i + 1]) / 2);
   return { fill, moon, moonBase: moon.intensity };
 }
@@ -129,23 +133,26 @@ export function buildRoom(scene, { low = false } = {}) {
     { len: HZ * 2, x: -HX, z: 0, ry: Math.PI / 2 }, { len: HZ * 2, x: HX, z: 0, ry: -Math.PI / 2 },
   ];
   const WAIN = 1.25;
-  walls.forEach((w) => {
+  const sides = ['z0', 'z1', 'x0', 'x1'];
+  walls.forEach((w, side) => {
     const g = new THREE.Group();
     g.position.set(w.x, 0, w.z);
     g.rotation.y = w.ry;
     root.add(g);
-    const upper = new THREE.Mesh(new THREE.PlaneGeometry(w.len, H - WAIN), wallpaper);
-    upper.position.set(0, WAIN + (H - WAIN) / 2, 0);
+    // Doorways, measured from the left end of the wall as you face it.
+    const holes = holesOf('main', sides[side]).map(([a, b]) => (side === 1 || side === 2 ? [w.len / 2 - b, w.len / 2 - a] : [a + w.len / 2, b + w.len / 2]));
+    const upper = new THREE.Mesh(wallGeo(w.len, WAIN, H, holes), wallpaper);
     upper.receiveShadow = true;
     g.add(upper);
-    const lower = new THREE.Mesh(new THREE.PlaneGeometry(w.len, WAIN), panelMat);
-    lower.position.set(0, WAIN / 2, 0.001);
+    const lower = new THREE.Mesh(wallGeo(w.len, 0, WAIN, holes), panelMat);
+    lower.position.z = 0.001;
     g.add(lower);
     // Raised panel frames along the wainscot
     const n = Math.floor(w.len / 1.4);
     const frames = [];
     for (let i = 0; i < n; i++) {
       const fx = -w.len / 2 + (i + 0.5) * (w.len / n);
+      if (holes.some(([a, b]) => fx + w.len / 2 > a - 0.6 && fx + w.len / 2 < b + 0.6)) continue;
       [[1.0, 0.05, 0.03, 0, 1.0], [1.0, 0.05, 0.03, 0, 0.2], [0.05, 0.85, 0.03, -0.5, 0.6], [0.05, 0.85, 0.03, 0.5, 0.6]].forEach(([bw, bh, bd, ox, oy]) => {
         const geo = Box(bw, bh, bd);
         geo.translate(fx + ox, oy, 0.02);
@@ -155,9 +162,11 @@ export function buildRoom(scene, { low = false } = {}) {
     g.add(new THREE.Mesh(mergeGeometries(frames), trim));
     // chair rail, baseboard, crown molding
     [[0.07, 0.06, WAIN], [0.16, 0.04, 0.08], [0.14, 0.12, H - 0.07]].forEach(([h, d, y]) => {
-      const m = new THREE.Mesh(Box(w.len, h, d), trim);
-      m.position.set(0, y, d / 2);
-      g.add(m);
+      (y > 3 ? [[0, w.len]] : pieces(0, w.len, holes)).forEach(([a, b]) => {
+        const m = new THREE.Mesh(Box(b - a, h, d), trim);
+        m.position.set((a + b) / 2 - w.len / 2, y, d / 2);
+        g.add(m);
+      });
     });
   });
   const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(HX * 2, HZ * 2), (() => {
@@ -175,7 +184,7 @@ export function buildRoom(scene, { low = false } = {}) {
   // ---------- lighting ----------
   const hemi = new THREE.HemisphereLight(...ROOM_THEMES.classic.hemi);
   scene.add(hemi);
-  const sun = directionalLights(root, low);
+  const sun = directionalLights(scene, low);
   const lights = { warm: [[sun.fill, sun.fill.intensity]], spots: [] }; // for themes: [light, base intensity]
   const glows = []; // lights that also glow in the air (postfx.js)
   const warm = (x, y, z, intensity, dist) => {
@@ -201,7 +210,7 @@ export function buildRoom(scene, { low = false } = {}) {
     g.add(plate, armM, shade);
   };
   [-11, -3, 3, 11].forEach((x) => { sconce(x, -HZ + 0.02, 0); sconce(x, HZ - 0.02, Math.PI); });
-  [-7, 7].forEach((z) => { sconce(-HX + 0.02, z, Math.PI / 2); sconce(HX - 0.02, z, -Math.PI / 2); });
+  [-7, 7].forEach((z) => { sconce(-HX + 0.02, z < 0 ? -7.3 : z, Math.PI / 2); sconce(HX - 0.02, z, -Math.PI / 2); }); // (-7.3: beside the way to the Games Room)
   [[-9, -9.5], [9, -9.5], [-9, 9.5], [9, 9.5]].forEach(([x, z]) => glows.push({ light: warm(x, 2.6, z, 6, 9), k: 0.0016 }));
 
   // Billiard-style lamp over each table (casts the shadows).
@@ -808,12 +817,18 @@ export function buildRoom(scene, { low = false } = {}) {
   // Everything that doesn't move becomes one mesh per material: hundreds of draw calls fewer.
   mergeStatic(root);
 
+  // The lights stay in the scene when the hall is hidden (you're in another area): three.js rebuilds
+  // every shader when the number of lights changes.
+  const moved = [];
+  root.traverse((o) => { if (o.isLight) moved.push(o); });
+  moved.forEach((l) => { scene.attach(l); if (l.target) scene.attach(l.target); });
+
   return {
     root,
     floor,
     colliders,
     /** Lights that show in the air and in the shadows' quality (postfx.js, world.js). */
-    atmosphere: { lamps, moon: sun.moon, glows },
+    atmosphere: { lamps, moon: sun.moon, fill: sun.fill, glows },
     /** Soft floor areas (footsteps sound muffled there). */
     rugs: [
       ...[TABLES.monopoly, TABLES.poker].map((t) => ({ x: t.x, z: t.z, hw: 4.3, hd: 3.7 })),

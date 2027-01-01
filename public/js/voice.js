@@ -106,6 +106,21 @@ export class Voice {
     this.onState({ enabled: this.enabled, muted: this.muted, listenOnly: this.enabled && !this.stream, speaking: this.localSpeaking });
   }
 
+  /**
+   * Who may hear me (Werewolf: nobody at night except the pack; ghosts only other ghosts).
+   * hear(id) → boolean, or null for everybody. My voice simply isn't sent to the others.
+   */
+  setRule(hear) {
+    this.rule = hear;
+    this.peers.forEach((peer, id) => this.applyRule(peer, id));
+  }
+  applyRule(peer, id) {
+    const on = !this.rule || this.rule(id);
+    if (!peer.sender || peer.sending === on) return;
+    peer.sending = on;
+    peer.sender.replaceTrack(on ? peer.track : null).catch(() => { peer.sending = undefined; });
+  }
+
   /** Keep peer connections in line with who is in voice. */
   reconcile(players) {
     this.roomPlayers = players || [];
@@ -129,6 +144,8 @@ export class Voice {
     if (this.stream) {
       this.stream.getAudioTracks().forEach((t) => {
         const sender = pc.addTrack(t, this.stream);
+        Object.assign(peer, { sender, track: t, sending: true });
+        this.applyRule(peer, id);
         // Voice packets first when the connection is busy.
         try {
           const params = sender.getParameters();
@@ -229,7 +246,9 @@ export class Voice {
     const analyser = this.ctx.createAnalyser();
     analyser.fftSize = 512;
     src.connect(analyser);
-    src.connect(panner).connect(audio.bus('voice'));
+    const wall = audio.muffler(audio.bus('voice'));
+    src.connect(panner).connect(wall.input);
+    peer.wall = wall;
     peer.panner = panner;
     peer.analyser = analyser;
     peer.source = src;
@@ -242,6 +261,7 @@ export class Voice {
     if (peer.source) peer.source.disconnect();
     clearTimeout(peer.restartTimer);
     if (peer.panner) peer.panner.disconnect();
+    if (peer.wall) peer.wall.disconnect();
     if (peer.audioEl) peer.audioEl.srcObject = null;
     this.world.setSpeaking(id, false);
     this.peers.delete(id);
@@ -259,6 +279,7 @@ export class Voice {
       const head = this.world.getHeadPosition(id);
       if (!head) return;
       audio.setPosition(peer.panner, head, 0.05);
+      peer.wall.set(head, 0.12); // muffled through walls, clearer through a doorway
       // Full 3D only for voices near you (HRTF is the expensive part of the audio graph).
       if (me) {
         const d = me.distanceTo(head);

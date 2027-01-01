@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { TurnedSmooth, Box, Rounded, Cushion } from './geo.js';
 import { createToken } from './avatar.js';
+import { mergeStatic } from './perf.js';
 import * as TX from './textures.js';
 import { enhance, surface } from './materials.js';
 import { simulateThrow } from './dicePhysics.js';
@@ -227,11 +228,13 @@ export class MonopolyTable {
 
   buildTable(renderer) {
     const r = this.root;
+    const st = this.statics = new THREE.Group(); // merged by world.js (perf.mergeStatic)
+    r.add(st);
     const wood = new THREE.MeshStandardMaterial({ map: TX.darkWood([2, 2]), roughness: 0.35, metalness: 0.05 });
     const top = new THREE.Mesh(Rounded(TABLE_HALF * 2, 0.1, TABLE_HALF * 2, 4, 0.04), wood);
     top.position.y = TABLE_TOP - 0.05;
     top.castShadow = top.receiveShadow = true;
-    r.add(top);
+    st.add(top);
     const felt = new THREE.Mesh(Box(TABLE_HALF * 2 - 0.36, 0.012, TABLE_HALF * 2 - 0.36), new THREE.MeshStandardMaterial({ map: TX.fabric('#1b5e20', [6, 6]), roughness: 1 }));
     felt.position.y = TABLE_TOP;
     felt.receiveShadow = true;
@@ -241,14 +244,14 @@ export class MonopolyTable {
     [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(([x, z]) => {
       const ap = new THREE.Mesh(Box(x ? 0.06 : TABLE_HALF * 2 - 0.5, 0.16, z ? 0.06 : TABLE_HALF * 2 - 0.5), wood);
       ap.position.set(x * (TABLE_HALF - 0.28), TABLE_TOP - 0.17, z * (TABLE_HALF - 0.28));
-      r.add(ap);
+      st.add(ap);
     });
     [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([x, z]) => {
       const pts = [[0.07, 0], [0.09, 0.05], [0.05, 0.12], [0.045, 0.35], [0.075, 0.45], [0.05, 0.55], [0.06, TABLE_TOP - 0.1], [0, TABLE_TOP - 0.1]].map(([a, b]) => new THREE.Vector2(a, b));
       const leg = new THREE.Mesh(TurnedSmooth(pts.map((p) => [p.x, p.y]), 20, 48), wood);
       leg.position.set(x * (TABLE_HALF - 0.3), 0, z * (TABLE_HALF - 0.3));
       leg.castShadow = true;
-      r.add(leg);
+      st.add(leg);
     });
 
     this.boardCanvas = document.createElement('canvas');
@@ -263,7 +266,7 @@ export class MonopolyTable {
     // Board edge (gives it thickness)
     const edge = new THREE.Mesh(Box(BOARD_SIZE + 0.02, 0.01, BOARD_SIZE + 0.02), new THREE.MeshStandardMaterial({ color: '#1b1b1b' }));
     edge.position.y = this.boardY - 0.006;
-    r.add(edge);
+    st.add(edge);
 
     this.objects = new THREE.Group();
     r.add(this.objects);
@@ -278,7 +281,7 @@ export class MonopolyTable {
     bills.forEach((c, i) => {
       const stack = new THREE.Mesh(Box(0.16, 0.015 + i * 0.002, 0.08), new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 }));
       stack.position.set(-0.6 + i * 0.2, TABLE_TOP + 0.01, TABLE_HALF - 0.12);
-      r.add(stack);
+      st.add(stack);
     });
   }
 
@@ -307,6 +310,7 @@ export class MonopolyTable {
       chair.position.set(seat.x - this.center.x, 0, seat.z - this.center.z);
       chair.rotation.y = seat.yaw;
       this.root.add(chair);
+      mergeStatic(chair); // one by one, so chairs out of view still aren't drawn
     });
   }
 

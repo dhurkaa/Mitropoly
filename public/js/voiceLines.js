@@ -17,6 +17,8 @@ export const LINES = [
   { key: 'fold', label: 'Fold' },
   { key: 'win', label: 'Win a pot' },
   { key: 'okey', label: 'Okey finish' },
+  { key: 'liar', label: '“Liar!”' },
+  { key: 'survived', label: 'I survived' },
 ];
 export const MAX_SECONDS = 4;
 const MAX_UPLOAD = 256 * 1024;

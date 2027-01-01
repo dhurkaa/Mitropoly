@@ -2,6 +2,9 @@ import * as sfx from './sfx.js';
 import { isMobile, haptic } from './device.js';
 import { openKeypad } from './keypad.js';
 import { touchHelpHtml } from './touchHelp.js';
+import { TABLES, CLUB, whereText } from './tableList.js';
+import { clubLine } from './clubHud.js';
+import { CLUB_RULES } from './clubRules.js';
 import { isImmersive, fade } from './ui.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -12,7 +15,9 @@ const $ = (sel, root = document) => root.querySelector(sel);
  * anything with text inputs (trade) is built once per open so typing isn't clobbered.
  */
 export class Hud {
-  constructor({ board, me, act, emit, onEditCharacter, onLeave, onSitAny, onGift, onDarts, onHouseRules, onChangeBoard }) {
+  constructor({ board, me, act, emit, onEditCharacter, onLeave, onSitAny, onGift, onDarts, onHouseRules, onChangeBoard, onGoTo, clubState }) {
+    this.onGoTo = onGoTo || (() => {});
+    this.clubState = clubState || (() => null);
     this.board = board;
     this.me = me;
     this.act = act;
@@ -162,7 +167,9 @@ export class Hud {
     $('#btn-stand').classList.toggle('hidden', !seated);
     if (!this.lobbyPinned) this.el.lobby.classList.toggle('hidden', seated);
 
-    const where = (p) => (p.table === 'monopoly' ? '<span class="loc m">🎲 Monopoly</span>' : p.table === 'poker' ? '<span class="loc p">♠ Poker</span>' : p.table === 'okey' ? '<span class="loc o">🀄 Okey</span>' : '<span class="loc">🚶 Walking</span>');
+    const LOC = { monopoly: 'm', poker: 'p', okey: 'o' };
+    const where = (p) => `<span class="loc ${LOC[p.table] || (p.table ? 'c' : '')}">${whereText(p.table)}</span>`;
+    const go = (t) => `<button class="btn small ghost" data-go="${t}">Go there</button>`;
     const atO = room.players.filter((p) => p.table === 'okey').length;
     const darts = this.dartsState && this.dartsState.game;
     const atM = room.players.filter((p) => p.table === 'monopoly' && p.connected).length;
@@ -190,23 +197,28 @@ export class Hud {
           <div class="muted small">${room.monopolyStarted ? 'Game in progress' : `Start money ${this.money(S.startingCash)} · GO +${S.goSalary || this.board.goSalary || 200}`} · board: ${esc(this.board.name || this.board.title)} <button class="linkish" data-board-pick>change</button></div>
           ${me && me.table === 'monopoly'
             ? (room.monopolyStarted ? '' : `<button class="btn small primary" id="lp-start" ${atM < 2 ? 'disabled' : ''}>▶ Start Monopoly${atM < 2 ? ' (need 2)' : ` (${atM})`}</button>`)
-            : (room.monopolyStarted ? '' : '<button class="btn small" data-sit="monopoly">Take a seat</button>')}
+            : (room.monopolyStarted ? '' : `<div class="tc-btns"><button class="btn small" data-sit="monopoly">Take a seat</button>${go('monopoly')}</div>`)}
         </div>
         <div class="tcard p">
           <div class="tt">♠ Texas Hold'em <span class="muted small">${atP}/8 seated</span></div>
           <div class="muted small">Buy-in ${this.money(S.buyIn)} · blinds ${S.smallBlind}/${S.bigBlind}</div>
-          ${me && me.table === 'poker' ? '' : '<button class="btn small" data-sit="poker">Take a seat</button>'}
+          ${me && me.table === 'poker' ? '' : `<div class="tc-btns"><button class="btn small" data-sit="poker">Take a seat</button>${go('poker')}</div>`}
         </div>
         <div class="tcard o">
           <div class="tt">🀄 Okey <span class="muted small">${atO}/4 seated</span></div>
           <div class="muted small">${this.okeyLine()}</div>
-          ${me && me.table === 'okey' ? '' : '<button class="btn small" data-sit="okey">Take a seat</button>'}
+          ${me && me.table === 'okey' ? '' : `<div class="tc-btns"><button class="btn small" data-sit="okey">Take a seat</button>${go('okey')}</div>`}
         </div>
         <div class="tcard d">
           <div class="tt">🎯 Darts <span class="muted small">${darts && darts.state !== 'over' ? `${darts.players.length} player${darts.players.length === 1 ? '' : 's'}` : 'board free'}</span></div>
           <div class="muted small">${darts && darts.state === 'lobby' ? `${esc(darts.title || 'Darts')} waiting to start${darts.fee ? ` · entry ${darts.fee}` : ''}` : darts && darts.state === 'playing' ? 'Game on' : `East wall${S.dartsFee ? ` · entry ${S.dartsFee}` : ''}`}</div>
-          <button class="btn small" data-darts="1">${darts && darts.state === 'lobby' ? 'Join' : 'Open'}</button>
+          <div class="tc-btns"><button class="btn small" data-darts="1">${darts && darts.state === 'lobby' ? 'Join' : 'Open'}</button>${go('darts')}</div>
         </div>
+        ${CLUB.map((t) => `<div class="tcard c">
+          <div class="tt">${TABLES[t].icon} ${TABLES[t].name} <span class="muted small">${room.players.filter((p) => p.table === t).length}/${TABLES[t].seats} seated</span></div>
+          <div class="muted small"><span data-club-line="${t}">${esc(clubLine(t, this.clubState(t)))}</span> · ${TABLES[t].area}</div>
+          ${me && me.table === t ? '' : `<div class="tc-btns"><button class="btn small" data-sit="${t}">Take a seat</button>${go(t)}</div>`}
+        </div>`).join('')}
       </div>
       <div class="lp-btns">
         ${seated ? '' : '<button class="btn small ghost" id="btn-edit">🎨 Edit character</button>'}
@@ -220,6 +232,7 @@ export class Hud {
     const start = $('#lp-start', this.el.lobby);
     if (start) start.onclick = () => this.emit('startMonopoly', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
     this.el.lobby.querySelectorAll('[data-sit]').forEach((b) => { b.onclick = () => this.onSitAny(b.dataset.sit); });
+    this.el.lobby.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => this.onGoTo(b.dataset.go); });
     this.el.lobby.querySelectorAll('[data-gift]').forEach((b) => { b.onclick = () => this.onGift(b.dataset.gift); });
     this.el.lobby.querySelectorAll('[data-darts]').forEach((b) => { b.onclick = () => this.onDarts(); });
     const rules = $('#btn-rules', this.el.lobby);
@@ -229,6 +242,13 @@ export class Hud {
       b.onclick = () => this.confirm(`Remove ${esc(this.nameOf(b.dataset.kick))}?`, 'They will be removed from the lobby.', () => this.emit('kick', { id: b.dataset.kick }, (res) => !res.ok && this.toast(esc(res.error), 'err')));
     });
     this.refreshMonopolyVisibility();
+  }
+
+  /** What one of the newer tables is doing, in the lobby panel. */
+  setClubLine(t) {
+    const el = this.el.lobby.querySelector(`[data-club-line="${t}"]`);
+    const text = clubLine(t, this.clubState(t));
+    if (el && el.textContent !== text) el.textContent = text;
   }
 
   okeyLine() {
@@ -1019,6 +1039,9 @@ export class Hud {
         <p>The HUD stays out of the way: a dot in the middle, a short hint when you look at something you can use (<kbd>E</kbd> – Sit), and buttons only when you have a decision to make. <kbd>Esc</kbd> opens the menu (invite code, voice, settings, stand up, leave); the game keeps running behind it. Hold <kbd>TAB</kbd> for everything: players, your table's scores and money, your wallet and the chat history. <kbd>Enter</kbd> opens the chat line. Prefer the old panels? ⚙️ Settings → Immersive HUD off (and a HUD opacity slider).</p>
         <h4>Emotes</h4>
         <p>Hold <kbd>B</kbd> for the emote wheel: move the mouse to pick, let go to play it. Or <kbd>1</kbd> wave · <kbd>2</kbd> dance · <kbd>3</kbd> laugh · <kbd>4</kbd> facepalm · <kbd>5</kbd> cheer · <kbd>6</kbd> clap. Characters also react by themselves when they buy, pay big rent, go to jail or win a pot.</p>
+        <h4>The club</h4>
+        <p><kbd>M</kbd> (or 🧭 in the menu) opens the map: you, your friends and every table. <b>Go there</b> walks you to a table by itself. You come in through the Entrance; the Main Hall is on the right, the Games Room, the Back Room (Spy, Werewolf) and Liar's Corner are on the left. Voices and sounds are quieter and duller through walls, and clear through open doorways.</p>
+        ${CLUB.map((t) => `<details class="rules-fold"><summary>${CLUB_RULES[t].title}: rules</summary>${CLUB_RULES[t].tabs.map((x) => `<h5>${x.label}</h5>${x.html}`).join('')}</details>`).join('')}
         <h4>At a table</h4>
         <p>Hold <kbd>right mouse</kbd> and drag to look around · <kbd>scroll</kbd> to zoom · <kbd>V</kbd> overhead view.</p>
         <p>When anyone rolls the dice, the camera swings over the board so you can watch where the token lands (switch off with 🎥 at the top).</p>
@@ -1045,7 +1068,7 @@ export class Hud {
         <h4>Graphics</h4>
         <p><b>⚙️ Settings → Graphics:</b> Auto (picks a level after 10 seconds and lowers the resolution down to 70% when it gets busy), Ultra, High, Medium, Low, Potato; switches for shadows, glow, reflections, smoke particles, character detail and render resolution; an FPS counter. <kbd>F3</kbd> shows fps, frame time, draw calls, triangles, textures, memory and network messages per second.</p>
         <h4>Voice</h4>
-        <p>Click <b>Join voice</b> and allow your microphone. Voices are positional: people closer to you are louder. <kbd>M</kbd> mutes. Mouths move when people talk!</p>
+        <p>Click <b>Join voice</b> and allow your microphone. Voices are positional: people closer to you are louder. <kbd>K</kbd> mutes. Mouths move when people talk!</p>
         <h4>Rules</h4>
         <p><b>Monopoly:</b> classic rules. Doubles roll again (three in a row = Jail), unbought property is auctioned, rent doubles on a full colour set, build evenly, mortgage for half, unmortgage +10%.</p>
         <p><b>Monopoly rent:</b> when someone lands on your property you get 8 seconds to <b>Collect</b> or <b>Let it slide</b> (doing nothing collects). 🤝 next to a player in the list means they never pay you rent.</p>

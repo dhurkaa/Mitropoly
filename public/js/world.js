@@ -4,11 +4,16 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Avatar, STAND_EYE, DRINK_ACTIONS, ACTIONS, FLICK_RELEASE } from './avatar.js';
 import SPOTS from '/shared/roomSpots.js';
 import { buildRoom, ROOM, TABLES } from './room.js';
+import { Venue } from './venue.js';
+import { VENUE, ZONES, zoneAt, outside, hearing } from './venueLayout.js';
+import * as audio from './audio.js';
 import { Atmosphere } from './atmosphere.js';
 import { MonopolyTable, TABLE_TOP as MONO_TOP } from './monopolyTable.js';
 import { PokerTable } from './pokerTable.js';
 import { createDrink, DRINKS, DRINK_SIPS } from './drinks.js';
 import { Chalkboard } from './chalkboard.js';
+import { ClubWorld } from './clubWorld.js';
+import { TABLES as LIST } from './tableList.js';
 import { OkeyTable } from './okeyTable.js';
 import { DartsArea, DARTS, STANCE, WAIT_SPOT, nearOche, worldToBoard, boardToWorld, createDart } from './dartsArea.js';
 import { createCigarette, createLighter, createPack, createAshtray, createButt, Smoke, SMOKE_SECONDS } from './smoking.js';
@@ -37,7 +42,7 @@ const LINES = {
 };
 /** Poker actions -> the player's recorded voice line. */
 const LINE_OF = { Check: 'check', Call: 'call', Raise: 'raise', Bet: 'raise', 'All-in': 'allin', Fold: 'fold' };
-const TABLE_NAMES = { monopoly: 'Monopoly', poker: 'Poker', okey: 'Okey' };
+const TABLE_NAMES = Object.fromEntries(Object.entries(LIST).map(([k, T]) => [k, T.short || T.name]));
 const DART_COLORS = ['#c62828', '#1565c0', '#2e7d32', '#f9a825', '#6a1b9a', '#ef6c00', '#00838f', '#ad1457'];
 const GIFT_RANGE = 2.0;
 /** Sway of your aim (metres at the board) and how long the steadying breath lasts. */
@@ -53,7 +58,7 @@ const BARTENDER = {
 };
 const RUN = 6;
 const RADIUS = 0.3;
-const SPAWN = { z: 4.6, rx: 1.6, rz: 0.6 }; // ring players appear on, in front of the couch (z 6.05-7.15)
+const SPAWN = { x: -9, z: 17.6, rx: 2.4, rz: 1.8 }; // oval players appear on: inside the front door
 const SIT_RANGE = 1.4;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -106,7 +111,7 @@ export class World {
     this.mouse = new THREE.Vector2(-9, -9);
     this.mouseClient = { x: 0, y: 0 };
     this.raycaster = new THREE.Raycaster();
-    this.me = { x: 0, y: 0, z: 6, vy: 0, yaw: Math.PI, pitch: -0.05, grounded: true, speed: 0 };
+    this.me = { x: SPAWN.x, y: 0, z: SPAWN.z, vy: 0, yaw: -0.45, pitch: -0.05, grounded: true, speed: 0 };
 
     // Renderer
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: Boolean(mobile), powerPreference: 'high-performance', stencil: false });
@@ -156,12 +161,15 @@ export class World {
     this.okeyDrag = null;
 
     this.room = buildRoom(this.scene, { low });
+    this.venue = new Venue(this.scene, { lamps: this.lite ? 2 : 4 });
     this.monopoly = new MonopolyTable(this.scene, board, TABLES.monopoly, this.renderer);
     this.poker = new PokerTable(this.scene, TABLES.poker);
     this.okey = new OkeyTable(this.scene, TABLES.okey);
     this.darts = new DartsArea(this.scene);
-    this.colliders = [...this.room.colliders, this.monopoly.collider(), this.poker.collider(), this.okey.collider(), ...this.darts.colliders];
-    this.tables = { monopoly: this.monopoly, poker: this.poker, okey: this.okey };
+    this.smoke = new Smoke(this.scene);
+    this.club = new ClubWorld(this); // Blackjack, Spy, Werewolf, Liar's Table
+    this.colliders = [...this.room.colliders, ...this.venue.colliders, this.monopoly.collider(), this.poker.collider(), this.okey.collider(), ...this.club.colliders(), ...this.darts.colliders];
+    this.tables = { monopoly: this.monopoly, poker: this.poker, okey: this.okey, ...this.club.tables };
     this.room.rugs.push({ x: TABLES.okey.x, z: TABLES.okey.z, hw: 2.1, hd: 2.1 });
     this.darts.onClatter = (at) => sfx.play('clatter', { at, ref: 1.2 });
     // New marks are chalked on the cabinet doors with a scratch; the coin flip clinks.
@@ -177,7 +185,6 @@ export class World {
     this.scene.add(this.handDart);
 
     // Cigarettes: smoke particles, ashtrays on every table, the bar and the coffee table.
-    this.smoke = new Smoke(this.scene);
     this.showSmoking = true;
     this.machine = this.room.cigMachine;
     this.props = []; // things flying from hand to hand (packs, cigarettes)
@@ -233,7 +240,7 @@ export class World {
 
     // The air: reflections captured from the room itself, contact shadows and dust (atmosphere.js).
     const foot = (c, a) => ({ x: (c.minX + c.maxX) / 2, z: (c.minZ + c.maxZ) / 2, w: (c.maxX - c.minX) * 1.3, d: (c.maxZ - c.minZ) * 1.3, a });
-    const contacts = [...this.room.footprints];
+    const contacts = [...this.room.footprints, ...this.venue.footprints];
     Object.values(this.tables).forEach((tb) => {
       contacts.push({ ...foot(tb.collider(), 0.8), round: tb !== this.okey && tb !== this.monopoly });
       tb.seats.forEach((s) => contacts.push({ x: s.x, z: s.z, w: 1.15, d: 1.15, round: true, a: 0.8 }));
@@ -250,7 +257,7 @@ export class World {
     });
 
     // Fewer draw calls: small props don't cast shadows; the tables' static parts are merged.
-    [this.okey.statics, this.poker.statics, this.darts.root].forEach((g) => { if (g) mergeStatic(g); });
+    [this.monopoly.statics, this.okey.statics, this.poker.statics, this.darts.root].forEach((g) => { if (g) mergeStatic(g); });
     trimShadowCasters(this.scene);
     this.shadowLights = [];
     this.scene.traverse((o) => { if (o.isLight && o.castShadow) this.shadowLights.push(o); });
@@ -261,14 +268,43 @@ export class World {
       lamps: [...air.lamps, this.okey.lights[0][0]],
       moon: air.moon,
       glows: air.glows,
-      hideInMirror: [this.room.floor, this.poker.chipGroup, this.monopoly.objects, this.fan.group],
+      hideInMirror: [this.room.floor, ...this.venue.floors, this.poker.chipGroup, this.monopoly.objects, this.fan.group],
     });
     this.applyQuality(Q);
+
+    // What belongs to an area besides its own walls and furniture: drawn only when the area is in view.
+    this.byArea = { main: [this.room.root, this.monopoly.root, this.poker.root, this.okey.root, this.darts.root, this.bartender.group] };
+    [[this.monopoly, 3.9], [this.poker, 3], [this.okey, 2.3]].forEach(([tb, r]) => { tb.root.userData.reach = r; });
+    this.bartender.group.userData.reach = 0.8;
+    this.club.addTo(this.byArea);
+    this.trays.forEach((t) => { const p = t.mesh.position; (this.byArea[zoneAt(p.x, p.z)] = this.byArea[zoneAt(p.x, p.z)] || []).push(t.mesh); });
+    audio.setHearing(hearing); // walls muffle what's on the other side
 
     if (this.lite) this.makeLite();
 
     this.bindInput();
     window.addEventListener('resize', () => this.resize());
+  }
+
+  /**
+   * Draw only the areas in view, and bring the light along: the lamps of the area you're in, and
+   * the overhead light with the shadow at everybody's feet.
+   */
+  updateVenue(dt, t) {
+    const changed = this.venue.update(this.camera, dt, t, this.byArea);
+    const p = this.camera.position;
+    const zone = zoneAt(p.x, p.z);
+    if (zone !== this.zone) {
+      this.zone = zone;
+      const Z = ZONES[zone];
+      const fill = this.room.atmosphere.fill;
+      const x = (Z.x0 + Z.x1) / 2, z = (Z.z0 + Z.z1) / 2;
+      fill.position.set(x, fill.position.y, z);
+      fill.target.position.set(x, 0, z);
+      fill.updateMatrixWorld(); fill.target.updateMatrixWorld();
+      this.renderer.shadowMap.needsUpdate = true;
+      if (this.onZone) this.onZone(zone, Z);
+    } else if (changed) this.renderer.shadowMap.needsUpdate = true;
   }
 
   /** Phone graphics (lite.js): matte materials, few lights, painted shadows, blob shadows. */
@@ -280,6 +316,7 @@ export class World {
     liteLights(this.scene, [...air.lamps, this.okey.lights[0][0], fire, this.shadowLights.find((l) => l.isDirectionalLight && l !== air.moon)].filter(Boolean));
     liteMaterials(this.scene);
     liteAvatar(this.bartender);
+    Object.values(this.club.tables).forEach((t) => { if (t.dealer) liteAvatar(t.dealer.avatar); });
     this.room.hemiBoost = 2.3;
     const T = TABLES;
     const warm = (x, z, r, a, color = '#ffb566') => ({ x, z, r, a, color });
@@ -491,6 +528,7 @@ export class World {
         sfx.play('chair', { at: { x: s.x, y: 0.45, z: s.z }, up: !p.table, ref: 1.4 });
       }
       e.fresh = false;
+      if (this.club.tables[e.table] && (p.table !== e.table || p.seat !== e.seat)) this.club.setPeek(p.id, false);
       if (e.table === 'poker' && (p.table !== 'poker' || p.seat !== e.seat)) { this.poker.setPeek(e.seat, false); e.avatar.peeking = false; }
       e.table = p.table;
       e.seat = p.seat;
@@ -506,7 +544,7 @@ export class World {
           // Just sat down: face the table.
           const s = this.seatPose(p.table, p.seat);
           this.me.yaw = s.yaw;
-          this.me.pitch = p.table === 'okey' ? OKEY_PITCH : -0.55;
+          this.me.pitch = p.table === 'okey' ? OKEY_PITCH : this.tables[p.table].lookDown || -0.55;
           this.unlock();
           this.camera.fov = 62;
           this.camera.updateProjectionMatrix();
@@ -760,12 +798,14 @@ export class World {
       return new THREE.Vector3(s.x, MONO_TOP + 0.008, s.z).addScaledVector(f, 0.82).addScaledVector(r, 0.4);
     }
     if (e.table === 'okey') return this.okey.drinkSpot(e.seat);
+    if (this.club.tables[e.table]) return this.club.drinkSpot(e);
     return null;
   }
 
   /** A seated smoker's own ashtray: across from their drink (Okey: the table's ashtray). */
   ashtrayRest(e) {
     if (e.table === 'okey') return this.okey.ashtraySpot();
+    if (this.club.tables[e.table]) return this.club.ashtraySpot(e);
     const d = this.drinkRest(e);
     if (!d) return null;
     const s = this.seatPose(e.table, e.seat);
@@ -1658,14 +1698,14 @@ export class World {
   /** Someone holds Space to peek at their hole cards: lean in, cup the cards, lift the corners. */
   setPeek(id, on) {
     const e = this.players.get(id);
-    if (!e) return;
+    if (!e || this.club.setPeek(id, on)) return;
     e.avatar.peeking = Boolean(on) && e.table === 'poker';
     if (e.table === 'poker') this.poker.setPeek(e.seat, e.avatar.peeking);
   }
 
   // ---------------- poker voice lines ----------------
   /** A player's recorded line from their character; otherwise the announcer; otherwise their gibberish voice. */
-  speakLine(id, line, announcement, fallback) {
+  speakLine(id, line, announcement, fallback, near = this.nearPoker()) {
     const e = this.players.get(id);
     const buf = this.lines && line ? this.lines.get(id, line) : null;
     if (buf && e) {
@@ -1673,7 +1713,7 @@ export class World {
       const dur = sfx.playClip(buf, { getPos: () => (this.players.has(id) ? av.headWorld(new THREE.Vector3()) : null) });
       if (dur) { av.talk(dur); this.lastLine = { id, line, at: performance.now() }; return 'clip'; }
     }
-    if (announcement && this.nearPoker() && this.onAnnounce && this.onAnnounce(announcement)) return 'announcer';
+    if (announcement && near && this.onAnnounce && this.onAnnounce(announcement)) return 'announcer';
     if (fallback) { this.say(id, fallback); return 'voice'; }
     return null;
   }
@@ -1849,7 +1889,7 @@ export class World {
     } else if (seat.table === 'monopoly') {
       const c = new THREE.Vector3(TABLES.monopoly.x, MONO_TOP + 0.05, TABLES.monopoly.z);
       pts.push(c, c.clone().add(new THREE.Vector3(0.8, 0, 0)), c.clone().add(new THREE.Vector3(-0.8, 0, 0)), c.clone().add(new THREE.Vector3(0, 0, 0.8)), c.clone().add(new THREE.Vector3(0, 0, -0.8)));
-    }
+    } else if (this.club.tables[seat.table]) pts.push(...this.club.tables[seat.table].important(seat.seat));
     return pts;
   }
 
@@ -2045,8 +2085,10 @@ export class World {
     this.atmo.update(t);
     this.monopoly.update(now, dt, this.camera);
     this.poker.update(now, dt);
+    this.club.update(now, dt);
     this.updateBartender(dt);
     this.updateCamera(dt, now);
+    this.updateVenue(dt, t);
     this.updateDrinks(dt, now);
     this.okey.update(now, dt);
     this.updateDarts(dt, now);
@@ -2233,7 +2275,7 @@ export class World {
   /** Walk to (x, z) around the furniture, then call onArrive. Shows the way as dots on the floor. */
   walkTo(x, z, onArrive, { reach = 0.15 } = {}) {
     this.stopRoute();
-    const points = findPath(this.me, { x, z }, (px, pz) => this.canStand(px, pz), ROOM);
+    const points = findPath(this.me, { x, z }, (px, pz) => this.canStand(px, pz), VENUE);
     if (!points) return false;
     this.route = { points, onArrive, reach, goal: { x, z }, stuck: 0 };
     this.drawRoute(points);
@@ -2360,7 +2402,7 @@ export class World {
 
   /** How deep a player at (x, z) is stuck in walls and furniture (0 = free). */
   overlap(x, z) {
-    let d = Math.max(0, Math.abs(x) - (ROOM.halfX - RADIUS)) + Math.max(0, Math.abs(z) - (ROOM.halfZ - RADIUS));
+    let d = outside(x, z, RADIUS);
     this.colliders.forEach((c) => {
       const pen = Math.min(x - (c.minX - RADIUS), c.maxX + RADIUS - x, z - (c.minZ - RADIUS), c.maxZ + RADIUS - z);
       if (pen > 0) d += pen;
@@ -2368,21 +2410,21 @@ export class World {
     return d;
   }
 
-  /** Where you appear when you walk in: open floor in front of the lounge, never inside the couch or a table. */
+  /** Where you appear when you walk in: open floor inside the front door, never in furniture. */
   spawnPoint() {
     for (let i = 0; i < 40; i++) {
       const a = Math.random() * Math.PI * 2;
-      const p = { x: Math.cos(a) * SPAWN.rx, z: SPAWN.z + Math.sin(a) * SPAWN.rz };
+      const p = { x: SPAWN.x + Math.cos(a) * SPAWN.rx, z: SPAWN.z + Math.sin(a) * SPAWN.rz };
       if (this.canStand(p.x, p.z)) return p;
     }
-    // Crowded or the furniture moved: search outward from the middle of the room for any free spot.
+    // Crowded or the furniture moved: search outward from there for any free spot.
     for (let r = 0; r < 10; r += 0.25) {
       for (let k = 0; k < 16; k++) {
-        const p = { x: Math.cos((k / 16) * Math.PI * 2) * r, z: SPAWN.z + Math.sin((k / 16) * Math.PI * 2) * r };
+        const p = { x: SPAWN.x + Math.cos((k / 16) * Math.PI * 2) * r, z: SPAWN.z + Math.sin((k / 16) * Math.PI * 2) * r };
         if (this.canStand(p.x, p.z)) return p;
       }
     }
-    return { x: 0, z: SPAWN.z };
+    return { x: SPAWN.x, z: SPAWN.z };
   }
 
   moveWithCollision(dx, dz) {

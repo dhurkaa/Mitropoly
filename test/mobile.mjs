@@ -2,15 +2,16 @@
  * The whole game with touch only, on emulated phones and an iPad, with a desktop player in the same
  * lobby. Every group is independent (its own server and browser), so they can run side by side:
  *
- *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet
+ *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | map
  *
  * Without a group, all of them run, two at a time. SHOTS=<folder> saves screenshots.
  */
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { start, sleep } from './phone.mjs';
+import * as play from './clubPlay.mjs';
 
-const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet'];
+const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'map'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -233,8 +234,9 @@ await T.run(async () => {
     await A.tap('#shop-buy'); await A.until('__app.wallet.packs === 1', 5000); ok(true, 'tapping the cigarette machine walks there; Buy works');
     await A.tap([370, 60]); await menu(A, 'light');
     await A.until(shown('#m-smoke'), 6000, 'cigarette button'); ok(true, 'lighting up shows the round 🚬 button');
+    await B(`(() => { window.__plays = []; const av = __app.world.avatarOf('${aId}'); const f = av.play.bind(av); av.play = (n, ...r) => { __plays.push(n); return f(n, ...r); }; })()`); // noted when it starts: a busy computer can look too late for a 2 s animation
     await sleep(3200); await A.tap('#m-smoke');
-    ok(await B.until(`(__app.world.avatarOf('${aId}').action || {}).name === 'puff'`, 4000).catch(() => false), 'a tap takes a drag');
+    ok(await B.until(`__plays.includes('puff')`, 12000).catch(() => false), 'a tap takes a drag', await B('JSON.stringify(__plays)'));
     // Give Bo one: tap him.
     await B(`(() => { const m = __app.world.me; m.x = 0; m.z = 1.2; m.yaw = 0; })()`);
     await stand(A, 0, 3.1, 0, -0.05); await A.until(`Math.abs(__app.world.players.get('${bId}').avatar.group.position.z - 1.2) < 0.15`, 6000, 'Bo in place');
@@ -491,6 +493,20 @@ await T.run(async () => {
     // Easy aim.
     await A(`import('/js/device.js').then((d) => d.setPref('easyAim', true))`); await sleep(400); await A(`(() => { __app.world.me.yaw = -Math.PI / 2; __app.world.me.pitch = 0.05; })()`); await A.touch('touchStart', [[500, 220]]); await sleep(700); ok(await A('__app.world.aim.pull >= 0') && await A(shown('#dart-meter')), 'Easy aim: holding fills the power meter'); await A.shot('darts-easy'); await A.touch('touchEnd', []); ok(await B.until(`__app.darts.game.darts.length === 2 || __app.darts.game.turn !== '${aId}'`, 6000).catch(() => false), 'letting go throws'); void thrown;
     await sleep(900); await A.touch('touchStart', [[500, 220]]); await sleep(600); await A.touch('touchEnd', []); ok(await B.until(`__app.darts.game.turn !== '${aId}'`, 12000).catch(() => false), 'after three darts it is the next player\'s turn'); await A.until('__app.world.stance === false', 6000); ok(await A(shown('#m-jump')), 'and she can walk again');
+  }
+
+  // ======================================================================
+  if (['blackjack', 'liars', 'spy', 'werewolf', 'map'].includes(group)) {
+    const A = await T.page('Ana', 'android');
+    await T.host(A);
+    const D = {
+      P: A, ok, phone: true,
+      press: async (sel) => { await A.tap(sel); },
+      peek: async (meanwhile) => { const lift = await A.hold('#club-bar [data-peek]', 150); await meanwhile(); await lift(); await sleep(150); },
+      screen: (what, needs) => screenCheck(A, what, { needs, free: [] }),
+      shot: (name) => A.shot(`club-${name}`),
+    };
+    if (group === 'map') await play.map(D, () => menu(A, 'map')); else await play[group](D);
   }
 
   // ======================================================================

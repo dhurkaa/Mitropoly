@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Cyl, Ball, Pill, Ring3, TurnedSmooth, Box, Rounded, seg, withDetail, detailNow } from './geo.js';
 import { mergeRig } from './perf.js';
 import { enhance } from './materials.js';
+import { TABLE_POSES } from './avatarPoses.js';
 
 /**
  * Caricature character (big droopy nose, bushy beard, floppy hood, skinny limbs, big hands,
@@ -234,6 +235,7 @@ export class Avatar {
     // High-poly up close, plain shapes from a few metres away.
     withDetail([Infinity, 1, 0.7][this.lod || 0], () => this.buildRig());
     if (this.onBuilt) this.onBuilt();
+    if (this.ghost) this.makeGhost();
   }
 
   buildRig() {
@@ -624,6 +626,7 @@ export class Avatar {
     this.rig.traverse((o) => { if (o.userData.merged && o.geometry) o.geometry.dispose(); });
     Object.values(this.mats).forEach((m) => m.dispose());
     if (this.print) this.print.material.dispose();
+    if (this.ghostMats) { this.ghostMats.forEach((m) => m.dispose()); this.ghostMats = null; }
   }
 
   // ---------- skins / labels ----------
@@ -657,9 +660,32 @@ export class Avatar {
   }
 
   /** Play an action: an emote name, or 'shake' / 'throw' for dice. */
-  play(name, dur) {
+  play(name, dur, dir = 0) {
     const d = dur || (EMOTES[name] ? EMOTES[name].dur : 1);
-    this.action = { name, t: 0, dur: d };
+    this.action = { name, t: 0, dur: d, dir };
+  }
+
+  /** Out of the game but still around: see-through and pale, until the game is over. */
+  setGhost(on) {
+    if (Boolean(this.ghost) === Boolean(on)) return;
+    this.ghost = Boolean(on);
+    if (on) this.makeGhost();
+    else { this.group.remove(this.rig); this.disposeRig(); this.build(); if (this.image) this.setImage(this.image, true); }
+    if (this.tag) this.tag.material.opacity = on ? 0.55 : 1;
+  }
+  makeGhost() {
+    const pale = new THREE.Color('#bfe3ff');
+    const seen = new Map();
+    this.group.traverse((o) => { // the phones' one-piece body too
+      if (!o.isMesh || !o.material) return;
+      o.castShadow = false;
+      const one = (m) => {
+        if (!seen.has(m)) { const g = m.clone(); if (g.color) g.color.lerp(pale, 0.7); g.transparent = true; g.opacity = 0.3; g.depthWrite = false; if (g.emissive) { g.emissive.set('#4a86b8'); g.emissiveIntensity = 0.35; } seen.set(m, g); }
+        return seen.get(m);
+      };
+      o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material);
+    });
+    this.ghostMats = [...seen.values()];
   }
 
   handWorld(side = 'R', out = new THREE.Vector3()) {
@@ -696,9 +722,10 @@ export class Avatar {
       set('kneeL', -Math.PI / 2 + 0.1); set('kneeR', -Math.PI / 2 + 0.1);
       set('footL', 0.05); set('footR', 0.05);
       set('spine', 0.18 + Math.sin(t * 1.6) * 0.015);
-      set('shL', 0.95, 0, -0.18); set('shR', 0.95, 0, 0.18);
-      set('elL', 0.75, 0.3, 0); set('elR', 0.75, -0.3, 0);
-      set('handL', 0.2); set('handR', 0.2);
+      // The palms lie on the table (0.78 m), not in it.
+      set('shL', 1.05, 0, -0.18); set('shR', 1.05, 0, 0.18);
+      set('elL', 0.77, 0.3, 0); set('elR', 0.77, -0.3, 0);
+      set('handL', 0.05, Math.PI); set('handR', 0.05, Math.PI); // turned over: backs up
       // idle fidget: tap fingers
       P.handR[0] += Math.max(0, Math.sin(t * 2.3)) * 0.15;
     } else if (!this.grounded) {
@@ -978,7 +1005,17 @@ export class Avatar {
           mix('neck', -0.35, 0, 0);
           break;
         }
-        default: break;
+        case 'faint': { // out like a light: chair and all, backwards
+          const u = k / a.dur;
+          const w = ss(0.02, 0.2, u);
+          const fall = ss(0.1, 0.34, u) ** 1.6;
+          mixW('shL', 0.4, 0, -1.7, w); mixW('shR', 0.4, 0, 1.7, w); mixW('elL', 0.3, 0, 0, w); mixW('elR', 0.3, 0, 0, w);
+          mixW('neck', -0.7, 0, Math.sin(k * 5) * 0.12, w); mixW('spine', -0.1, 0, 0, w);
+          bodyRot = [bodyRot[0] + fall * 1.25, 0, 0];
+          bodyY += fall * 0.42;
+          break;
+        }
+        default: if (TABLE_POSES[a.name]) TABLE_POSES[a.name](k / a.dur, k, mixW, bump, a.dir || 0); break;
       }
     }
     // Authoring convention: spine/neck/head +x = lean forward. Joints that point up need the opposite sign.
@@ -1059,6 +1096,9 @@ export class Avatar {
       j.rotation.y += (y - j.rotation.y) * k;
       j.rotation.z += (z - j.rotation.z) * k;
     });
+    // A hand turned over (y past a quarter turn) keeps its thumb on the inside: mirrored while edge-on.
+    this.j.handL.scale.x = Math.cos(this.j.handL.rotation.y) < 0 ? -1 : 1;
+    this.j.handR.scale.x = Math.cos(this.j.handR.rotation.y) < 0 ? -1 : 1;
     // Joints not in the pose relax to neutral.
     ['footL', 'footR', 'handL', 'handR'].forEach((n) => { if (!P[n]) { const j = this.j[n]; j.rotation.x *= 1 - k; j.rotation.y *= 1 - k; j.rotation.z *= 1 - k; } });
     const b = this.j.body;

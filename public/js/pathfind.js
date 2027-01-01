@@ -3,12 +3,13 @@
  * person can stand there. Returns [{ x, z }, …] to the free spot nearest the goal, or null.
  */
 const CELL = 0.25;
-export function findPath(from, to, free, { halfX, halfZ }) {
-  const W = Math.floor((halfX * 2) / CELL);
-  const D = Math.floor((halfZ * 2) / CELL);
-  const cx = (x) => Math.max(0, Math.min(W - 1, Math.floor((x + halfX) / CELL)));
-  const cz = (z) => Math.max(0, Math.min(D - 1, Math.floor((z + halfZ) / CELL)));
-  const pos = (i) => ({ x: ((i % W) + 0.5) * CELL - halfX, z: (Math.floor(i / W) + 0.5) * CELL - halfZ });
+/** area: { minX, maxX, minZ, maxZ } */
+export function findPath(from, to, free, { minX, maxX, minZ, maxZ }) {
+  const W = Math.floor((maxX - minX) / CELL);
+  const D = Math.floor((maxZ - minZ) / CELL);
+  const cx = (x) => Math.max(0, Math.min(W - 1, Math.floor((x - minX) / CELL)));
+  const cz = (z) => Math.max(0, Math.min(D - 1, Math.floor((z - minZ) / CELL)));
+  const pos = (i) => ({ x: ((i % W) + 0.5) * CELL + minX, z: (Math.floor(i / W) + 0.5) * CELL + minZ });
   const memo = new Map();
   const open = (i) => { if (!memo.has(i)) { const p = pos(i); memo.set(i, free(p.x, p.z)); } return memo.get(i); };
   const nearest = (x, z, max) => {

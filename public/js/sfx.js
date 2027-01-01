@@ -404,6 +404,17 @@ const SOUNDS = {
     return 0.8;
   },
 
+  // ---- the Liar's Table and the Back Room ----
+  heartbeat(c, d, t) { tone(c, d, t, { f: 62, f2: 42, dur: 0.13, gain: 0.55 }); tone(c, d, t + 0.2, { f: 54, f2: 38, dur: 0.16, gain: 0.4 }); return 0.4; },
+  gunCock(c, d, t) { [0, 0.13].forEach((k, i) => { hiss(c, d, t + k, { type: 'highpass', f: 2600, dur: 0.02, gain: 0.16 }); tone(c, d, t + k, { type: 'square', f: i ? 520 : 380, dur: 0.02, gain: 0.05 }); }); return 0.2; },
+  gunClick(c, d, t) { hiss(c, d, t, { type: 'highpass', f: 3200, dur: 0.018, gain: 0.3 }); tone(c, d, t, { type: 'square', f: 900, f2: 500, dur: 0.02, gain: 0.08 }); return 0.05; },
+  /** A cork and a party popper, not a gunshot. */
+  bang(c, d, t) { tone(c, d, t, { f: 420, f2: 70, dur: 0.12, gain: 0.5 }); hiss(c, d, t, { type: 'lowpass', f: 3000, f2: 500, dur: 0.16, gain: 0.4 }); for (let i = 0; i < 9; i++) tone(c, d, t + 0.1 + i * 0.05 + Math.random() * 0.03, { type: 'triangle', f: 1200 + Math.random() * 1500, dur: 0.05, gain: 0.03 }); return 0.7; },
+  thud(c, d, t) { tone(c, d, t + 0.45, { f: 95, f2: 45, dur: 0.2, gain: 0.5 }); hiss(c, d, t + 0.45, { type: 'lowpass', f: 500, dur: 0.12, gain: 0.25 }); return 0.8; },
+  howl(c, d, t) { tone(c, d, t, { type: 'triangle', f: 330, f2: 620, attack: 0.25, dur: 0.6, gain: 0.07 }); return tone(c, d, t + 0.75, { type: 'triangle', f: 620, f2: 360, attack: 0.08, dur: 1.5, gain: 0.07 }) + 0.75; },
+  rooster(c, d, t) { [[700, 0.12], [940, 0.12], [1180, 0.3], [820, 0.45]].reduce((k, [f, dur]) => { tone(c, d, t + k, { type: 'sawtooth', f, f2: f * 0.94, dur, gain: 0.03 }); return k + dur + 0.03; }, 0); return 1.2; },
+  paper(c, d, t) { hiss(c, d, t, { type: 'bandpass', f: 3200, f2: 1800, q: 0.7, attack: 0.03, dur: 0.12, gain: 0.12 }); hiss(c, d, t + 0.13, { type: 'highpass', f: 2600, attack: 0.02, dur: 0.08, gain: 0.08 }); return 0.3; },
+
   // ---- interface cues ----
   /** The rebuy button lights up again. */
   ready(c, d, t) { [784, 1175].forEach((f, i) => tone(c, d, t + i * 0.1, { type: 'triangle', f, dur: 0.25, gain: 0.08 })); return 0.4; },
@@ -544,7 +555,7 @@ export function startFire(pos) {
   const st = { started: false, stopped: false, out: null, nodes: [] };
   const begin = (c) => {
     // Local to the lounge: full at 1 m, fading to silence at 6 m. On the sfx bus, so it follows that slider.
-    const p = A.panner(pos, { ref: 1, max: 6, rolloff: 1, distance: 'linear' });
+    const p = A.panner(pos, { ref: 1, max: 6, rolloff: 1, distance: 'linear', hold: true });
     st.out = c.createGain();
     st.out.connect(p);
     st.panner = p;
@@ -581,7 +592,7 @@ export function startFire(pos) {
       if (big) tone(c, st.out, tt, { f: rnd(90, 140), f2: 60, dur: 0.05, gain: 0.14 * 0.4 });
     }
   };
-  const timer = setInterval(tick, 150);
+  const timer = setInterval(() => { if (st.panner && st.panner.muffler) st.panner.muffler.set(pos, 0.1); tick(); }, 150);
   return {
     stop() {
       st.stopped = true;

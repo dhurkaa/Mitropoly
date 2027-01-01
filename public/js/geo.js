@@ -64,7 +64,8 @@ function smoothNormals(geo) {
  */
 export function Cushion(w, h, d, { r = 0.05, puff = 0.02, tufts = null } = {}) {
   const hi = detail > 1;
-  const n = (len) => Math.max(4, Math.min(hi ? 30 : 10, Math.round(len * (hi ? 34 : 12))));
+  const fine = tufts ? [30, 34] : [18, 22]; // without buttons the shape is smooth: fewer pieces do
+  const n = (len) => Math.max(4, Math.min(hi ? fine[0] : 10, Math.round(len * (hi ? fine[1] : 12))));
   const geo = new THREE.BoxGeometry(w, h, d, n(w), n(h), n(d));
   const p = geo.attributes.position;
   const half = [w / 2, h / 2, d / 2];

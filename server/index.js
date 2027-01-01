@@ -5,7 +5,7 @@ const fs = require('fs');
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
-const { RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES } = require('./rooms');
+const { CLUB, RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES } = require('./rooms');
 const { PlayerStore } = require('./store');
 const { sendState } = require('./diff');
 const { compressed, serviceWorker } = require('./shell');
@@ -201,6 +201,7 @@ function enterRoom(socket, room, payload) {
   sendState(socket, 'poker', room.pokerView(clientId));
   sendState(socket, 'darts', room.darts.snapshot());
   sendState(socket, 'okey', room.okey.snapshot(clientId));
+  CLUB.forEach((name) => sendState(socket, name, room.clubView(name, clientId)));
   // Current positions of everyone already walking around.
   room.players.forEach((o) => { if (o.transform && o.id !== clientId) socket.emit('move', { id: o.id, ...o.transform }); });
 
@@ -271,7 +272,7 @@ io.on('connection', (socket) => {
     const player = room.players.get(socket.data.clientId);
     if (!player) return;
     player.transform = {
-      x: finite(t.x, -30, 30), y: finite(t.y, -5, 10), z: finite(t.z, -30, 30),
+      x: finite(t.x, -36, 16), y: finite(t.y, -5, 10), z: finite(t.z, -12, 26),
       ry: finite(t.ry, -100, 100), rx: finite(t.rx, -2, 2), m: finite(t.m, 0, 2),
     };
     const cm = (v) => Math.round(v * 100) / 100; // centimetres are plenty, and much less data
@@ -368,6 +369,29 @@ io.on('connection', (socket) => {
     room.okeyAct(player.id, type, payload.data || {});
   }));
 
+  // ---- Blackjack, Spy, Werewolf, Liar's Table (tableGame.js checks the action's name) ----
+  socket.on('club', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'club');
+    room.clubAct(player.id, String(payload.table || ''), String(payload.type || ''), payload.data || {});
+  }));
+
+  socket.on('tip', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'club');
+    room.tipDealer(player.id, Number(payload.amount));
+  }));
+
+  /** The host's own secret locations for the Spy table. */
+  socket.on('spyLocations', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'boards');
+    if (player.id !== room.hostId) throw new Error('Only the host can add locations');
+    room.club.spy.configure({ custom: payload.list });
+    room.broadcastClub('spy');
+    return { list: room.club.spy.custom };
+  }));
+
   // ---- custom Monopoly boards (the editor works from the main menu too, before any lobby) ----
   /**
    * Who is asking: their player ID, checked against its saved key (a brand-new ID gets a record,
@@ -460,6 +484,11 @@ io.on('connection', (socket) => {
       r.deadline = room.okey.now() + 90000; // headless browsers are slow: more time for this turn
       room.broadcastOkey();
     }));
+    // Which pull is the loud one, by seat (0: the first).
+    socket.on('test:liarsBullets', safe(({ bullets } = {}) => {
+      const { room } = ctx(socket);
+      room.club.liars.game.players.forEach((p) => { if (bullets[p.seat] !== undefined) p.bullet = bullets[p.seat]; });
+    }));
     socket.on('test:monopolyRoll', safe(({ space, owner, dice } = {}) => {
       const { room } = ctx(socket);
       const g = room.monopoly;
@@ -493,6 +522,14 @@ io.on('connection', (socket) => {
     if (!clean) return;
     throttle(socket, 'chat');
     const msg = { id: player.id, name: player.name, text: clean, ts: Date.now() };
+    // Werewolf: nobody talks at night, and ghosts are only read by other ghosts.
+    const to = room.club.werewolf.chatFor(player.id);
+    if (to === null) throw new Error("It's night: no talking until the sun comes up");
+    if (Array.isArray(to)) {
+      msg.ghost = room.club.werewolf.isGhost(player.id);
+      to.forEach((id) => { const o = room.players.get(id); if (o && o.connected) io.to(o.socketId).emit('chat', msg); });
+      return;
+    }
     room.chat.push(msg);
     if (room.chat.length > 50) room.chat.shift();
     io.to(room.channel).emit('chat', msg);

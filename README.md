@@ -1,6 +1,6 @@
 # MAK PUB
 
-MAK PUB (formerly MITROPOLY) is a 3D first-person pub for friends, played in the browser. One room holds a **Monopoly table** (2–8 players), a **Texas Hold'em table** (2–8 players), an **Okey table** (2–4 players) and a **dartboard** (1–8 players). You walk around as a caricature character (big nose, bushy beard, floppy gnome hood, chunky sneakers), sit down at any table, and talk using proximity voice chat.
+MAK PUB (formerly MITROPOLY) is a 3D first-person club for friends, played in the browser. It is a building of 50 × 36 m with a Main Hall, Games Room, Back Room, Liar's Corner, VIP Lounge, entrance and restroom. In it stand a **Monopoly table** (2–8 players), a **Texas Hold'em table** (2–8), a **Blackjack table** with a live dealer (1–7), an **Okey table** (2–4), a **dartboard** (1–8), and tables for **Spy** (3–8), **Werewolf** (5–16) and **Liar's Table** (2–4). You walk around as a caricature character (big nose, bushy beard, floppy gnome hood, chunky sneakers), sit down at any table, and talk using proximity voice chat.
 
 Features:
 - Character editor with tabs for body, face, outfit and token, a randomize button, and your own picture on the hoodie. **🎨 Match my colours** (Outfit tab) takes the skin, hair and clothes colours from a picture; the picture never leaves your device.
@@ -20,6 +20,8 @@ Features:
 - An Okey table (Turkish tile rummy, like Okey Plus): classic 20-point games, or Okey Plus rounds played for Maka.
 - A cigarette machine by the bar. Your Maka (the saved poker bankroll) buys packs; smoke, offer one to a friend, or light theirs. Anyone can hide it all in Settings.
 - Plays on phones and tablets too, in the same lobbies as computers: see [Phones and tablets](#phones-and-tablets).
+- **A map** (**M**): see where everybody is and press **Go** to walk to an area or a table by yourself. A small map can stay on the screen. Walls and doors muffle voices and music.
+- **A live Blackjack dealer** who deals, talks and takes tips, and chalkboards that keep the evening's scores.
 
 ## Run it locally
 
@@ -102,10 +104,11 @@ Prefer panels? **⚙️ Settings → Immersive HUD** off brings back the classic
 | Poker | **F** fold, **C** check or call (while it's your turn). Type an amount in the bet box and press **Enter** to bet or raise. Min, ½ Pot, Pot and Max fill in the box |
 | Peeking | Hold **Space** to look at your cards. On a touch screen, press and hold the cards |
 | The bar | Walk up to the counter and press **E** to order. **G** sip, **X** put it down (on the bar) or throw it away |
+| Blackjack, Spy, Werewolf, Liar's Table | Buttons at the bottom of the screen for everything you can do, and 📜 for the rules. Blackjack: **H** hit, **S** stand, **D** double, **P** split, **U** surrender. Liar's Table: **P** play the picked cards, **L** call LIAR! Hold **Space** to look at your folder, role card, cards or dice |
 | Cigarettes | **E** at the machine (or the bar) to buy a pack. **C** light up, **C** again for a drag, **C C** quickly to finish it (put it out or flick it). **F** offers the player you're looking at a cigarette, a pack or a light |
 | Darts | **E** at the throw line opens the darts panel. At the line: aim with the mouse, hold **left mouse** to wind up, release to throw, hold **right mouse** to steady your hand. **WASD** steps back |
 | Okey | Drag tiles to sort your rack. Click the pile (or drag your left neighbour's tile onto the rack) to draw. Drag a tile to **Discard**, or your last tile onto 🏁 to finish. **Arrange runs** / **Arrange pairs** sort for you |
-| Anywhere | Hold **B** (or **1–6**) emotes, hold **TAB** for players and scores, **Esc** menu, **M** mute, **Enter** chat, **⚙️** volume, voice lines and HUD. The 🎥 button (classic HUD) or the Esc menu turns the dice camera on or off |
+| Anywhere | Hold **B** (or **1–6**) emotes, hold **TAB** for players and scores, **Esc** menu, **M** map, **K** mute (or hold to talk), **Enter** chat, **⚙️** volume, voice lines and HUD. The 🎥 button (classic HUD) or the Esc menu turns the dice camera on or off |
 
 ### Graphics
 
@@ -136,6 +139,8 @@ It then opens fullscreen and starts faster. The menus and the character editor w
 | Emotes | Press 😀, drag to one, let go |
 | Drink, cigarette | A round button: tap to sip or take a drag, long-press for more (put down, flick, give) |
 | Giving | Tap a player and pick what to give |
+| Map | ☰ → 🗺️ Map: tap **Go** and you walk there |
+| Blackjack, Spy, Werewolf, Liar's Table | Big buttons at the bottom. Press and hold 👀 to look at your folder, role card, cards or dice |
 | Any table | Drag to look, pinch to zoom, double-tap for the view from above |
 | Monopoly | The buttons at the bottom show what you can do now. Hold a space to see its card. 🏠 your properties, 🤝 trade |
 | Poker | Hold your cards to peek. Fold, Call and Raise at the bottom right; Raise opens a number pad |
@@ -206,6 +211,27 @@ If you switch to another app, your seat is kept for 3 minutes.
 The leader gets a chalk crown and the biggest loser a chalk skull. A changed row is wiped with the eraser and written again. People who join late see the full board. The same table is in **📋 Scoreboard** in the poker panel.
 
 **Voice lines.** Under **🎙️ My voice lines** (poker panel) or **⚙️ Settings**, record up to 4 seconds each for Check, Call, Raise/Bet, All-in, Fold and Win a pot, or upload an audio file. The recorder opens over the table, so you stay seated. If it's your turn, your timer keeps running and is shown in the panel. Your lines are kept in your browser and sent to the lobby when you join. They play from your character's mouth. For lines you haven't recorded, a table announcer reads the action out (you can switch it off in Settings). The first time you sit at the poker table, the game offers to record them.
+
+## Blackjack
+
+Up to 7 players against a live dealer, with your Maka. Six decks; the dealer stands on every 17; Blackjack pays 3 to 2. You can **hit, stand, double, split** (up to 4 hands), **surrender** and take **insurance**. You have 15 seconds to bet and 20 for a decision.
+
+- The dealer deals at the speed the host picks (Relaxed, Normal, Fast) and comments on what happens, with captions.
+- **Tips:** tip the dealer with a button, or switch on the automatic tip after a win.
+- The chalkboard beside the dealer shows who is up, who is down and tonight's tips.
+- The host sets the lowest and highest bet, surrender, the dealer's speed and whether shuffles are skipped, in **🏠 House rules**.
+
+## The Back Room: Spy and Werewolf
+
+Both are played by talking. Nobody else ever receives your secret: the server only sends you your own.
+
+**Spy** (3–8 players). Everybody knows the secret place, except the spy. Ask each other questions, out loud; accuse when you think you know. The spy wins by naming the place, or by staying hidden. The host can add **up to 40 places of their own** (**➕ Own places** at the table, or in House rules); they are kept in the host's browser.
+
+**Werewolf** (5–16 players). At night the werewolves choose a victim, the detective checks a player and the doctor protects one. By day you talk and vote. The dead become ghosts who only hear each other. The narrator is a voice, or the host.
+
+## Liar's Corner
+
+2–4 players with cards (**Liar's Deck**) or dice under cups (**Liar's Dice**). Claim, believe, or call **LIAR!** Whoever was wrong pulls the trigger of a toy revolver: six chambers, one flag that says BANG. The last one sitting wins, and takes the pot if the host set a buy-in.
 
 ## Darts
 
@@ -314,6 +340,8 @@ server/
   game/dartsBoard.js Dartboard geometry, scoring, marks, throw physics, checkouts (shared with the browser)
   game/okey.js      Okey table engine (dealing, turns, timers, both scoring modes, private racks)
   game/okeyRules.js Okey tiles, run/set/pair checks, auto-arrange (shared with the browser)
+  game/tableGame.js What the newer tables share: seats, timers, timed events, reconnecting
+  game/blackjack.js / liars.js / spy.js / werewolf.js   Their rules; spyLocations.js has the built-in places
   game/roomSpots.js Ashtrays, fireplace, smoke alarm, tables: where butts can go (shared with the browser)
 prisma/
   schema.prisma     The PokerPlayer table
@@ -333,6 +361,15 @@ public/
   js/touchHelp.js   The Touch controls page in Help
   css/mobile.css    Everything about the phone layout
   js/room.js        The detailed club room (bar, fireplace, posters, lights…)
+  js/venueLayout.js Floor plan of the club: areas, doorways, what can be seen and heard from where
+  js/venue.js       The other areas: walls, furniture, signs, lamps, and drawing only what is in view
+  js/ambience.js    Music and sounds of each area
+  js/clubWorld.js   The newer tables in the 3D room; js/clubKit.js is their common base (ClubTable)
+  js/blackjackTable.js / js/liarsTable.js / js/backRoomTables.js   Those tables and their animations
+  js/dealer.js      The live dealer
+  js/held.js        Cards, folders and dice you look at in your hands
+  js/clubHud.js     Their buttons; js/clubRules.js the rules sheets; js/clubMenus.js host options, own places, map
+  js/tableList.js   The list of tables in the lobby
   js/atmosphere.js  The air: reflections captured from the room, contact shadows, dust
   js/perf.js        Graphics levels (Potato to Ultra), the auto picker, merging of static meshes
   js/monopolyTable.js / js/pokerTable.js / js/okeyTable.js   The tables and their animations
@@ -378,6 +415,10 @@ test/
   quality.mjs       Graphics levels: Auto's first 10 s, dynamic resolution, a covered window is not a slow computer
   security.js       A saved wallet only answers to its own key (also from another lobby); rate limits
   diff.mjs          Phone state patches rebuild the exact state (20,000 random changes)
+  blackjack.js / social.js / club.js   Rules of the newer tables, and how they behave in a lobby
+  venue.mjs         The floor plan: every area can be reached, nothing blocks a door, sound through walls
+  browser-club.mjs  Blackjack, Spy, Werewolf, Liar's Table and the map, played in Chrome (clubPlay.mjs has the
+                    play-throughs, shared with the phone tests)
   mobile.mjs        The whole game by touch on an emulated phone and iPad, with a desktop player in the lobby;
                     checks every screen for covered, tiny or cut-off controls
   phone-load.mjs    A phone with 16 players: load time, frame rate, textures, memory, data, the heat guard

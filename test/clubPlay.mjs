@@ -1,0 +1,212 @@
+/*
+ * Plays the newer tables from start to finish with scripted friends. Used on a desktop
+ * (browser-club.mjs) and on a phone (mobile.mjs), so both are held to the same things.
+ *
+ * D, the player at the screen: { P, ok, phone, press(selector), peek(what to do meanwhile),
+ * screen(name, needs), shot(name) }. P('expression') evaluates in the page.
+ */
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const LOOKS = [{ hat: 'tophat', beard: 'none', mustache: 'handlebar', top: '#1565c0' }, { skin: '#8d5a3b', hat: 'crown', top: '#2e7d32', build: 'chubby' }, { hat: 'cap', nose: 'hook', top: '#6a1b9a' }, { hat: 'none', hair: '#6d4c41', top: '#c62828' }, { hat: 'beanie', top: '#ef6c00' }];
+const NAMES = ['Hama', 'Vesa', 'Dren', 'Lira', 'Blin'];
+
+const until = async (D, expr, ms, what) => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { if (await D.P(expr)) return true; await sleep(120); }
+  throw new Error(`timed out waiting for ${what} (the bar says: ${await D.P(`document.querySelector('#club-bar').innerText.replace(/\\s+/g, ' ')`)})`);
+};
+const emit = (D, ev, data) => D.P(`new Promise((r) => __app.socket.emit('${ev}', ${JSON.stringify(data)}, r))`);
+const must = async (D, ev, data) => { const r = await emit(D, ev, data); if (!r.ok) throw new Error(`${ev}: ${r.error}`); return r; };
+const bar = (D) => D.P(`document.querySelector('#club-bar').innerText.replace(/\\s+/g, ' ')`);
+const has = (D, sel) => D.P(`Boolean(document.querySelector(${JSON.stringify(sel)}))`);
+const view = (D, t, expr) => D.P(`(() => { const v = __app.world.club.tables.${t}.view; return ${expr}; })()`);
+const started = async (D, t) => { await until(D, `!['idle', 'over', 'reveal'].includes(__app.world.club.tables.${t}.view.phase)`, 12000, 'the game to start'); await ready(D); };
+const ready = (D, ms = 25000) => until(D, '__app.clubHud.table.ready()', ms, 'the table to be ready');
+
+/** Friends at the table, each with their own connection, living inside the player's page. */
+async function friends(D, n, table, seats) {
+  await D.P(`(async () => { (window.__b || []).forEach((s) => s.close()); window.__b = []; window.__err = [];
+    const looks = ${JSON.stringify(LOOKS)}, names = ${JSON.stringify(NAMES)};
+    for (let i = 0; i < ${n}; i++) {
+      const s = io({ forceNew: true, transports: ['websocket'] });
+      s.id_ = 'bot' + i + Math.random().toString(36).slice(2) + 'xxxxxxxxxx'; s.st = {};
+      ['blackjack', 'spy', 'werewolf', 'liars'].forEach((t) => s.on(t, (x) => { s.st[t] = x; }));
+      await new Promise((r) => s.on('connect', r));
+      const r = await new Promise((r) => s.emit('join', { code: __app.code, clientId: s.id_, secret: s.id_ + 's', name: names[i], avatar: looks[i] }, r));
+      if (!r.ok) throw new Error(r.error);
+      __b.push(s);
+    } })()`);
+  await must(D, 'sit', { table, seat: seats[0] });
+  await D.P(`Promise.all(__b.map((s, i) => new Promise((r, no) => s.emit('sit', { table: '${table}', seat: ${JSON.stringify(seats.slice(1))}[i] }, (x) => (x.ok ? r() : no(new Error(x.error)))))))`);
+  await until(D, `__app.clubHud.active === '${table}' && __app.world.club.tables.${table}.view.seats.filter(Boolean).length === ${n + 1}`, 8000, 'everybody to sit down');
+}
+/** Every friend does something: `st` is what they see, `go(type, data)` acts, `r()` passes. */
+const each = (D, table, body) => D.P(`Promise.all(__b.map((s, i) => new Promise((r) => { const st = s.st.${table}; const go = (type, data = {}) => s.emit('club', { table: '${table}', type, data }, (x) => { if (!x.ok) __err.push(type + ': ' + x.error); r(); }); ${body}; })))`);
+const noErrors = async (D) => { const e = await D.P('JSON.stringify(__err)'); D.ok(e === '[]', 'the friends could do everything they tried', e); };
+
+export async function blackjack(D) {
+  const { P, ok } = D;
+  await must(D, 'houseRules', { dealerSpeed: 'fast', bjMin: 10, bjMax: 500 });
+  await friends(D, 3, 'blackjack', [3, 1, 5, 6]);
+  const maka = () => P('__app.wallet.maka');
+  const before = await maka();
+  await D.screen('Blackjack: place your bet', ['#club-bar [data-c="chip:25"]']);
+  await D.press('[data-c="chip:25"]');
+  await until(D, `__app.world.club.tables.blackjack.view.bets[3] === 25`, 5000, 'her bet');
+  await each(D, 'blackjack', `go('bet', { amount: [50, 125, 10][i] })`);
+  await D.press('[data-c="deal"]');
+  // The settled round is kept as it is shown: it is only on the table for a moment.
+  await P(`window.__done = null; (() => { const t = __app.world.club.tables.blackjack; const f = t.onView; t.onView = (v) => { if (v.phase === 'settling' && v.round.hands.every((h) => h.result)) __done = __done || v.round; f(v); }; })()`);
+  let cut = false; let saw = false; let hit = 0;
+  for (let i = 0; i < 260; i++) {
+    const s = await view(D, 'blackjack', `({ p: v.phase, ready: __app.clubHud.table.ready(), cut: v.cut, can: Boolean(v.me && v.me.can), hole: v.round && v.round.dealer.length > 1 ? v.round.dealer[1] : null, up: v.round && v.round.dealerTotal !== null })`);
+    if (await P('Boolean(__done)')) break;
+    if (s.hole && !s.up) throw new Error('the hole card arrived before it was turned over');
+    if (s.ready) {
+      if (s.p === 'cut') { cut = true; if (await has(D, '[data-c=cut]')) await D.press('[data-c=cut]'); else await each(D, 'blackjack', `st.seats[st.cut] && st.seats[st.cut].id === s.id_ ? go('cut', { at: 0.5 }) : r()`); } else if (s.p === 'insurance') { if (await has(D, '[data-c="insurance:0"]')) await D.press('[data-c="insurance:0"]'); await each(D, 'blackjack', `st.me && st.me.needInsurance ? go('insurance', { yes: false }) : r()`); } else if (s.can) {
+        if (!saw) { saw = true; await D.screen('Blackjack: your turn', ['[data-c=hit]', '[data-c=stand]']); await D.shot('blackjack-turn'); }
+        const soft = await view(D, 'blackjack', 'v.round && v.round.turn >= 0 ? v.round.hands[v.round.turn].total : 99');
+        if (soft < 12 || !hit) { const n = await view(D, 'blackjack', 'v.round.hands[v.round.turn].cards.length'); hit += 1; await D.press('[data-c=hit]'); await until(D, `(() => { const v = __app.world.club.tables.blackjack.view; const h = v.round && v.round.hands.find((x) => x.id === __app.session.clientId); return h && h.cards.length > ${n}; })()`, 6000, 'the next card'); } else await D.press('[data-c=stand]');
+      } else if (s.p === 'playing') await each(D, 'blackjack', `st.me && st.me.can ? go('stand') : r()`);
+    }
+    await sleep(150);
+  }
+  ok(cut, 'somebody cuts the cards of a new shoe');
+  ok(saw ? hit > 0 : await P(`__done.hands.find((h) => h.id === __app.session.clientId).call === 'Blackjack' || __done.dealerTotal === 21`), saw ? 'Hit brings another card' : 'nobody had to decide: Blackjack');
+  ok(true, 'the dealer’s second card stays secret until it is turned over');
+  const h = await P('__done.hands.filter((x) => x.id === __app.session.clientId).map((x) => [x.bet, x.pay, x.result])');
+  const net = h.reduce((a, [b, p]) => a + p - b, 0);
+  ok(await until(D, `__app.wallet.maka === ${before + net}`, 8000, 'the wallet').catch(() => false), `the round is paid out (${h.map((x) => x[2]).join()}, ${net >= 0 ? '+' : ''}${net} Maka)`, `${before} → ${await maka()}`);
+  await D.shot('blackjack-settle');
+  await until(D, `Boolean(document.querySelector('[data-c="sub:tip"]'))`, 12000, 'the tip button');
+  const t0 = await maka();
+  await D.press('[data-c="sub:tip"]'); await until(D, `Boolean(document.querySelector('[data-c="tip:10"]'))`, 3000, 'the tips'); await D.press('[data-c="tip:10"]');
+  ok(await until(D, `__app.wallet.maka === ${t0} - 10 && __app.world.club.tables.blackjack.view.tips === 10`, 5000, 'the tip').catch(() => false), 'a tip of 10 goes from her wallet to the dealer', `${t0} → ${await maka()}`);
+  ok(await until(D, `/tips tonight: 10 Maka/.test(__app.world.club.slates.blackjack.key) && /Ana/.test(__app.world.club.slates.blackjack.key)`, 8000, 'the chalkboard').catch(() => false), 'the chalkboard shows tonight’s results and the tips', await P('__app.world.club.slates.blackjack.key'));
+  await noErrors(D);
+}
+
+export async function liars(D) {
+  const { P, ok } = D;
+  await must(D, 'houseRules', { liarsFee: 50 });
+  await friends(D, 2, 'liars', [0, 1, 2]);
+  const before = await P('__app.wallet.maka');
+  await D.screen("Liar's Table: before the game", ['[data-c="start:deck"]', '[data-c="start:dice"]']);
+  await D.press('[data-c="start:deck"]');
+  await started(D, 'liars');
+  ok(await until(D, `__app.wallet.maka === ${before - 50}`, 5000, 'the buy-in').catch(() => false), 'the buy-in is taken');
+  // The friends' revolvers go off at the first pull, hers at the last: the game is over in a minute.
+  await must(D, 'test:liarsBullets', { bullets: { 0: 5, 1: 0, 2: 0 } });
+  await P(`window.__pulls = []; (() => { const f = __app.world.club.tables.liars.onEvent; __app.world.club.tables.liars.onEvent = (e) => { __pulls.push(e.t); f(e); }; })()`);
+  await D.peek(async () => { await sleep(500); ok(await P(`__app.world.club.held.open && __app.world.club.heldCards('liars', __app.world.club.tables.liars.view).length === 5`), 'looking: her five cards are in her hands'); await D.shot('liars-peek'); });
+  let played = false; let pulled = 0; let called = 0;
+  for (let i = 0; i < 400; i++) {
+    const s = await view(D, 'liars', '({ p: v.phase, ready: __app.clubHud.table.ready() })');
+    if (s.p === 'over') break;
+    if (s.ready && s.p === 'turn') {
+      if (await has(D, '[data-c=liar]:not(:disabled)') && (called < 1 || !(await has(D, '.lc:not(:disabled)')))) { called += 1; await D.press('[data-c=liar]'); } else if (await has(D, '.lc:not(:disabled)')) {
+        if (!played) await D.screen("Liar's Table: your turn", ['.lc:not(:disabled)', '[data-c=playCards]']);
+        await D.press('.lc:not(:disabled)'); await until(D, `Boolean(document.querySelector('[data-c=playCards]:not(:disabled)'))`, 3000, 'Play'); if (!played) await D.shot('liars-turn'); await D.press('[data-c=playCards]'); played = true;
+      } else await each(D, 'liars', `st.game.turn === st.seats.findIndex((x) => x && x.id === s.id_) ? (st.me.canCall ? go('liar') : go('play', { cards: [st.me.hand[0].c] })) : r()`);
+      await sleep(250);
+    } else if (s.ready && s.p === 'roulette') {
+      if (await has(D, '[data-c=pull]')) { if (!pulled) { await D.screen("Liar's Table: the revolver", ['[data-c=pull]']); await D.shot('liars-pull'); } pulled += 1; await D.press('[data-c=pull]'); } else await each(D, 'liars', `st.game.shooter === st.seats.findIndex((x) => x && x.id === s.id_) ? go('pull') : r()`);
+      await sleep(300);
+    }
+    await sleep(120);
+  }
+  ok(await view(D, 'liars', `v.phase === 'over'`), 'the game ends when one is left', await bar(D));
+  const seen = await P('__pulls.join()');
+  ok(/bang/.test(seen), 'somebody’s revolver went BANG', seen);
+  const winner = await view(D, 'liars', 'v.game.winner === __app.session.clientId');
+  ok(await until(D, `__app.wallet.maka === ${before - 50 + (winner ? 150 : 0)}`, 6000, 'the pot').catch(() => false), winner ? 'the last one sitting takes the pot of 150 Maka' : 'she lost her buy-in, nothing more');
+  ok(await P('__app.world.club.dead.size') >= 1, 'whoever is out is a ghost');
+  ok(await P(`/,1\\]/.test(__app.world.club.slates.liars.key)`), 'the chalkboard counts the win', await P('__app.world.club.slates.liars.key'));
+  await D.shot('liars-over');
+  await noErrors(D);
+}
+
+export async function spy(D) {
+  const { P, ok } = D;
+  await friends(D, 3, 'spy', [0, 2, 4, 6]);
+  // The host's own place.
+  await D.press('[data-c="ownPlaces"]'); await until(D, `Boolean(document.querySelector('#sp-add'))`, 4000, 'the list of own places');
+  const fill = (n, r) => P(`document.querySelector('#sp-name').value = ${JSON.stringify(n)}; document.querySelector('#sp-roles').value = ${JSON.stringify(r)}`);
+  await fill("Hama's kitchen", 'Cook'); await D.press('#sp-add');
+  ok(/two roles/.test(await P(`document.querySelector('.sp-msg').innerText`)), 'a place with one role is refused, and it says why');
+  await fill("Hama's kitchen", 'Cook, Guest, Cat'); await D.press('#sp-add');
+  ok(await until(D, `/Hama's kitchen/.test((document.querySelector('.sp-list') || { innerText: '' }).innerText)`, 4000, 'the new place').catch(() => false), 'the host adds a place of their own');
+  await D.screen('your own Spy places', ['#sp-name']); await D.shot('spy-own');
+  await D.press('#float-panel [data-close]');
+  await D.press('[data-c="start"]'); await started(D, 'spy'); await sleep(300);
+  await D.screen('Spy: a round', ['#club-bar [data-peek]', '[data-c="sub:places"]']); await D.shot('spy-round');
+  ok(await view(D, 'spy', `v.me.spy ? !v.me.location && !v.round.location : Boolean(v.me.location && v.me.role) && !v.round.spy`), 'only what she may know is sent to her', await view(D, 'spy', 'JSON.stringify([v.me, v.round.spy, v.round.location])'));
+  await D.peek(async () => { await sleep(500); ok(await P('__app.world.club.held.open && __app.world.mine().avatar.peeking === true'), 'looking: her folder is open, and the others see her look'); await D.shot('spy-peek'); });
+  ok(await until(D, '!__app.world.club.held.open', 3000, 'the folder to close').catch(() => false), 'letting go closes it');
+  await D.press('[data-c="sub:places"]'); await until(D, `document.querySelectorAll('.cb-places button').length > 30`, 3000, 'the places');
+  ok(await P(`[...document.querySelectorAll('.cb-places button')].some((b) => b.innerText === "Hama's kitchen")`), 'the list of places has the host’s own on it');
+  await D.press('.cb-places button'); ok(await has(D, '.cb-places button.off'), 'a tap crosses a place out'); await D.screen('Spy: the places', ['.cb-places']); await D.shot('spy-places');
+  await D.press('[data-c="sub:places"]');
+  await D.press('[data-c="sub:accuse"]'); await until(D, `Boolean(document.querySelector('.cb-people .btn'))`, 3000, 'who to accuse'); await D.press('.cb-people .btn');
+  await until(D, `__app.world.club.tables.spy.view.phase === 'vote'`, 8000, 'the vote'); await ready(D);
+  await each(D, 'spy', `st.round.vote && st.round.vote.target !== s.id_ && st.round.vote.votes[s.id_] === undefined ? go('vote', { yes: true }) : r()`);
+  ok(await until(D, `['reveal', 'idle'].includes(__app.world.club.tables.spy.view.phase)`, 12000, 'the folder to be shown').catch(() => false), 'everybody agrees: the accused has to show the folder', await bar(D));
+  ok(await P(`(() => { const l = JSON.parse(__app.world.club.slates.back.key).lists[0]; return l.head === 'Spy' && l.rows.some(([, n]) => n > 0); })()`), 'the points are on the chalkboard in the Back Room', await P('__app.world.club.slates.back.key'));
+  await D.shot('spy-reveal');
+  await noErrors(D);
+}
+
+export async function werewolf(D) {
+  const { P, ok } = D;
+  await must(D, 'houseRules', { wolfMinutes: 1, humanNarrator: false, wolves: 1 });
+  await friends(D, 5, 'werewolf', [0, 3, 6, 9, 12, 14]);
+  await D.screen('Werewolf: before the game', ['[data-c="start"]']);
+  await D.press('[data-c="start"]'); await started(D, 'werewolf');
+  const role = await view(D, 'werewolf', 'v.me.role');
+  ok(await view(D, 'werewolf', `v.game.players.filter((p) => p.role).length === 1`), `she only knows her own role (${role})`);
+  await D.peek(async () => { await sleep(450); ok(await P('__app.world.club.held.open'), 'looking: her role card is in her hand'); await D.shot('werewolf-card'); });
+  await D.press('[data-c=ready]'); await each(D, 'werewolf', `go('ready')`);
+  const wolf = await P(`(() => { const b = __b.find((s) => s.st.werewolf.me.role === 'wolf'); return b ? b.id_ : __app.session.clientId; })()`);
+  const me = await P('__app.session.clientId');
+  const did = new Set(); let dark = false; let acted = false; let day = false; let voted = false;
+  for (let i = 0; i < 420; i++) {
+    const s = await view(D, 'werewolf', `({ p: v.phase, night: v.night, ready: __app.clubHud.table.ready(), mine: Boolean(v.me.yourTurn), alive: v.me.alive, n: v.game.n })`);
+    if (s.p === 'over') break;
+    if (s.night && !s.mine && s.alive && !dark) dark = await P(`document.querySelector('#club-dark').className === 'shut' && /Close your eyes/.test(document.querySelector('#club-dark').innerText)`);
+    const key = `${s.p}${s.n}`;
+    if (s.ready && !did.has(key)) {
+      if (['wolves', 'doctor', 'detective'].includes(s.p)) {
+        did.add(key);
+        if (s.mine) { acted = true; await D.screen(`Werewolf: the ${role} at night`, ['.cb-people .btn']); await D.shot(`werewolf-${s.p}`); await D.press('.cb-people .btn'); } else await each(D, 'werewolf', `const m = st.me; if (!m || !m.yourTurn) return r(); const T = st.game.players.filter((p) => p.alive && p.id !== s.id_ && p.role !== 'wolf' && p.id !== '${me}' && p.id !== '${wolf}'); go({ wolves: 'wolf', doctor: 'protect', detective: 'investigate' }[st.phase], { target: (st.phase === 'doctor' ? T[T.length - 1] : T[0]).id })`);
+      } else if (s.p === 'discuss') {
+        did.add(key); if (!day) { day = true; await D.screen('Werewolf: the day', s.alive ? ['[data-c=skipTalk]'] : []); await D.shot('werewolf-day'); }
+        if (s.alive) await D.press('[data-c=skipTalk]'); await each(D, 'werewolf', `st.me.alive ? go('skipTalk') : r()`);
+      } else if (s.p === 'vote') {
+        did.add(key); await D.screen('Werewolf: the vote', s.alive ? ['.cb-people .btn'] : []);
+        if (s.alive) await D.press(wolf === me ? '[data-c="target:-"]' : `.cb-people [data-c="target:${wolf}"]`);
+        await sleep(400); await D.shot('werewolf-vote'); voted = true;
+        await each(D, 'werewolf', `st.me.alive ? go('vote', { target: s.id_ === '${wolf}' ? st.game.players.find((p) => p.alive && p.id !== s.id_).id : '${wolf}' }) : r()`);
+      }
+    }
+    await sleep(120);
+  }
+  ok(dark, 'at night her screen says “Close your eyes”');
+  ok(role === 'villager' ? !acted : acted, role === 'villager' ? 'a villager sleeps through the night' : `the ${role} wakes up and chooses`);
+  ok(day && voted, 'then it is day: they talk and vote');
+  ok(await view(D, 'werewolf', `v.phase === 'over' && v.game.winner !== 'wolves'`), 'the village votes the werewolf out and wins', await bar(D));
+  ok(await P(`(() => { const l = JSON.parse(__app.world.club.slates.back.key).lists[1]; return l.head === 'Werewolf' && l.rows.length >= 4; })()`), 'the winners are on the chalkboard', await P('__app.world.club.slates.back.key'));
+  ok(await P(`document.querySelector('#club-dark').className === ''`), 'and it is light again');
+  await D.shot('werewolf-over');
+  await noErrors(D);
+}
+
+/** The map: every table is on it, and a tap walks there through the doorways. */
+export async function map(D, open) {
+  const { P, ok } = D;
+  await open(); await until(D, `document.querySelectorAll('.map-go').length > 0`, 4000, 'the map');
+  ok(await P(`document.querySelectorAll('.map-go').length`) === 9, 'the map lists the seven tables, the darts and the bar');
+  await D.screen('the map', ['#club-map']); await D.shot('map');
+  await P(`window.__most = 0; window.__zt = setInterval(() => { __most = Math.max(__most, __app.world.venue.visible.size); }, 50)`);
+  await D.press('.map-go[data-go="liars"]');
+  ok(await until(D, `Boolean(__app.world.nearSeat && __app.world.nearSeat.table === 'liars')`, 30000, "Liar's Corner").catch(() => false), "“Go there” walks to Liar's Corner, up to a free chair", await P('JSON.stringify([__app.world.me.x, __app.world.me.z])'));
+  ok(await P('clearInterval(__zt), __most < 8'), `never the whole club is drawn (at most ${await P('__most')} of 8 areas)`);
+}

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { ROOM } from './room.js';
+import { holesOf } from './venueLayout.js';
+import { wallGeo } from './venue.js';
 import { matte } from './materials.js';
 
 /**
@@ -97,9 +99,10 @@ export function bakeRoom(scene, { colliders, seats, pools }) {
     g.fillStyle = f; g.fillRect(0, 0, w, h);
   });
   const mat = new THREE.MeshBasicMaterial({ map: edge, transparent: true, depthWrite: false });
-  [[0, -HZ + 0.015, 0, HX], [0, HZ - 0.015, Math.PI, HX], [-HX + 0.015, 0, Math.PI / 2, HZ], [HX - 0.015, 0, -Math.PI / 2, HZ]].forEach(([x, z, ry, half]) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(half * 2, H), mat);
-    m.position.set(x, H / 2, z);
+  [[0, -HZ + 0.015, 0, HX, 'z0'], [0, HZ - 0.015, Math.PI, HX, 'z1'], [-HX + 0.015, 0, Math.PI / 2, HZ, 'x0'], [HX - 0.015, 0, -Math.PI / 2, HZ, 'x1']].forEach(([x, z, ry, half, side]) => {
+    const holes = holesOf('main', side).map(([a, b]) => (side === 'z1' || side === 'x0' ? [half - b, half - a] : [a + half, b + half]));
+    const m = new THREE.Mesh(wallGeo(half * 2, 0, H, holes), mat);
+    m.position.set(x, 0, z);
     m.rotation.y = ry;
     m.renderOrder = 1;
     group.add(m);

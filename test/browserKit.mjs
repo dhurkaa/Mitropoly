@@ -41,6 +41,7 @@ export async function startKit(tag) {
     '--autoplay-policy=no-user-gesture-required', '--mute-audio', `--use-angle=${process.env.ANGLE || 'swiftshader'}`, '--enable-unsafe-swiftshader',
     '--window-size=1280,800', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank',
   ], { stdio: 'ignore' });
+  process.on('exit', () => { chrome.kill(); server.kill(); }); // also when a test stops half way
   let info;
   for (let i = 0; i < 60 && !info; i++) { try { info = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/version`)).json(); } catch { await sleep(250); } }
   const ws = new WebSocket(info.webSocketDebuggerUrl);

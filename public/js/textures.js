@@ -9,6 +9,8 @@ const FONT = '"Segoe UI", system-ui, sans-serif';
 /** Phones: no texture larger than this (the picture is painted at full size, then scaled down). */
 let maxSize = Infinity;
 export function setTextureCap(n) { maxSize = n; }
+/** Small pictures on far walls: `n` pixels are enough on a phone; elsewhere no limit of their own. */
+export const phoneCap = (n) => (maxSize < 2048 ? Math.min(n, maxSize) : maxSize);
 export function capCanvas(c, max = maxSize) {
   const k = Math.min(1, max / Math.max(c.width, c.height));
   if (k >= 1) return c;
@@ -285,7 +287,8 @@ export const POSTERS = [
   },
 ];
 
-export const posterTex = (p) => canvasTex(720, 960, p.draw);
+const posterMaps = new Map(); // the same poster hangs in more than one area
+export const posterTex = (p) => { if (!posterMaps.has(p)) posterMaps.set(p, canvasTex(720, 960, p.draw)); return posterMaps.get(p); };
 
 export function cardTexture(code) {
   return canvasTex(256, 356, (g, W, H) => {

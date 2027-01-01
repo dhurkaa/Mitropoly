@@ -62,6 +62,38 @@ export function setVolume(channel, v) {
 }
 export function getVolume(channel) { return VOLUME[channel] ?? 1; }
 
+/**
+ * Walls between you and a sound: fn(from, to) → { gain, cutoff } (venueLayout.js hearing). Every
+ * 3D sound goes through a filter that is only put in the way when there is a wall.
+ */
+let hearing = null;
+export function setHearing(fn) { hearing = fn; }
+const ears = () => lastPose && lastPose.pos;
+
+/** A muffler for one source: set(pos) opens or closes it. Sits between the panner and the bus. */
+export function muffler(out) {
+  const c = context();
+  const f = c.createBiquadFilter();
+  f.type = 'lowpass';
+  f.frequency.value = 20000;
+  f.Q.value = 0.4;
+  const g = c.createGain();
+  f.connect(g).connect(out);
+  let last = null;
+  return {
+    input: f,
+    set(pos, smooth = 0) {
+      const to = ears();
+      if (!hearing || !to || !pos) return;
+      const h = hearing(pos, to);
+      if (last && Math.abs(last.gain - h.gain) < 0.01 && Math.abs(last.cutoff - h.cutoff) < 60) return;
+      last = h;
+      if (smooth) { glide(f.frequency, h.cutoff, c.currentTime, smooth); glide(g.gain, h.gain, c.currentTime, smooth); } else { f.frequency.value = h.cutoff; g.gain.value = h.gain; }
+    },
+    disconnect() { f.disconnect(); g.disconnect(); },
+  };
+}
+
 function setParam(param, v, t, smooth) {
   if (smooth) param.setTargetAtTime(v, t, smooth);
   else param.setValueAtTime(v, t);
@@ -94,7 +126,7 @@ export function setPosition(node, p, smooth = 0) {
  * Inverse distance (default): full volume within `ref` metres, then fades with distance.
  * Linear distance: fades from full at `ref` to silent at `max` metres.
  */
-export function panner(pos, { ref = 1.5, rolloff = 1.2, max = 40, channel = 'sfx', model = 'equalpower', distance = 'inverse' } = {}) {
+export function panner(pos, { ref = 1.5, rolloff = 1.2, max = 40, channel = 'sfx', model = 'equalpower', distance = 'inverse', hold = false } = {}) {
   const c = context();
   const p = c.createPanner();
   p.panningModel = model;
@@ -103,7 +135,13 @@ export function panner(pos, { ref = 1.5, rolloff = 1.2, max = 40, channel = 'sfx
   p.rolloffFactor = rolloff;
   p.maxDistance = max;
   setPosition(p, pos);
-  p.connect(bus(channel));
+  const wall = hearing && pos && ears() ? hearing(pos, ears()) : null;
+  if (hearing && (hold || (wall && wall.gain < 1))) {
+    const m = muffler(bus(channel));
+    m.set(pos);
+    p.connect(m.input);
+    p.muffler = m; // moving or lasting sounds: muffler.set(pos) as they or you move
+  } else p.connect(bus(channel));
   return p;
 }
 
@@ -155,6 +193,6 @@ export function update(pose) {
   tracked.forEach((e) => {
     if (t > e.until) { tracked.delete(e); return; }
     const p = e.getPos();
-    if (p) setPosition(e.node, p, 0.04);
+    if (p) { setPosition(e.node, p, 0.04); if (e.node.muffler) e.node.muffler.set(p, 0.08); }
   });
 }
