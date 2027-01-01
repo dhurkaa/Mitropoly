@@ -18,6 +18,7 @@ import { ClubLife } from './clubLife.js';
 import { RaidShow, inStripes } from './raid.js';
 import { Mood } from './mood.js';
 import { FameWall } from './photo.js';
+import { Tvs } from './tvs.js';
 import { sky } from './sky.js';
 import { TABLES as LIST } from './tableList.js';
 import { OkeyTable } from './okeyTable.js';
@@ -179,6 +180,7 @@ export class World {
     this.life = new ClubLife(this); // the wheel, the bouncer, the cat, victory moves
     this.raid = new RaidShow(this); // the police
     this.fame = new FameWall(this); // pictures in the hallway
+    this.tvs = new Tvs(this);       // above the bar
     this.mood = new Mood(this);     // tipsy, asleep, wanted
     this.sky = sky();               // what the windows look out on
     this.free = null;               // photo mode: { pos, yaw, pitch, roll, fov }
@@ -297,6 +299,7 @@ export class World {
     this.life.addTo(this.byArea);
     this.raid.addTo(this.byArea);
     this.fame.addTo(this.byArea);
+    this.tvs.addTo(this.byArea);
     this.poker.dealer.group.userData.reach = 1;
     this.byArea.main.push(this.poker.dealer.group);
     this.trays.forEach((t) => { const p = t.mesh.position; (this.byArea[zoneAt(p.x, p.z)] = this.byArea[zoneAt(p.x, p.z)] || []).push(t.mesh); });
@@ -2132,6 +2135,7 @@ export class World {
     this.life.update(now, dt);
     this.raid.update(now, dt);
     this.fame.update(now);
+    this.tvs.update(now);
     this.mood.update(now);
     this.sky.update(now, this.venue.visible.has('main') || this.venue.visible.has('vip'), this.lite);
     this.updateBartender(dt);

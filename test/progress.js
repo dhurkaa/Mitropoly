@@ -26,7 +26,7 @@ const deal = (pr, id, k, ids) => { const p = pr.of(id); p[k].list = ids.map((c) 
   [D.ACHIEVEMENTS, D.DAILY, D.WEEKLY, D.COSMETICS].forEach((l) => assert.strictEqual(new Set(l.map((x) => x.id)).size, l.length, 'every id once'));
   // Every counter that is asked for is also counted somewhere.
   const fs = require('fs'); const path = require('path');
-  const src = ['progress.js', 'progressHooks.js', 'rooms.js', 'clubLife.js', 'raid.js', 'fame.js', 'bounty.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'server', f), 'utf8')).join('\n');
+  const src = ['progress.js', 'progressHooks.js', 'rooms.js', 'clubLife.js', 'raid.js', 'fame.js', 'bounty.js', 'sidebets.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'server', f), 'utf8')).join('\n');
   const waiting = new Set();
   [...D.ACHIEVEMENTS, ...D.DAILY, ...D.WEEKLY].forEach((c) => assert(src.includes(`'${c.stat}'`) || src.includes(`.${c.stat}`) || waiting.has(c.stat), `${c.id}: nothing counts ${c.stat}`));
   D.COSMETICS.forEach((c) => { assert(D.SLOTS[c.slot] && D.RARITY[c.rarity]); if (c.how.ach) assert(D.ACHIEVEMENTS.some((a) => a.id === c.how.ach), c.id); });

@@ -81,8 +81,17 @@ function hookOkey(room, g) {
 
 function hookDarts(room, g) {
   const pr = room.progress;
+  const bets = { open: (...a) => room.sideBets.open(...a), first: (k) => room.sideBets.first(k), over: (...a) => room.sideBets.over(...a) };
+  let turns = 0;
   tap(g, 'emit', (e) => {
     const x = g.game;
+    if (e.t === 'start') {
+      turns = 0;
+      const sides = x.mode === 'cricket' ? x.sides.map((s) => ({ name: s.name, ids: s.members })) : x.players.map((p) => ({ name: p.name, ids: [p.id] }));
+      // On as long as somebody of every side is still there.
+      bets.open('darts', () => g.game === x && sides.every((s) => s.ids.some((id) => x.players.some((p) => p.id === id))), sides, 'da');
+    } else if (e.t === 'turn' && ++turns === 2) bets.first('darts');
+    else if (e.t === 'win') bets.over('darts', e.how === 'walkover' ? null : e.ids, g.now() + 1500);
     if (e.t === 'dart' && e.dart) {
       if (e.dart.score > 0) pr.add(e.id, 'da.points', e.dart.score);
       if (e.dart.where === 'board' && e.dart.mult === 3) pr.add(e.id, 'da.treble');
@@ -152,8 +161,13 @@ function hookClub(room) {
 
   let run = 0;
   let runBy = null;
+  let booked = null;
   tap(pool, 'step', (e) => {
     const g = pool.game;
+    if (g && g !== booked && g.mode !== 'practice') {
+      booked = g;
+      room.sideBets.open('pool', () => pool.game === g, g.teams.map((t) => ({ name: t.players.map((p) => p.name).join(' & '), ids: t.players.map((p) => p.id) })), 'po');
+    } else if (g && g === booked && e.t === 'turn' && !g.isBreak && !g.lag) room.sideBets.first('pool');
     if (e.t === 'rack') { run = 0; runBy = null; }
     if (!g || g.mode === 'practice') return;
     if (e.t === 'turn' && e.seat !== runBy) { run = 0; runBy = e.seat; }
@@ -170,6 +184,7 @@ function hookClub(room) {
   };
   pool.onOver = ({ winners, losers, frames }) => {
     const at = pool.readyAt;
+    room.sideBets.over('pool', pool.game.teams[1 - pool.game.winner].players.every((p) => p.gone) ? null : winners, at);
     [...winners, ...losers].forEach((id) => pr.add(id, 'po.games', 1, at));
     winners.forEach((id) => pr.add(id, 'po.wins', 1, at));
     pr.game('pool', [...winners.map((id) => ({ id, won: true })), ...losers.map((id) => ({ id, won: false }))], { at, scale: 1 + Math.max(0, (frames || 1) - 1) * 0.5 });

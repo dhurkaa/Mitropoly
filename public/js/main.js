@@ -35,6 +35,7 @@ import { clubFieldsHtml, readClubFields, openMap, walkToPlace, openPlaces, saved
 import { ProgressHud, showsOn, setShows } from './progressHud.js';
 import { RaidHud } from './raid.js';
 import { PhotoMode, openGallery } from './photo.js';
+import { BetCard } from './tvs.js';
 import { newYear, setTipsy, tipsyOn } from './mood.js';
 import { sky } from './sky.js';
 import { Menu, showLoading, rememberLobby } from './menu.js';
@@ -385,6 +386,8 @@ function buildRoom3D(res, loading) {
   app.progress = new ProgressHud(app);
   app.raid = new RaidHud(app, { toast, openFloat, closeFloat });
   app.photo = new PhotoMode(app, { toast, emit });
+  app.bets = new BetCard(app, { toast, emit });
+  if (app.pending.bets) { app.bets.set(app.pending.bets); app.pending.bets = null; }
   app.world.fame.onFetch = (id, cb) => emit('photo', { op: 'get', id }, (r) => cb(r.ok ? r.image : null));
   app.world.mood.onIdle = (on) => emit('asleep', { on });
   if (app.pending.fame) { app.world.fame.set(app.pending.fame); app.pending.fame = null; }
@@ -1490,6 +1493,7 @@ S.on('entrance', (m) => app.progress && app.progress.entrance(m));
 S.on('raid', (m) => { if (app.raid) app.raid.message(m); else if (m.t === 'wall') app.pending.raid = m; });
 S.on('life', (m) => app.progress && app.progress.life(m));
 S.on('fame', (list) => { if (app.world) app.world.fame.set(list); else app.pending.fame = list; });
+S.on('sidebets', (b) => { if (app.bets) app.bets.set(b); else app.pending.bets = b; });
 S.on('weather', (kind) => sky().setWeather(kind));
 newYear(app);
 S.on('wallet', (w) => { app.wallet = w; w.at = performance.now(); if (app.hud) renderWallet(); });

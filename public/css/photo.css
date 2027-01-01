@@ -60,3 +60,12 @@ html.calm #photo .ph-flash.go { animation: none; }
   #photo .ph-sl input { width: 90px; height: 44px; }
   #photo .ph-pol { width: min(46vw, 78vh); }
 }
+/* Side bets (tvs.js). */
+.bet-card > div:first-child { display: flex; align-items: center; gap: 6px; }
+.bet-card .x { margin-left: auto; background: none; border: 0; color: inherit; font-size: 16px; min-width: 32px; min-height: 32px; cursor: pointer; }
+.bet-card small { opacity: .8; font-size: 13px; }
+.bet-stakes, .bet-sides { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.bet-sides .btn { flex: 1 1 110px; display: flex; justify-content: space-between; gap: 10px; }
+.bet-sides .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px; }
+.bet-card [aria-pressed='true'] { background: #f0c873; color: #221503; }
+@media (pointer: coarse) { .gift-card.bet-card { width: 340px; } .bet-sides .btn { padding-inline: 12px; } .bet-card .x, .bet-card .btn { min-width: 44px; min-height: 44px; } .bet-card small { font-size: 14px; } }

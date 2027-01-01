@@ -508,7 +508,19 @@ export async function fun(D) {
   ok(await P('__cash()') === before - 50 && await P('__app.world.mood.tags.size') === 1, 'paid, and it hangs over their head'); await D.shot('bounty');
   await P('void __b[0].emit("leave", null)'); ok(await until(D, '__cash() === ' + before, 6000, 'the refund').catch(() => false), 'they go home: the Maka comes back');
 
+  // ---- side bets and the televisions ----
+  await friends(D, 2, 'blackjack', [3, 0, 1]); await P(`(() => { __b.forEach((b) => b.emit('stand', null)); __app.socket.emit('stand', null); })()`); await sleep(700);
+  await go(-1.7, -5.6, 0, 0.32); await sleep(1500); await D.shot('tv-ads');
+  await P(`new Promise((r) => { __b.forEach((b, i) => b.emit('sit', { table: 'pool', seat: i }, () => {})); setTimeout(() => __b[0].emit('club', { table: 'pool', type: 'start', data: { mode: '1v1' } }, r), 600); })`);
+  ok(await until(D, `Boolean(document.querySelector('.bet-card'))`, 5000, 'the offer').catch(() => false), 'a match begins: you may bet on it'); await sleep(900); await D.shot('tv-bet'); await D.screen('the bet card', ['.bet-sides [data-s="0"]', '.bet-card .x']);
+  const cash = await P('__cash()'); await D.press('.bet-card [data-s="1"]');
+  ok(await until(D, `__cash() === ${cash - 10} && !document.querySelector('.bet-card') && (__app.world.tvs.books.pool || { bets: [] }).bets.length === 1`, 5000, 'the bet').catch(() => false), 'ten Maka on one of them'); ok(await until(D, `!/^ad/.test(__app.world.tvs.list[1].key) && JSON.parse(__app.world.tvs.list[1].key)[0].length > 10`, 12000, 'the picture').catch(() => false), 'the table is on the television'); await sleep(600); await go(1.9, -7.4, -0.3, 0.42); await sleep(700); await D.shot('tv-live');
+  await P(`(() => { const T = __app.world.tvs; T.list[0].darts({ title: '301', mode: '301', state: 'playing', turn: 'a', players: [{ id: 'a', name: 'Hama', score: 141 }, { id: 'b', name: 'Vesa', score: 86 }], darts: [{ x: 0.01, y: 0.166 }, { x: -0.02, y: 0.1 }] }, null); T.list[0].tex.needsUpdate = true; })()`); await go(-1.9, -7.4, 0.3, 0.42); await sleep(500); await D.shot('tv-darts');
+  await P('void __b[0].emit("leave", null)'); ok(await until(D, `__cash() === ${cash}`, 12000, 'the stake').catch(() => false), 'they walk out: the stake comes back');
+
   // ---- asleep, tipsy ----
+  await friends(D, 2, 'blackjack', [3, 0, 1]); await P(`(() => { __b.forEach((b) => b.emit('stand', null)); __app.socket.emit('stand', null); })()`); await sleep(700);
+  await P(`__b.forEach((b, i) => b.emit('move', { x: -1.4 + i * 1.6, y: 0, z: 2.6, ry: Math.PI, rx: 0, m: 0 }))`);
   const id = await P('__b[1].id_');
   await P(`void __b[1].emit('asleep', { on: true })`); await until(D, `__app.world.players.get('${id}').asleep`, 4000, 'somebody asleep'); await go(0.2, 4.3, 0, -0.06); await sleep(2600);
   ok(await P(`__app.world.players.get('${id}').avatar.dozeW > 0.9`), 'asleep on their feet'); await D.shot('asleep');

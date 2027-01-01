@@ -42,6 +42,9 @@ export function clubFieldsHtml(s = {}) {
       <label class="check-row"><input type="checkbox" data-club="poolSwerve" ${s.poolSwerve === false ? '' : 'checked'}> Strong side spin bends the path</label>
       <label class="check-row"><input type="checkbox" data-club="poolLift" ${s.poolLift ? 'checked' : ''}> Jump and massé shots (raise the cue)</label>
     </div>
+    <div class="host-card p"><div class="hc-title">📺 Side bets</div>
+      ${sel('sideBets', 'Largest bet on a darts or pool match', [0, 50, 100, 250, 500], 100, (v) => (v ? `${v} Maka` : 'No side bets'))}
+    </div>
     <div class="host-card m"><div class="hc-title">🚔 Police raids</div>
       ${sel('raids', 'Raids', ['on', 'fake', 'off'], 'on', (v) => ({ on: 'On', fake: 'False alarms only', off: 'Off' }[v]))}
       ${sel('raidReal', 'How many are real', [10, 33, 50, 100], 33, (v) => (v === 33 ? '1 in 3' : v === 50 ? 'Half' : v === 100 ? 'All of them' : '1 in 10'))}

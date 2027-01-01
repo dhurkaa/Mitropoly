@@ -199,6 +199,7 @@ function enterRoom(socket, room, payload) {
   socket.emit('images', images);
   socket.emit('chatHistory', room.chat);
   socket.emit('weather', weather.kind);
+  socket.emit('sidebets', room.sideBets.view());
   if (room.fame.list.length) socket.emit('fame', room.fame.view());
   if (room.raid.wall.length) socket.emit('raid', { t: 'wall', wall: room.raid.wall });
   if (p.image) socket.to(room.channel).emit('avatarImage', { id: p.id, image: p.image, version: p.imageVersion });
@@ -473,6 +474,12 @@ io.on('connection', (socket) => {
     const { room, player } = ctx(socket);
     throttle(socket, 'profile');
     room.bounties.put(player.id, String((payload || {}).id || ''), (payload || {}).amount);
+  }));
+  socket.on('sidebet', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'profile');
+    const { kind, side, stake } = payload || {};
+    room.sideBets.put(player.id, kind === 'pool' ? 'pool' : 'darts', Number(side), Number(stake));
   }));
   socket.on('asleep', safe((payload = {}) => {
     const { room, player } = ctx(socket);

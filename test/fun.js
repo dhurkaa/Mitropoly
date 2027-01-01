@@ -6,7 +6,8 @@
 const assert = require('assert');
 const { RoomManager, tempFile, makeStore, makeRoom, join, silence } = require('./helpers');
 const { MAX } = require('../server/fame');
-const { HELD } = require('../server/bounty');
+const { HELD } = require('../server/held');
+const { oddsOf, OPEN_MS } = require('../server/sidebets');
 const { Weather, kindOf } = require('../server/weather');
 
 silence();
@@ -97,6 +98,57 @@ const JPG = `data:image/jpeg;base64,/9j/${'A'.repeat(200)}`;
     assert.strictEqual(room.bounties.list.length, 1, 'one of them was knocked out and the bounty was paid');
     for (let i = 0; i < 80; i++) { clock.t += 250; if (i % 4 === 0) { room.poker.tick(); room.tick(); } if (room.owed.size === 0 && room.poker.phase !== 'playing') break; }
     assert.strictEqual(maka(), start, 'every Maka is accounted for'); assert(paid.every((n) => n > 0));
+  }
+
+  // ---- side bets ----
+  {
+    const near = (list) => list.map(([a, b]) => `${a}/${b}`).join(' ');
+    assert.strictEqual(near(oddsOf([{ wins: 9, games: 10 }, { wins: 0, games: 2 }])), '1/1 1/1', 'somebody new: even money');
+    assert.strictEqual(near(oddsOf([{ wins: 0, games: 0 }, { wins: 0, games: 0 }, { wins: 0, games: 0 }])), '2/1 2/1 2/1');
+    assert.strictEqual(near(oddsOf([{ wins: 18, games: 20 }, { wins: 2, games: 20 }])), '1/5 5/1');
+    HELD.clear(); // (the lobbies above are gone)
+    const { room, clock, sent, store, maka } = await club();
+    join(room, 'dan'); await room.loadWallet('dan');
+    const total = () => maka() + (room.players.has('dan') ? room.walletOf('dan') : store.peek('dan').chips) + room.progress.held('cy') + room.progress.held('dan');
+    const start = total();
+    const B = room.sideBets;
+    assert.throws(() => B.put('cy', 'darts', 0, 50), /no match/);
+    await room.dartsAct('ana', 'create', { mode: '301' }); await room.dartsAct('bo', 'join'); await room.dartsAct('ana', 'start');
+    assert.deepStrictEqual(B.view().darts.sides.map((s) => s.ids[0]), room.darts.game.players.map((p) => p.id));
+    assert.throws(() => B.put('ana', 'darts', 0, 50), /in this match/);
+    [4, 101, 7.5, NaN].forEach((n) => assert.throws(() => B.put('cy', 'darts', 0, n), /5 to 100/));
+    assert.throws(() => B.put('cy', 'darts', 5, 50), /Pick who/);
+    B.put('cy', 'darts', 0, 50); assert.throws(() => B.put('cy', 'darts', 1, 50), /One bet/);
+    B.put('dan', 'darts', 1, 40);
+    assert.strictEqual(total(), start, 'the stakes are held');
+    B.first('darts'); assert(B.view().darts.open, 'open for 25 seconds at least');
+    clock.t += OPEN_MS + 100; B.tick(); assert(!B.view().darts.open); assert.throws(() => B.put('dan', 'darts', 1, 5), /closed/);
+    // Dan goes home; the first one wins: even money for Cy.
+    room.remove('dan'); assert.strictEqual(room.progress.held('dan'), 40, 'the bet stays on');
+    const cy = room.walletOf('cy');
+    room.darts.win([room.darts.game.players[0]], 'finish');
+    assert.strictEqual(room.walletOf('cy'), cy, 'not before the dart has landed'); clock.t += 1600; B.tick();
+    assert.strictEqual(room.walletOf('cy'), cy + 100); assert.strictEqual(room.progress.held('dan'), 0); assert.strictEqual(HELD.size, 0);
+    assert(sent.some(([to, ev, m]) => to === 'sock-cy' && ev === 'notice' && /won: 100/.test(m.text)));
+
+    // Somebody leaves the match: every stake comes back.
+    const was = room.walletOf('cy');
+    await room.dartsAct('ana', 'create', { mode: '301' }); await room.dartsAct('bo', 'join'); await room.dartsAct('ana', 'start');
+    B.put('cy', 'darts', 1, 60); room.darts.leave(room.darts.game.players[1].id); B.tick(); clock.t += 2000; B.tick();
+    assert.strictEqual(room.walletOf('cy'), was); assert.strictEqual(Object.keys(B.view()).length, 0);
+    // Somebody who won and had already gone home finds it in their wallet the next time.
+    await room.loadWallet('cy');
+    join(room, 'dan'); await room.loadWallet('dan'); const dan = room.walletOf('dan');
+    if (room.darts.game) ['ana', 'bo'].forEach((id) => room.darts.leave(id));
+    await room.dartsAct('ana', 'create', { mode: '301' }); await room.dartsAct('bo', 'join'); await room.dartsAct('ana', 'start');
+    B.put('dan', 'darts', 0, 30); room.remove('dan'); room.darts.win([room.darts.game.players[0]], 'finish'); clock.t += 2000; B.tick();
+    join(room, 'dan'); await room.loadWallet('dan'); assert.strictEqual(room.walletOf('dan'), dan + 30, 'paid on the way back in'); assert.strictEqual(room.progress.held('dan'), 0);
+    // Pool, both ways, through the real table.
+    await room.sit('ana', 'pool', 0); await room.sit('bo', 'pool', 1);
+    room.clubAct('ana', 'pool', 'start', { mode: '1v1' }); assert(B.view().pool.open);
+    B.put('dan', 'pool', 1, 20); const d0 = room.walletOf('dan');
+    room.club.pool.winMatch(1); assert.strictEqual(room.walletOf('dan'), d0); clock.t += 60000; B.tick(); assert.strictEqual(room.walletOf('dan'), d0 + 40);
+    room.settings.sideBets = 0; B.open('darts', () => true, [{ name: 'a', ids: ['ana'] }, { name: 'b', ids: ['bo'] }], 'da'); assert(!B.view().darts, 'switched off by the host');
   }
 
   // ---- tipsy: a look, nothing else ----

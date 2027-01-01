@@ -22,6 +22,8 @@ const { ClubLife } = require('./clubLife');
 const { Raid } = require('./raid');
 const { Fame } = require('./fame');
 const { Bounties } = require('./bounty');
+const { SideBets } = require('./sidebets');
+const held = require('./held');
 const { hookProgress, hookMonopoly } = require('./progressHooks');
 
 const MAX_PLAYERS = 8 + 8 + 4; // every table full
@@ -182,6 +184,7 @@ function sanitizeSettings(s = {}) {
     happyHour: s.happyHour !== false,
     outages: s.outages !== false,
     tipsy: s.tipsy !== false,                  // three drinks: you sway a little
+    sideBets: [0, 50, 100, 250, 500].includes(Number(s.sideBets ?? 100)) ? Number(s.sideBets ?? 100) : 100, // the largest bet on a match, 0: none
     raids: ['on', 'fake', 'off'].includes(s.raids) ? s.raids : 'on',
     raidReal: int(s.raidReal, 0, 100, 33),     // how many of 100 raids are real
     raidLuck: int(s.raidLuck, 0, 100, 20),     // everybody hid: the chance that they take somebody anyway
@@ -269,6 +272,7 @@ class Room {
     this.raid = new Raid(this);
     this.fame = new Fame(this);
     this.bounties = new Bounties(this);
+    this.sideBets = new SideBets(this);
     this.okey.onBroke = (id) => {
       const p = this.players.get(id);
       if (p && p.table === 'okey') { this.stand(id); this.notice(id, `You need ${this.okey.stake()} Maka to stay at this Okey table.`); }
@@ -560,7 +564,7 @@ class Room {
       const rec = await this.store.ensure(id, p.secret, p.name, this.settings.buyIn);
       p.walletError = null;
       p.walletDenied = false;
-      this.bounties.restore(id);
+      held.restore(this, id);
       this.sendWallet(id);
       if (!p.announced) { p.announced = true; this.broadcastRoom(); if (this.settings.entrances) this.entrances.push(id); } // (level and title are known now)
       return rec;
@@ -1154,7 +1158,7 @@ class Room {
     this.settings.rebuyWaits = next.rebuyWaits;
     this.settings.cigPrice = next.cigPrice;
     this.settings.dartsFee = next.dartsFee;
-    ['entrances', 'happyHour', 'outages', 'theme', 'tipsy', 'raids', 'raidReal', 'raidLuck', 'raidMinutes', 'raidFine', 'raidGap'].forEach((k) => { this.settings[k] = next[k]; });
+    ['entrances', 'happyHour', 'outages', 'theme', 'tipsy', 'sideBets', 'raids', 'raidReal', 'raidLuck', 'raidMinutes', 'raidFine', 'raidGap'].forEach((k) => { this.settings[k] = next[k]; });
     Object.keys(clubSettings()).forEach((k) => { this.settings[k] = next[k]; });
     this.applyClubSettings();
     CLUB.forEach((n) => this.broadcastClub(n));
@@ -1314,6 +1318,7 @@ class Room {
     this.club.liars.refund();
     this.club.pool.refund();
     this.bounties.refund();
+    this.sideBets.refund();
     const ok = this.okey;
     const r = ok.round;
     if (r && ok.phase === 'playing' && ok.game && ok.game.mode === 'maka' && r.pot > 0) {
@@ -1354,6 +1359,7 @@ class Room {
     this.life.tick();
     this.raid.tick();
     this.bounties.tick();
+    this.sideBets.tick();
     if (room) this.broadcastRoom();
     if (this.darts.tick()) this.broadcastDarts();
     if (this.okey.tick()) this.broadcastOkey();
