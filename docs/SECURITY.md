@@ -21,6 +21,14 @@ the secret is the only credential. All client input is untrusted.
   20 boards per player, `boards` events rate-limited. Socket buffer raised to 3 MB for that.
 - Open: a board with 2 MB of pictures is broadcast to the whole lobby when picked.
 
+## The club expansion (2027-01-01)
+- **Spy, Werewolf, Liar's Table, Blackjack:** events go to everybody, so nothing secret is ever in one; hands, roles and the secret place are only in the snapshot of whoever owns them.
+- **Maka outside a wallet** (bounties, side bets) is held through `server/held.js`: taken at once, written into the saved progress of whoever paid, and given back when the wallet is next loaded if the server holding it is gone. `test/fun.js` checks that none is lost or made. Side bets are paid by the club at fixed odds, so friends could agree on a result to win Maka; the host's limit (100 by default) keeps it small.
+- **A raid never moves Maka:** confiscated means `spendBlock` refuses until the time is up.
+- **`profile`** checks the player's key, like joining does.
+- **Wall of Fame:** JPEG data only, 200 KB, 18 pictures a lobby in memory, one every 8 seconds; the list carries no pictures, they are asked for one at a time.
+- **Weather:** the server asks api.open-meteo.com every 15 minutes while somebody is in a lobby. Only Mitrovica's coordinates are sent. `WEATHER=off` stops it.
+
 ## Open (from the server audit, 2026-12-08; verify before fixing — H2–L4 were traced by a sub-audit, not re-verified line by line)
 | ID | Finding | Suggested fix |
 |---|---|---|

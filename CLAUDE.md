@@ -5,7 +5,7 @@ Okey and darts in one room, with caricature characters, proximity voice and a pe
 currency (Maka). Renamed MAK PUB on 2026-12-09; the default Monopoly board keeps the name
 MITROPOLY, and localStorage keys / the `mitropoly-player:` key-hash salt are unchanged on purpose
 (renaming them would lose everyone's wallet). Codename for the 2.0 work: **Ascension**
-(merged). Current work: the **club expansion**, on the local branch `club-expansion`.
+(merged). Current work: the **club expansion**, on the branch `club-expansion`.
 
 > This file is the project's own. A `CLAUDE.md` one folder up (TuneVerdict, an unrelated thesis
 > project) may also be loaded if the repo lives under that folder: ignore it here.
@@ -17,61 +17,48 @@ MITROPOLY, and localStorage keys / the `mitropoly-player:` key-hash salt are unc
 4. `README.md` — the player-facing feature and rules reference (long, accurate, keep it updated).
 
 ## Where the work stands (2027-01-01)
-The owner sent a 13-section request (`docs/CLUB_SPEC.md`) and the work stopped part-way, at their
-request, for a handover. **Nothing of it is committed or pushed**: it is all in the working tree of
-`club-expansion` (24 changed files plus the new ones), which starts from `main` = `110abcd`. `main` is
-pushed and is the last finished version. Check `git status` first; if the new files
-(`public/js/venue.js`, `server/game/blackjack.js`…) are missing, you are on another copy.
+The owner's 13-section request (`docs/CLUB_SPEC.md`) is built and playable, apart from the list under
+"Not built". It is committed on `club-expansion`, which is pushed; it is **not merged into `main`**
+(`main` is what gets deployed, so merging is the owner's decision).
 
 ### Status by section of the request
 | # | Section | Status |
 |---|---|---|
-| 1 | Bigger venue | **Mostly built.** 50 × 36 m, 7 areas plus a restroom, area culling, lights, signs, sounds per area, self-playing piano, voice and effects muffled through walls, map (M) with auto-walk, "Go there" in the table lists. Missing: a small always-on minimap (M opens a full map panel), bar TVs, spin wheel, the bouncer (only the coat check and a stool are there), velvet rope (the VIP Lounge is open to everyone), VIP poker table, Wall of Jail, evidence locker, jail cell, Wall of Fame, trophy cabinet. Okey and Darts still stand in the Main Hall, not the Games Room |
-| 2 | Live dealers | **Blackjack only**: dealer, speed, skip shuffle, looks, tips, auto-tip, captions. The chalkboard with tips isn't built |
-| 3 | Poker live dealer | Not started |
-| 4 | Blackjack | **Playable**: rules, 3D table, dealer, controls |
-| 5 | Spy | **Playable.** The server takes the host's own locations (`spyLocations` event) but no screen sends them |
-| 6 | Werewolf | **Playable** |
-| 7 | Liar's Table | **Playable**: cards, dice and the revolver |
-| 8 | Pool | Not started |
-| 9 | Shared rules for tables | Hands, hints, rules sheets, timers, 60 s reconnect: done for the four new tables. Missing: 3D chalkboards per area |
-| 10 | Main menu | Not started |
-| 11 | Progression, clubs, cosmetics, raids, events, cat… | Not started |
-| 12 | Tests | Rules and venue: done. Browser and phone tests for the new tables: only drafts |
-| 13 | Interior redesign and themes | Not started |
+| 1 | Bigger venue | Built: areas, map (M), optional small map, TVs, wheel, bouncer and VIP Lounge, cell, evidence locker, Wall of Jail, Wall of Fame. Okey and Darts still stand in the Main Hall, not the Games Room |
+| 2–4 | Live dealers, poker dealer, Blackjack | Built |
+| 5–7 | Spy, Werewolf, Liar's Table | Built, with a screen for the host's own Spy locations |
+| 8 | Pool | Built: 8-ball, server physics |
+| 9 | Shared rules for tables | Built, with chalkboards |
+| 10 | Main menu | Built, except the options the server has no support for (see below) |
+| 11 | Progression and events | Mostly built: levels, achievements, challenges, wheel, locker, cat, happy hour, power cuts, raids, photo mode, bounties, side bets, tipsy/asleep, real sky and weather |
+| 12 | Tests | Built: 22 node suites, browser and phone groups for every new table and the club's life |
+| 13 | Interior redesign and themes | Built: six interiors and seasonal decor |
 
-### Next task: finish this stage
-1. **Phone bug, cause known, not fixed.** In `public/js/venue.js` `poster()`, `TX.capCanvas(canvas)`
-   shrinks the picture on phones and sets the original canvas to 0 × 0, and the height is worked out
-   from it afterwards (0/0 = NaN, "Computed radius is NaN"). Work out `canvas.height / canvas.width`
-   **before** calling `capCanvas`, as `room.js` `poster()` does. Check: `node test/drafts/nan.mjs`.
-2. Rerun the phone groups with `ANGLE=d3d11 node test/mobile.mjs <group>`, two or three at a time.
-   - walk, tablet, poker, darts all failed on the NaN bug. Three also failed something else, perhaps
-     only from load: walk "a tap takes a sip"; poker "she raises to 30, Bo sees it"; darts "after three
-     darts it is the next player's turn". Walk's "screen: overview" (12 px text) has a CSS fix, not retested.
-   - menus, monopoly, okey, `test/phone-load.mjs` and `test/browser-perf.mjs`: not run since the new venue.
-3. Look at the new tables on a phone screen, and in Low and High graphics.
-4. Turn `test/drafts/` into `test/browser-club.mjs` plus a phone group, covering the four tables, the
-   map, peeking and tips. Add it to `package.json`, then delete the drafts. They play each game with
-   scripted players and take screenshots: `node test/drafts/tab.mjs <outDir> blackjack|liars|spy|werewolf`.
-5. Chalkboards, a screen for the host's Spy locations, touch Help for the new tables, README and docs.
-6. Rerun everything, then go on: poker dealer (3) → Pool (8) → main menu (10) → progression and the
-   rest (11) → interior redesign (13). Each stage must be playable and tested before the next.
+### Not built
+- Clubs with a treasury, tournaments and the trophy cabinet, Discord, replays / Play of the Night.
+- VIP poker table, arm wrestling and the other physics props, puddles, carrying sleepers to the couch.
+- Motion capture and baked light maps (everything is procedural).
+- Walls that outlast the lobby: the Wall of Jail and the Wall of Fame are in the lobby's memory.
+- Menu options: private/public, maximum players, which tables are open, a CLUB tab.
 
-### Last test results on this branch
-- All 18 node suites passed; small client-only edits (hands, labels, phone CSS) came after.
-- Desktop: spawn, browser, games, immersive, darts and okey-view passed (browser.mjs timed out once in
-  parallel, passed on rerun). The four new tables were played through in a real browser without page errors.
-- Never tested: real phones, a 30-minute session.
+### Next task
+1. Ask the owner to play it on a real phone and for a longer evening: neither was ever tested.
+2. Start it once against PostgreSQL: the new `progress` column is added on first start and has only been
+   tried with the JSON store.
+3. Then the "Not built" list, in the order the owner wants.
 
-### New files
-- Server: `server/game/tableGame.js` (seats, timers and timed events shared by the new tables),
-  `blackjack.js`, `liars.js`, `spy.js`, `spyLocations.js`, `werewolf.js`.
-- Venue: `venueLayout.js` (floor plan, doors, what can be seen from where), `venue.js`, `ambience.js`.
+### Files added by the club expansion
+- Server: `game/tableGame.js` (seats, timers and timed events shared by the new tables), `blackjack.js`,
+  `liars.js`, `spy.js`, `spyLocations.js`, `werewolf.js`, `pool.js`, `poolPhysics.js`, `progressData.js`;
+  `progress.js`, `progressHooks.js`, `clubLife.js`, `raid.js`, `fame.js`, `bounty.js`, `sidebets.js`,
+  `held.js` (Maka held for bounties and bets, given back after a crash), `weather.js`.
+- Venue: `venueLayout.js` (floor plan, doors, what can be seen from where), `venue.js`, `ambience.js`,
+  `interior.js`, `paint.js`, `sky.js`, `tvs.js`, `clubLife.js`.
 - Tables: `clubWorld.js`, `clubKit.js` (`ClubTable`), `dealer.js`, `blackjackTable.js`, `liarsTable.js`,
-  `backRoomTables.js`, `held.js`, `avatarPoses.js`.
-- Screens: `clubHud.js`, `clubMenus.js` (host options, map, auto-walk), `clubRules.js`, `tableList.js`.
-- Tests: `blackjack.js`, `social.js`, `club.js`, `venue.mjs`.
+  `backRoomTables.js`, `poolTable.js`, `held.js`, `avatarPoses.js`.
+- Screens: `menu.js`, `menuScene.js`, `i18n.js`, `clubHud.js`, `clubMenus.js` (host options, map, auto-walk),
+  `clubRules.js`, `poolHud.js`, `progressHud.js`, `profileView.js`, `tableList.js`, `photo.js`, `raid.js`, `mood.js`.
+- Tests: `test/clubPlay.mjs` holds the play-throughs; `browser-club.mjs` and `mobile.mjs` both use them.
 
 ### How the new tables work
 - The server adds timed steps (`step(ms, ev)`) and decision timers start after them (`readyAt`). The
@@ -85,7 +72,9 @@ pushed and is the last finished version. Check `git status` first; if the new fi
 - The name stays MAK PUB. Characters from a picture were removed because the 3D service costs money;
   the code is on the branch `characters-from-a-picture`. Don't bring it back or add paid services.
 - Maka is never bought or cashed out with real money.
-- **Keys changed:** M opens the map, so mute / push-to-talk moved from M to K. Tell the owner.
+- **Keys:** M opens the map (mute / push-to-talk moved to K), P is photo mode, H hides in a raid.
+- This PC has Windows animations off, so the club starts in "less movement" here and nobody sways.
+- The server asks Open-Meteo for Mitrovica's weather; `WEATHER=off` stops it.
 - `npm audit` lists 5 high-severity warnings (Prisma tools, `ws`). An update was offered, not decided.
 - Keep test commands short: run independent suites side by side, but not so many that the PC stalls.
 
@@ -93,9 +82,9 @@ pushed and is the last finished version. Check `git status` first; if the new fi
 ```
 npm ci                 # install (lockfile)
 npm start              # http://localhost:3000   (npm run dev = restart on change)
-npm test               # 18 node suites: rules, bot games, poker, persistence, okey, darts, security, boards, blackjack, social games, club, venue…
+npm test               # 22 node suites: rules, bot games, poker, persistence, okey, darts, security, blackjack, pool, progress, raids, venue…
 npm run test:phone     # the game by touch on an emulated phone and iPad; ANGLE=d3d11 uses the graphics card
-npm run test:browser   # 7 headless-Chrome suites incl. Okey view and the 16-player benchmark (slow: software GL)
+npm run test:browser   # 8 headless-Chrome suites incl. Okey view and the 16-player benchmark (slow: software GL)
 ```
 Env: see `.env.example`. With no `DATABASE_URL` wallets are saved in `data/players.json`.
 `npm ci` may report Prisma's install scripts as blocked (npm 12 `allowScripts`); the JSON store

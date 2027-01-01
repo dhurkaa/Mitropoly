@@ -18,6 +18,13 @@ npm run test:browser   # headless Chrome, a few minutes, local only for now
 | test/bets.mjs | the poker bet box |
 | test/quality.mjs | **new** graphics presets, auto stepping, throttled windows ignored, Ultra by hand |
 | test/security.js | **new** wallet answers only to its key (door + in-lobby guard), rate limits |
+| test/blackjack.js, social.js, pool.js, club.js | the newer tables: rules, hidden hands, physics, how they behave in a lobby |
+| test/progress.js | XP, levels, achievements (each can really be earned), challenges, wheel, locker |
+| test/raid.js | raids: clocks stand still, who is caught, locked Maka, bail, limits |
+| test/fun.js | Wall of Fame, bounties and side bets (every Maka accounted for, also after a crash), tipsy, weather |
+| test/venue.mjs | floor plan: reachable, no blocked doors, sound through walls |
+| test/browser-club.mjs [group] | the newer tables, the map and the club's life in Chrome; play-throughs in clubPlay.mjs, shared with the phone tests |
+| test/browser-perf.mjs | draw calls and triangles with 16 players, per view and level |
 | test/browser-spawn.mjs | spawning, movement right after spawn, couch collision |
 | test/browser.mjs | two players: drinks, peeking, typed raise + voice line, chalkboard |
 | test/browser-games.mjs | cigarettes, gifts, flick, darts turn, rent waiver, full Okey round |

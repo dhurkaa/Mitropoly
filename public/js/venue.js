@@ -52,7 +52,7 @@ function signTexture(text, sub = '', { bg = '#23140a', ink = '#e8c069' } = {}) {
     let size = 118; do { g.font = `700 ${size}px Georgia, serif`; size -= 6; } while (g.measureText(text).width > W - 120);
     g.fillText(text, W / 2, sub ? HH / 2 - 22 : HH / 2 + 6);
     if (sub) { g.font = '600 40px Georgia, serif'; g.fillText(sub, W / 2, HH / 2 + 66); }
-  });
+  }, { max: 512 });
 }
 
 const SIGNS = { main: ['MAIN HALL', 'bar · Monopoly · poker · Blackjack'], games: ['GAMES ROOM', ''], back: ['THE BACK ROOM', 'spies · werewolves'], liars: ["LIAR'S CORNER", 'nobody here tells the truth'], entrance: ['WAY OUT', 'as if you wanted to leave'], hall: ['HALLWAY', 'VIP lounge · restroom'], rest: ['RESTROOM', ''], vip: ['VIP LOUNGE', '']};

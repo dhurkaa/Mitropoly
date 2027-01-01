@@ -225,11 +225,13 @@ export async function poker(D) {
   const pokerUntil = async (expr, ms, what) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await P(expr)) return; await sleep(100); } throw new Error(`timed out waiting for ${what}: ${await P(`JSON.stringify([${T}.view.phase, ${T}.state.hand && ${T}.state.hand.street, ${T}.queue.map((e) => e.t)])`)}`); };
   await must(D, 'houseRules', { dealerSpeed: 'normal' });
   await P(`(async () => { (window.__b || []).forEach((s) => s.close()); window.__b = []; window.__err = []; window.__plan = 'call';
+    window.__won = 0; const won = (m) => { if (m.t === 'challenge') __won += m.maka; }; __app.socket.on('progress', won); // a finished challenge pays Maka too
     const looks = ${JSON.stringify(LOOKS)}, names = ${JSON.stringify(NAMES)};
     for (let i = 0; i < 3; i++) {
       const s = io({ forceNew: true, transports: ['websocket'] });
       s.id_ = 'pbot' + i + Math.random().toString(36).slice(2) + 'xxxxxxxxxx';
       let done = '';
+      s.on('progress', won);
       s.on('poker', (st) => {
         s.st = st;
         const h = st.hand, me = h && st.seats.find((x) => x && x.id === s.id_);
@@ -287,7 +289,10 @@ export async function poker(D) {
   }
   ok(await P(`__seen.filter((e) => e.t === 'board').length`) === 3, 'after an all-in the dealer runs the board out');
   const chips = await P(`${T}.state.seats.reduce((n, s) => n + (s ? s.chips : 0), 0)`);
-  ok(chips === 4000 - 10, `no Maka lost: ${chips} on the table after the tip`);
+  // Rewards are paid at once but announced when the dealer gets there, so give the news time to arrive.
+  for (let i = 0; i < 80 && chips !== 3990 + (await P('__won')); i++) await sleep(100);
+  const won = await P('__won');
+  ok(chips === 3990 + won, `no Maka lost: ${chips} on the table after the tip${won ? ` and ${won} in challenge rewards` : ''}`);
   ok((await P('JSON.stringify(__err)')) === '[]', 'the friends could do everything they tried', await P('JSON.stringify(__err)'));
 }
 

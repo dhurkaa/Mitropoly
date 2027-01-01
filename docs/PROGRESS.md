@@ -30,6 +30,21 @@ pipeline, high-poly shapes and surface detail on the desktop. The browser suites
 2026-12-09 pass now (with ANGLE=d3d11): the tests clicked without moving the mouse, checked the wrong screen for an update, or timed out while drawing in software.
 Not done: a check on real phones, the 30-minute session.
 
+## 2027-01-01: the club expansion (branch `club-expansion`)
+| Commit | What |
+|---|---|
+| 90752e4 | The bigger venue and Blackjack, Spy, Werewolf and Liar's Table |
+| e25be06 | A live dealer at the poker table |
+| 400559b | 8-ball pool in the Games Room |
+| e8e6e32 | Levels, achievements, challenges, the wheel, the locker, the bouncer, the cat |
+| 033b125 | The new start screen, Albanian, easier-to-see settings |
+| 46d2c75 | Six interiors and holiday decorations |
+| 131b8bf | Police raids |
+| 02c99a9 | Photo mode, Wall of Fame, bounties, tipsy and asleep, real sky and weather |
+| 3593c18 | Televisions above the bar, side bets |
+
+What isn't built, and what was never tested, is listed in `CLAUDE.md`. The sections below are from 2.0.
+
 ## Verified (how)
 - `npm test`: 11 suites green, including new `test/quality.mjs` and `test/security.js`.
   `test/security.js` was checked to fail with the in-lobby guard removed.

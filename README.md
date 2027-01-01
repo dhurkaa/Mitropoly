@@ -7,7 +7,7 @@ Features:
 - Animated characters: they walk, breathe and blink, their hoods swing, their mouths move while they talk on voice, and they do six emotes (keys 1–6). They also react by themselves when they buy property, go to jail or win.
 - Dice rolls: the roller's character shakes the dice in their hand and throws them, and the camera swings over the board so everyone sees where the token lands.
 - A detailed club room: a bar with a neon sign, a fireplace lounge, bookshelves, a jukebox, a ceiling fan, a working clock, and the posters (Hama Makin, Pallm Dekqimi, Dhurim Pacovi).
-- Host settings: lobby name, room mood (Classic den, Midnight or High roller), Monopoly starting money and Pass GO amount, poker buy-in and blinds, the poker rebuy waits, the price of a pack of cigarettes and a darts entry fee. The last three can also be changed later under **🏠 House rules** in the Lobby panel.
+- Host settings: lobby name, interior (six looks, see [The club](#the-club)), Monopoly starting money and Pass GO amount, poker buy-in and blinds, the poker rebuy waits, the price of a pack of cigarettes and a darts entry fee. The last three can also be changed later under **🏠 House rules** in the Lobby panel.
 - Dice are thrown with real physics: they tumble, bounce off the board's edge and land on the rolled numbers.
 - Poker chips are saved: your bankroll follows you to any poker table, in any lobby, on any day.
 - Hold **Space** to peek at your poker cards. They stay face down until you do.
@@ -21,6 +21,10 @@ Features:
 - A cigarette machine by the bar. Your Maka (the saved poker bankroll) buys packs; smoke, offer one to a friend, or light theirs. Anyone can hide it all in Settings.
 - Plays on phones and tablets too, in the same lobbies as computers: see [Phones and tablets](#phones-and-tablets).
 - **A map** (**M**): see where everybody is and press **Go** to walk to an area or a table by yourself. A small map can stay on the screen. Walls and doors muffle voices and music.
+- **Levels, challenges and a locker**: every game earns XP; there are achievements with titles, daily and weekly challenges, a free spin of the wheel every day, and a cat.
+- **Police raids** (mostly false alarms), **photo mode** with a Wall of Fame, **bounties** at the poker table, **side bets** on darts and pool, and televisions above the bar that show the matches live.
+- **The real sky:** the windows show the time of day and the weather Mitrovica has right now.
+- A start screen in English and Albanian that remembers your last lobbies.
 - **Live dealers** at the poker and Blackjack tables who deal, talk and take tips, and chalkboards that keep the evening's scores.
 
 ## Run it locally
@@ -105,6 +109,8 @@ Prefer panels? **⚙️ Settings → Immersive HUD** off brings back the classic
 | Peeking | Hold **Space** to look at your cards. On a touch screen, press and hold the cards |
 | The bar | Walk up to the counter and press **E** to order. **G** sip, **X** put it down (on the bar) or throw it away |
 | Pool | Move the mouse to aim. Hold **left mouse**, pull back and push forward to shoot; or choose the power bar in Settings. Click the small ball for spin, **V** the view from above. With the cue ball in hand, click where it goes |
+| The club | **E** uses what you stand next to: the wheel, the cat, the evidence locker, the Wall of Fame. **P** opens photo mode while you are on your feet |
+| A police raid | **H** to hide, then the key it shows. On a phone: tap HIDE, then swipe the way it points |
 | Blackjack, Spy, Werewolf, Liar's Table | Buttons at the bottom of the screen for everything you can do, and 📜 for the rules. Blackjack: **H** hit, **S** stand, **D** double, **P** split, **U** surrender. Liar's Table: **P** play the picked cards, **L** call LIAR! Hold **Space** to look at your folder, role card, cards or dice |
 | Cigarettes | **E** at the machine (or the bar) to buy a pack. **C** light up, **C** again for a drag, **C C** quickly to finish it (put it out or flick it). **F** offers the player you're looking at a cigarette, a pack or a light |
 | Darts | **E** at the throw line opens the darts panel. At the line: aim with the mouse, hold **left mouse** to wind up, release to throw, hold **right mouse** to steady your hand. **WASD** steps back |
@@ -237,6 +243,26 @@ Both are played by talking. Nobody else ever receives your secret: the server on
 
 2–4 players with cards (**Liar's Deck**) or dice under cups (**Liar's Dice**). Claim, believe, or call **LIAR!** Whoever was wrong pulls the trigger of a toy revolver: six chambers, one flag that says BANG. The last one sitting wins, and takes the pot if the host set a buy-in.
 
+## The club
+
+**Levels.** Every game earns XP, more for a win. 🏅 **Profile** (the menu, or the start screen) has your level from Bronze to Diamond, the achievements and the titles they give, three daily and three weekly challenges, your record against everybody you have played, and the **locker**: card backs, dice, cues, entrance tunes and victory moves. Nothing in it can be bought with real money, and nothing in it helps you win.
+
+**What goes on by itself.** The daily **wheel** hangs right of the bar. The bouncer keeps the **VIP Lounge** for Diamond members and one guest each. Now and then the bell rings for **happy hour** (XP counts double) or the power goes out for a minute. The cat goes where it likes. The host can switch each of these off.
+
+**Interiors.** The host picks one of six looks when opening the lobby, or later under **🏠 House rules → Interior**: every wall, floor and lamp changes. One is suggested for the time of year, and holidays bring their own decorations.
+
+**The windows** show Mitrovica at the time it really is there, with the weather it really has (from Open-Meteo; only the town's coordinates are sent, and `WEATHER=off` on the server switches it off). On New Year's Eve there are fireworks.
+
+**Police raids.** A siren, and six seconds to hide. Most are false alarms. In a real one the police take somebody who was gambling or smoking and didn't hide. Their Maka goes to the evidence locker for five minutes (they keep it, they just can't spend it), their mugshot goes on the Wall of Jail, and they sit a minute in the cell by the front door. A friend can pay 10 % bail at the locker. Every game and every clock stands still meanwhile. The host decides how many are real, for how long, whether there is a fine, or that there are none.
+
+**Photo mode.** **P** (or the menu) sets the camera free: fly, zoom, tilt, pick a look and a pose. Save the picture, or pin it to the **Wall of Fame** in the hallway, where others can star it; the favourite hangs in the frame of honour. The wall holds 18 pictures and lasts as long as the lobby.
+
+**Bounties.** Look at somebody, press **F** and put 10 to 5,000 Maka on their head. Whoever takes their last chips at the poker table gets it. It comes back if either of you leaves.
+
+**Side bets.** When a darts or pool match begins, everybody who isn't in it gets a card: pick a stake and who wins. The odds come from the players' records (even money for somebody new). Bets close after the first visit or shot, after 25 seconds at the earliest. A walkover or a shared win gives every stake back. The host sets the largest bet, or none.
+
+**Three drinks** and you sway a little; coffee and time help. It never touches a game, and Settings switches it off. **Three minutes** without touching anything and your character falls asleep.
+
 ## Pool
 
 8-ball in the Games Room: **1 v 1**, **2 v 2**, or **practice** alone. The balls roll, spin and bounce with real physics, worked out once on the server, so everybody sees the same shot.
@@ -356,6 +382,13 @@ server/
   game/tableGame.js What the newer tables share: seats, timers, timed events, reconnecting
   game/blackjack.js / liars.js / spy.js / werewolf.js   Their rules; spyLocations.js has the built-in places
   game/pool.js      8-ball rules; game/poolPhysics.js the balls (shared with the browser)
+  progress.js       XP, achievements, challenges, the wheel, the locker; progressHooks.js listens to the games;
+                    game/progressData.js is the list of everything (shared with the browser)
+  clubLife.js       Happy hour, power cuts, the cat
+  raid.js           Police raids, the cell, bail
+  fame.js           Pictures on the Wall of Fame
+  bounty.js / sidebets.js   Maka on people and matches; held.js keeps it safe meanwhile
+  weather.js        The weather in Mitrovica
   game/roomSpots.js Ashtrays, fireplace, smoke alarm, tables: where butts can go (shared with the browser)
 prisma/
   schema.prisma     The PokerPlayer table
@@ -385,6 +418,15 @@ public/
   js/held.js        Cards, folders and dice you look at in your hands
   js/clubHud.js     Their buttons; js/clubRules.js the rules sheets; js/clubMenus.js host options, own places, map
   js/tableList.js   The list of tables in the lobby
+  js/menu.js        The start screen; js/menuScene.js the club behind it, js/menuMusic.js, js/i18n.js Albanian,
+                    js/a11y.js larger text and less movement, js/news.js what's new
+  js/interior.js    The interiors and holiday decorations; js/paint.js wallpapers, floors and carpets
+  js/clubLife.js    The wheel, the bouncer, the cat, victory shows; js/progressHud.js and js/profileView.js their screens
+  js/raid.js        The police, mugshots, the HIDE prompt
+  js/photo.js       Photo mode and the Wall of Fame
+  js/tvs.js         The televisions and the betting card
+  js/mood.js        Tipsy, asleep, wanted; the new year
+  js/sky.js         What the windows look out on
   js/atmosphere.js  The air: reflections captured from the room, contact shadows, dust
   js/perf.js        Graphics levels (Potato to Ultra), the auto picker, merging of static meshes
   js/monopolyTable.js / js/pokerTable.js / js/okeyTable.js   The tables and their animations
@@ -432,8 +474,12 @@ test/
   diff.mjs          Phone state patches rebuild the exact state (20,000 random changes)
   blackjack.js / social.js / club.js   Rules of the newer tables, and how they behave in a lobby
   pool.js           Pool: the physics, every rule, 25 simulated matches
+  progress.js       XP, levels, every achievement can be earned, challenges, the wheel, cosmetics, rivals
+  raid.js           Raids: who is caught, clocks standing still, locked Maka, bail
+  fun.js            The Wall of Fame, bounties and side bets (no Maka lost or made), tipsy, the weather
   venue.mjs         The floor plan: every area can be reached, nothing blocks a door, sound through walls
-  browser-club.mjs  Poker and Blackjack with their dealers, Spy, Werewolf, Liar's Table, Pool and the map, played in Chrome (clubPlay.mjs has the
+  browser-club.mjs  Poker and Blackjack with their dealers, Spy, Werewolf, Liar's Table, Pool, the map, the club's own life,
+                    raids, photo mode, the start screen and the interiors, played in Chrome (clubPlay.mjs has the
                     play-throughs, shared with the phone tests)
   mobile.mjs        The whole game by touch on an emulated phone and iPad, with a desktop player in the lobby;
                     checks every screen for covered, tiny or cut-off controls

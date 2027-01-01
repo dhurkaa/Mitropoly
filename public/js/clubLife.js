@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeRig } from './perf.js';
 import PD from '/shared/progressData.js';
 import SPOTS from '/shared/roomSpots.js';
 import { Avatar } from './avatar.js';
@@ -148,8 +149,12 @@ export class Cat {
   constructor(scene) {
     const g = this.group = new THREE.Group();
     g.userData.dynamic = true; g.userData.reach = 1.2;
-    const fur = M('#d98b3a', 0.95); const pale = M('#f3dfc0', 0.95); const dark = M('#9a5b1e', 0.95); const black = M('#15120f', 0.3);
-    const mesh = (geo, m, p, x = 0, y = 0, z = 0, r = [0, 0, 0]) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(...r); o.castShadow = true; p.add(o); return o; };
+    const hair = M('#ffffff', 0.95, { vertexColors: true }); // one material, the colour is in the shapes: then each part of it is one piece
+    const fur = new THREE.Color('#d98b3a'); const pale = new THREE.Color('#f3dfc0'); const dark = new THREE.Color('#9a5b1e'); const black = M('#15120f', 0.3);
+    const mesh = (geo, m, p, x = 0, y = 0, z = 0, r = [0, 0, 0]) => {
+      if (m.isColor) { const n = geo.attributes.position.count; geo = geo.clone(); geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).map((_, i) => [m.r, m.g, m.b][i % 3]), 3)); }
+      const o = new THREE.Mesh(geo, m.isColor ? hair : m); o.position.set(x, y, z); o.rotation.set(...r); o.castShadow = true; p.add(o); return o;
+    };
     this.body = new THREE.Group(); g.add(this.body);
     mesh(Pill(0.085, 0.2, 8, 18), fur, this.body, 0, 0, 0, [Math.PI / 2, 0, 0]);
     mesh(Ball(0.08, 16, 12), pale, this.body, 0, -0.022, -0.06).scale.set(0.85, 0.8, 1.2);
@@ -161,6 +166,8 @@ export class Cat {
     this.legs = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => { const p = new THREE.Group(); p.position.set(x * 0.045, -0.045, z * 0.095); this.body.add(p); mesh(Pill(0.022, 0.1, 5, 10), fur, p, 0, -0.06, 0); mesh(Ball(0.027, 10, 8), pale, p, 0, -0.125, -0.008); return p; });
     this.tail = []; let at = this.body; for (let i = 0; i < 6; i++) { const t = new THREE.Group(); t.position.set(0, i ? 0 : 0.03, i ? 0.055 : 0.155); at.add(t); mesh(Pill(0.019 - i * 0.0015, 0.045, 4, 9), i > 3 ? dark : fur, t, 0, 0, 0.028, [Math.PI / 2, 0, 0]); this.tail.push(t); at = t; }
     upgrade(g);
+    this.lids.forEach((l) => { l.userData.dynamic = true; }); // they blink
+    mergeRig(g, new Set([this.body, this.head, ...this.legs, ...this.tail])); // 30 small pieces would be 30 draw calls, in every pass
     scene.add(g);
     this.to = null; this.path = []; this.pose = 'sleep'; this.lie = 1; this.pet = 0; this.t = 0; this.speed = 0;
     g.position.set(1.6, 0, 8.9);

@@ -117,8 +117,9 @@ silence();
     const rng = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
     const exp = {}; // independent bookkeeping per player
     // Prizes for challenges land in the same stack, but they are not won at poker.
-    const credit = room.credit.bind(room);
-    room.credit = (id, n) => { exp[id].prize += n; credit(id, n); };
+    // Booked when they are really paid: into the stack, or into the wallet of somebody who has left the table.
+    const adjust = room.adjustWallet.bind(room);
+    room.adjustWallet = (id, n) => { const e = exp[id]; e.prize += n; if (room.poker.seatOf(id) < 0 && e.left !== null) e.left += n; adjust(id, n); };
     for (const [i, id] of ids.entries()) {
       join(room, id);
       store.create(id, `secret-of-${id}`, id, 100 + Math.floor(rng() * 900)); // they arrive with different saved bankrolls

@@ -25,6 +25,27 @@ async function club(settings = {}, store = null) {
 const JPG = `data:image/jpeg;base64,/9j/${'A'.repeat(200)}`;
 
 (async () => {
+  // ---- a challenge finished during a poker hand: paid when the hand is over, exactly what was announced ----
+  {
+    const { room, sent } = await club();
+    await room.sit('ana', 'poker', 0); await room.sit('bo', 'poker', 1);
+    if (room.poker.phase === 'waiting') room.poker.startHand();
+    const chips = () => room.poker.seats.reduce((n, s) => n + (s ? s.chips : 0), 0);
+    assert.strictEqual(room.poker.phase, 'playing', 'a hand is on');
+    const p = room.progress.of('ana'); p.day.list = []; p.week.list = [{ id: 'w3', from: 0, done: false }];
+    const before = chips(); const all = room.walletOf('ana') + room.walletOf('bo') + room.poker.hand.players.reduce((n, x) => n + x.total, 0); sent.length = 0;
+    room.progress.add('ana', 'pk.72');
+    const said = sent.filter(([, ev, m]) => ev === 'progress' && m.t === 'challenge').reduce((n, [, , m]) => n + m.maka, 0);
+    assert.strictEqual(said, 250, 'the reward is announced');
+    assert.strictEqual(chips(), before, 'nobody gets new chips in the middle of a hand');
+    assert.strictEqual(room.owed.get('ana'), said);
+    const turn = room.poker.hand.players[room.poker.hand.toAct].id;
+    assert.strictEqual(room.pokerAct(turn, 'fold', {}).ok, true);
+    room.tick(); room.tick();
+    assert.strictEqual(room.owed.size, 0);
+    assert.strictEqual(chips(), all + said, 'when the hand is over the table holds exactly that much more, once');
+  }
+
   // ---- the Wall of Fame ----
   {
     const { room, clock, sent } = await club();

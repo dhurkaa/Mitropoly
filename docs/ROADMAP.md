@@ -1,5 +1,8 @@
 # Roadmap
 
+The club expansion (pool, photo mode, profiles and titles, the start screen) is done; what is left of it is
+under "Not built" in `CLAUDE.md`. The list below is the older plan.
+
 Now → next → later. Dates are not promised; order is.
 
 ## Now (finish Phase 1 and the integrity part of Phase 4)
@@ -20,7 +23,6 @@ Now → next → later. Dates are not promised; order is.
 - Couch seating, jukebox, dancing, group photo, table invitations.
 - Character studio with saved outfits and a cosmetic collection; profiles, titles, match history.
 - Blocking, reporting, host tools — before any public matchmaking.
-- Eight-ball billiards.
-- Photo mode, event-based highlights, result cards (local export only, nothing auto-published).
+- Event-based highlights, result cards (local export only, nothing auto-published).
 - Load tests at 20 players, low-end hardware benchmarks, deployment runbook, promo package from
   real gameplay.

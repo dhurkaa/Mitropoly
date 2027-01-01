@@ -43,6 +43,19 @@ Baseline scene, High: 76–353 draw calls and 63k–264k triangles per frame dep
 63 textures, JS heap ~32 MB. Draw calls after the pass were not re-counted (it adds: 1 contact
 mesh, 1 points cloud, 2 cones, 1 fullscreen pass, 2 point lights, 9 small bar meshes pre-merge).
 
+## The bigger club, 16 players (2027-01-01)
+`test/browser-perf.mjs` with `ANGLE=d3d11`, same graphics card. Average draw calls a frame / most triangles:
+
+| | overview | bar | okey | darts | lounge | centre | poker |
+|---|---|---|---|---|---|---|---|
+| Low | 19 / 35k | 138 / 149k | 97 / 116k | 47 / 61k | 158 / 139k | 398 / 234k | 601 / 393k |
+| Medium | 111 / 810k | 189 / 807k | 252 / 1383k | 165 / 898k | **291** / 1331k | 544 / 1490k | 815 / 1924k |
+| High | 254 / 1367k | 347 / 1462k | 559 / 2486k | 317 / 1443k | 601 / 2405k | 1121 / 2731k | 1565 / 3626k |
+
+The lounge on Medium is the one close to its limit (300): it looks through two doors. Phone textures:
+191 MB of 200. Both had gone over with the televisions, the wall pictures and the cat; the cat is now one
+piece per joint (it was 30 meshes) and door signs are 512 px on phones. Look at these two first when adding something.
+
 ## 16 players, every table (2026-12-09)
 Conditions: RX 6600, Chromium/ANGLE D3D11, 1440×810, 15 bots added in-page (8 at poker, 4 at Okey,
 2 at Monopoly, 1 walking) + 1 player. Whole-frame counts (shadow and bloom passes included), average
