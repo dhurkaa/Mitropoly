@@ -1,7 +1,7 @@
 /**
  * Shared audio system: one AudioContext for the whole game.
  *
- *   sources ─► [panner] ─► channel bus (sfx | vo | voice) ─► limiter ─► master ─► speakers
+ *   sources ─► [panner] ─► channel bus (sfx | vo | voice | music) ─► limiter ─► master ─► speakers
  *
  * The listener follows the local player's head every frame (update()), and sources can be
  * "tracked" so their panner keeps following a moving object (e.g. a voice-over at a head).
@@ -11,7 +11,7 @@ let limiter = null;
 let master = null;
 const buses = {};
 const tracked = new Set(); // { panner, getPos, until }
-const VOLUME = { master: 0.9, sfx: 0.85, vo: 0.9, voice: 1 };
+const VOLUME = { master: 0.9, sfx: 0.85, vo: 0.9, voice: 1, music: 0.5 };
 
 export function context() {
   if (!ctx) {
@@ -26,7 +26,7 @@ export function context() {
     master = ctx.createGain();
     master.gain.value = VOLUME.master;
     limiter.connect(master).connect(ctx.destination);
-    ['sfx', 'vo', 'voice'].forEach((name) => {
+    ['sfx', 'vo', 'voice', 'music'].forEach((name) => {
       const g = ctx.createGain();
       g.gain.value = VOLUME[name];
       g.connect(limiter);

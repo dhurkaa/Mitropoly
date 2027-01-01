@@ -23,7 +23,7 @@ function cardHtml(code, big) {
   if (!code || code === '??') return `<div class="pcard back ${big ? 'big' : ''}"></div>`;
   const r = code[0] === 'T' ? '10' : code[0];
   const red = code[1] === 'h' || code[1] === 'd';
-  return `<div class="pcard ${red ? 'red' : ''} ${big ? 'big' : ''}"><span class="r">${r}</span><span class="s">${SUIT[code[1]]}</span></div>`;
+  return `<div class="pcard ${red ? 'red' : ''} s-${code[1]} ${big ? 'big' : ''}"><span class="r">${r}</span><span class="s">${SUIT[code[1]]}</span></div>`;
 }
 
 /** A hole card that flips between its back and its face (peeking). */

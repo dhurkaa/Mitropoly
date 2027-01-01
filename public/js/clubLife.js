@@ -48,7 +48,8 @@ class Wheel {
     const add = (geo, m, x = 0, y = 0, z = 0, rx = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.x = rx; g.add(o); return o; };
     add(Cyl(0.86, 0.9, 0.08, 56), M('#2a150b', 0.5), 0, 0, 0.04, Math.PI / 2);
     this.disc = new THREE.Group(); this.disc.position.z = 0.12; g.add(this.disc);
-    this.disc.add(new THREE.Mesh(new THREE.CircleGeometry(0.76, 72), new THREE.MeshStandardMaterial({ map: wheelFace(), roughness: 0.45, emissive: '#ffffff', emissiveMap: wheelFace(), emissiveIntensity: 0.16 })));
+    const face = wheelFace();
+    this.disc.add(new THREE.Mesh(new THREE.CircleGeometry(0.76, 72), new THREE.MeshStandardMaterial({ map: face, roughness: 0.45, emissive: '#ffffff', emissiveMap: face, emissiveIntensity: 0.16 })));
     const rim = new THREE.Mesh(Ring3(0.77, 0.03, 10, 72), brass); this.disc.add(rim);
     const n = PD.WHEEL.length;
     for (let i = 0; i < n; i++) { const a = ((i + 0.5) / n) * Math.PI * 2; const peg = new THREE.Mesh(Cyl(0.012, 0.012, 0.07, 8), brass); peg.rotation.x = Math.PI / 2; peg.position.set(Math.sin(a) * 0.73, Math.cos(a) * 0.73, 0.04); this.disc.add(peg); }
@@ -143,7 +144,7 @@ class Bouncer {
 }
 
 // ---------------- the cat ----------------
-class Cat {
+export class Cat {
   constructor(scene) {
     const g = this.group = new THREE.Group();
     g.userData.dynamic = true; g.userData.reach = 1.2;

@@ -24,6 +24,8 @@ const ready = (D, ms = 25000) => until(D, '__app.clubHud.table.ready()', ms, 'th
 
 /** Friends at the table, each with their own connection, living inside the player's page. */
 async function friends(D, n, table, seats) {
+  // What is in the wallet, without what a finished challenge paid: that can happen in any game.
+  await D.P(`(() => { if (window.__cash) return; let won = 0; window.__cash = () => __app.wallet.maka - won; __app.socket.on("progress", (m) => { if (m.t === "challenge") won += m.maka; }); })()`);
   await D.P(`(async () => { (window.__b || []).forEach((s) => s.close()); window.__b = []; window.__err = [];
     const looks = ${JSON.stringify(LOOKS)}, names = ${JSON.stringify(NAMES)};
     for (let i = 0; i < ${n}; i++) {
@@ -47,7 +49,7 @@ export async function blackjack(D) {
   const { P, ok } = D;
   await must(D, 'houseRules', { dealerSpeed: 'fast', bjMin: 10, bjMax: 500 });
   await friends(D, 3, 'blackjack', [3, 1, 5, 6]);
-  const maka = () => P('__app.wallet.maka');
+  const maka = () => P('__cash()');
   const before = await maka();
   await D.screen('Blackjack: place your bet', ['#club-bar [data-c="chip:25"]']);
   await D.press('[data-c="chip:25"]');
@@ -77,12 +79,12 @@ export async function blackjack(D) {
   ok(true, 'the dealer’s second card stays secret until it is turned over');
   const h = await P('__done.hands.filter((x) => x.id === __app.session.clientId).map((x) => [x.bet, x.pay, x.result])');
   const net = h.reduce((a, [b, p]) => a + p - b, 0);
-  ok(await until(D, `__app.wallet.maka === ${before + net}`, 8000, 'the wallet').catch(() => false), `the round is paid out (${h.map((x) => x[2]).join()}, ${net >= 0 ? '+' : ''}${net} Maka)`, `${before} → ${await maka()}`);
+  ok(await until(D, `__cash() === ${before + net}`, 8000, 'the wallet').catch(() => false), `the round is paid out (${h.map((x) => x[2]).join()}, ${net >= 0 ? '+' : ''}${net} Maka)`, `${before} → ${await maka()}`);
   await D.shot('blackjack-settle');
   await until(D, `Boolean(document.querySelector('[data-c="sub:tip"]'))`, 12000, 'the tip button');
   const t0 = await maka();
   await D.press('[data-c="sub:tip"]'); await until(D, `Boolean(document.querySelector('[data-c="tip:10"]'))`, 3000, 'the tips'); await D.press('[data-c="tip:10"]');
-  ok(await until(D, `__app.wallet.maka === ${t0} - 10 && __app.world.club.tables.blackjack.view.tips === 10`, 5000, 'the tip').catch(() => false), 'a tip of 10 goes from her wallet to the dealer', `${t0} → ${await maka()}`);
+  ok(await until(D, `__cash() === ${t0} - 10 && __app.world.club.tables.blackjack.view.tips === 10`, 5000, 'the tip').catch(() => false), 'a tip of 10 goes from her wallet to the dealer', `${t0} → ${await maka()}`);
   ok(await until(D, `/tips tonight: 10 Maka/.test(__app.world.club.slates.blackjack.key) && /Ana/.test(__app.world.club.slates.blackjack.key)`, 8000, 'the chalkboard').catch(() => false), 'the chalkboard shows tonight’s results and the tips', await P('__app.world.club.slates.blackjack.key'));
   await noErrors(D);
 }
@@ -91,15 +93,18 @@ export async function liars(D) {
   const { P, ok } = D;
   await must(D, 'houseRules', { liarsFee: 50 });
   await friends(D, 2, 'liars', [0, 1, 2]);
-  const before = await P('__app.wallet.maka');
+  const before = await P('__cash()');
   await D.screen("Liar's Table: before the game", ['[data-c="start:deck"]', '[data-c="start:dice"]']);
   await D.press('[data-c="start:deck"]');
   await started(D, 'liars');
-  ok(await until(D, `__app.wallet.maka === ${before - 50}`, 5000, 'the buy-in').catch(() => false), 'the buy-in is taken');
-  // The friends' revolvers go off at the first pull, hers at the last: the game is over in a minute.
-  await must(D, 'test:liarsBullets', { bullets: { 0: 5, 1: 0, 2: 0 } });
+  ok(await until(D, `__cash() === ${before - 50}`, 5000, 'the buy-in').catch(() => false), 'the buy-in is taken');
+  // The friends' revolvers go off at the first pull, hers at the second: the game is over in a minute.
+  await must(D, 'test:liarsBullets', { bullets: { 0: 1, 1: 0, 2: 0 } });
   await P(`window.__pulls = []; (() => { const f = __app.world.club.tables.liars.onEvent; __app.world.club.tables.liars.onEvent = (e) => { __pulls.push(e.t); f(e); }; })()`);
-  await D.peek(async () => { await sleep(500); ok(await P(`__app.world.club.held.open && __app.world.club.heldCards('liars', __app.world.club.tables.liars.view).length === 5`), 'looking: her five cards are in her hands'); await D.shot('liars-peek'); });
+  await until(D, `Boolean(document.querySelector("#club-bar [data-peek], #club-bar .lc"))`, 8000, 'the deal');
+  // (On her own turn her cards lie in the bar instead of behind the peek button; Space works all the time.)
+  if (D.phone && await has(D, '.lc')) ok(await P(`document.querySelectorAll("#club-bar .lc").length === 5`), 'her turn: her five cards are in the bar');
+  else await D.peek(async () => { await sleep(500); ok(await P(`__app.world.club.held.open && __app.world.club.heldCards('liars', __app.world.club.tables.liars.view).length === 5`), 'looking: her five cards are in her hands'); await D.shot('liars-peek'); });
   let played = false; let pulled = 0; let called = 0;
   for (let i = 0; i < 400; i++) {
     const s = await view(D, 'liars', '({ p: v.phase, ready: __app.clubHud.table.ready() })');
@@ -120,7 +125,7 @@ export async function liars(D) {
   const seen = await P('__pulls.join()');
   ok(/bang/.test(seen), 'somebody’s revolver went BANG', seen);
   const winner = await view(D, 'liars', 'v.game.winner === __app.session.clientId');
-  ok(await until(D, `__app.wallet.maka === ${before - 50 + (winner ? 150 : 0)}`, 6000, 'the pot').catch(() => false), winner ? 'the last one sitting takes the pot of 150 Maka' : 'she lost her buy-in, nothing more');
+  ok(await until(D, `__cash() === ${before - 50 + (winner ? 150 : 0)}`, 6000, 'the pot').catch(() => false), winner ? 'the last one sitting takes the pot of 150 Maka' : 'she lost her buy-in, nothing more');
   ok(await P('__app.world.club.dead.size') >= 1, 'whoever is out is a ghost');
   ok(await P(`/,1\\]/.test(__app.world.club.slates.liars.key)`), 'the chalkboard counts the win', await P('__app.world.club.slates.liars.key'));
   await D.shot('liars-over');
@@ -290,13 +295,13 @@ export async function pool(D) {
   const { P, ok } = D;
   const T = '__app.world.club.tables.pool';
   await must(D, 'houseRules', { poolFee: 50, poolClock: 60, poolHelp: 'short', poolLift: false });
-  const before = await P('__app.wallet.maka');
   await friends(D, 1, 'pool', [0, 1]);
+  const before = await P('__cash()');
   await D.screen('Pool: before the game', ['[data-c="start:1v1"]']);
   ok(await P(`(() => { const a = __app.world.mine().avatar; return !a.seated; })()`), 'you stand at the pool table, nobody sits');
   await D.press('[data-c="start:1v1"]');
   await until(D, `${T}.view.phase === 'shoot' && ${T}.ready()`, 15000, 'the rack');
-  ok(await until(D, `__app.wallet.maka === ${before - 50}`, 4000, 'the stake').catch(() => false), 'both put in the stake');
+  ok(await until(D, `__cash() === ${before - 50}`, 4000, 'the stake').catch(() => false), 'both put in the stake');
   ok(await P(`${T}.balls.filter((b) => b.on).length === 16`), 'sixteen balls are on the table');
   await D.shot('pool-rack');
 
@@ -337,7 +342,7 @@ export async function pool(D) {
   // The friend walks away: she wins both stakes.
   await settled();
   if (await view(D, 'pool', "v.phase !== 'over'")) await P("new Promise((r) => __b[0].emit('stand', null, r))");
-  ok(await until(D, `${T}.view.phase === 'over' && __app.wallet.maka === ${before + 50}`, 15000, 'the pot').catch(() => false), 'whoever stays takes the pot');
+  ok(await until(D, `${T}.view.phase === 'over' && __cash() === ${before + 50}`, 15000, 'the pot').catch(() => false), 'whoever stays takes the pot');
   await D.shot('pool-won');
   // Practice: no rules; the view from above; rack again.
   await until(D, `${T}.ready()`, 15000, 'the end');

@@ -54,21 +54,12 @@ kbd { background: rgba(255,255,255,.1); border: 1px solid var(--line); border-bo
 .chip b { font-family: var(--display); letter-spacing: 2px; color: var(--gold); }
 
 /* ---------- menu ---------- */
-#menu {
-  position: fixed; inset: 0; display: grid; place-items: center; overflow: auto; padding: 24px;
-  background: radial-gradient(1200px 600px at 20% 0%, #2a1f4a 0%, transparent 60%),
-              radial-gradient(900px 500px at 100% 100%, #4a1f1f 0%, transparent 55%), var(--bg);
-  z-index: 10;
-}
-.menu-card { position: relative; width: min(1120px, 100%); background: rgba(18,22,38,.85); border: 1px solid var(--line); border-radius: 22px; padding: 28px; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
-.logo { font-family: var(--display); font-size: 54px; margin: 0; letter-spacing: 3px; color: #fff; text-shadow: 0 4px 0 #b71c1c, 0 8px 24px rgba(229,72,77,.45); text-align: center; }
-.tagline { text-align: center; color: var(--muted); margin: 6px 0 22px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field > span { font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); font-weight: 600; }
-.field input:not([type=checkbox]):not([type=color]), .field select, #join-code, #chat-input {
+.field input:not([type=checkbox]):not([type=color]), .field select, #chat-input {
   background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; outline: none;
 }
-.field input:focus, .field select:focus, #join-code:focus, #chat-input:focus { border-color: var(--gold); }
+.field input:focus, .field select:focus, #chat-input:focus { border-color: var(--gold); }
 .swatches { display: flex; gap: 8px; }
 .swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
 .swatch.on { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(255,201,64,.35); }
@@ -82,11 +73,6 @@ kbd { background: rgba(255,255,255,.1); border: 1px solid var(--line); border-bo
 .upload-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .upload-row .btn { cursor: pointer; }
 .thumb { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; border: 1px solid var(--line); }
-.menu-actions { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 22px; flex-wrap: wrap; }
-.or { color: var(--muted); }
-.join-row { display: flex; gap: 8px; }
-#join-code { width: 130px; text-align: center; text-transform: uppercase; letter-spacing: 5px; font-family: var(--display); font-size: 18px; }
-#menu-error { text-align: center; }
 
 /* ---------- HUD ---------- */
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
@@ -238,15 +224,6 @@ kbd { background: rgba(255,255,255,.1); border: 1px solid var(--line); border-bo
 
 
 /* ============ v2: menu, editor, host, two tables, poker ============ */
-.menu-bg { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
-.menu-bg::before, .menu-bg::after { content: ''; position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(80px); opacity: .45; animation: drift 18s ease-in-out infinite alternate; }
-.menu-bg::before { background: #7b2cbf; left: -15vmax; top: -20vmax; }
-.menu-bg::after { background: #c62828; right: -20vmax; bottom: -25vmax; animation-duration: 23s; }
-@keyframes drift { to { transform: translate(8vmax, 6vmax) scale(1.15); } }
-.menu-card { animation: rise .7s cubic-bezier(.2,1.2,.3,1); backdrop-filter: blur(18px); }
-@keyframes rise { from { transform: translateY(30px) scale(.97); opacity: 0; } }
-.logo { animation: logoIn 1s cubic-bezier(.2,1.5,.4,1); }
-@keyframes logoIn { from { transform: scale(.6) rotate(-4deg); opacity: 0; } }
 
 .editor { display: grid; grid-template-columns: minmax(280px, 400px) 1fr; gap: 22px; align-items: stretch; }
 .editor.small { grid-template-columns: 280px 1fr; }

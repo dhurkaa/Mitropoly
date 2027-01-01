@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Cyl, Ball, Rounded, Cushion, TurnedSmooth } from './geo.js';
 import PD from '/shared/progressData.js';
 import * as TX from './textures.js';
+import { access } from './a11y.js';
 import { enhance, surface } from './materials.js';
 
 /** What the newer tables are built from: cards, chips, chairs, and the clock that plays the dealer's steps. */
@@ -42,7 +43,7 @@ function deck() {
       g.textAlign = 'center';
       g.font = `${big === suit ? 128 : 96}px "Segoe UI Symbol", "Segoe UI Emoji", sans-serif`; g.fillText(big, CW / 2, CH / 2 + 44);
     };
-    SUITS.split('').forEach((s) => RANKS.split('').forEach((r) => cell(r + s, () => face(r === 'T' ? '10' : r, { s: '♠', h: '♥', d: '♦', c: '♣' }[s], s === 'h' || s === 'd' ? '#c8202b' : '#14161c'))));
+    SUITS.split('').forEach((s) => RANKS.split('').forEach((r) => cell(r + s, () => face(r === 'T' ? '10' : r, { s: '♠', h: '♥', d: '♦', c: '♣' }[s], s === 'd' && access.four ? '#1f5fc4' : s === 'c' && access.four ? '#1d7a3a' : s === 'h' || s === 'd' ? '#c8202b' : '#14161c'))));
     cell('JK', () => { face('★', '★', '#6a1b9a', '🃏'); });
     PD.COSMETICS.filter((c) => c.slot === 'back').forEach((c) => cell(c.id === PD.DEFAULTS.back ? '??' : c.id, () => {
       const [A, B] = c.id === PD.DEFAULTS.back ? ['#8e1a24', '#ffdc96'] : [c.look.a, c.look.b];

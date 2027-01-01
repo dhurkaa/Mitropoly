@@ -32,19 +32,24 @@ import { TABLES, CLUB } from './tableList.js';
 import { PoolControls } from './poolHud.js';
 import { clubFieldsHtml, readClubFields, openMap, walkToPlace, openPlaces, savedPlaces, setupMiniMap } from './clubMenus.js';
 import { ProgressHud, showsOn, setShows } from './progressHud.js';
+import { Menu, showLoading, rememberLobby } from './menu.js';
+import { MenuScene } from './menuScene.js';
+import { t } from './i18n.js';
 import { Ambience } from './ambience.js';
 import { openFull } from './mobileHud.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SESSION_KEY = 'mitropoly.session';
+const SMOKING_KEY = 'mitropoly.showSmoking';
+const showSmoking = () => localStorage.getItem(SMOKING_KEY) !== 'off';
 const LAST_ROOM_KEY = 'mitropoly.lastRoom';
 const HOST_KEY = 'mitropoly.hostSettings';
 const LOW = new URLSearchParams(location.search).has('lowgfx');
 const EMOTE_KEYS = ['wave', 'dance', 'laugh', 'facepalm', 'cheer', 'clap'];
 const VOLUME_KEY = 'mitropoly.volume';
 const VOICE_ASKED_KEY = 'mitropoly.voiceLinesAsked';
-const VOLUMES = [['master', 'Master', 0.9], ['sfx', 'Sound effects', 0.85], ['vo', 'Character voices & announcer', 0.9], ['voice', 'Voice chat', 1]];
+const VOLUMES = [['master', 'Master', 0.9], ['sfx', 'Sound effects', 0.85], ['vo', 'Character voices & announcer', 0.9], ['voice', 'Voice chat', 1], ['music', 'Menu music', 0.5]];
 
 function loadVolumes() {
   let saved = {};
@@ -97,19 +102,13 @@ const app = {
 // ======================= MENU =======================
 // Phones: fewer polygons from the start (the menu's character and the room share their shapes).
 if (isMobile() && touchDevice()) setDetail(isPhone() ? 0.8 : 1);
-const stage = new AvatarStage($('#preview'));
+const stage = new MenuScene($('#preview'));
 const refreshStage = () => stage.set(app.profile.avatar, app.profile.image);
 refreshStage();
-renderCustomizer($('#customizer'), app.profile, (p) => { app.profile = p; saveProfile(p); refreshStage(); }, { stage });
 
-const params = new URLSearchParams(location.search);
-if (params.get('room')) $('#join-code').value = params.get('room').toUpperCase();
-const lastRoom = localStorage.getItem(LAST_ROOM_KEY);
-if (lastRoom) { $('#btn-rejoin').innerHTML = `↩ Rejoin <b>${esc(lastRoom)}</b>`; $('#btn-rejoin').classList.remove('hidden'); }
-
-const menuError = (msg) => { $('#menu-error').textContent = msg || ''; };
+const menuError = (msg) => { $('#menu-error').textContent = t(msg || ''); };
 const requireName = () => {
-  if (!app.profile.name.trim()) { menuError('Type your name first.'); $('#cz-name')?.focus(); return false; }
+  if (!app.profile.name.trim()) { menu.show('play'); menuError('Type your name first.'); $('#cz-name').focus(); return false; }
   return true;
 };
 const joinPayload = (extra = {}) => ({
@@ -117,15 +116,38 @@ const joinPayload = (extra = {}) => ({
   diffs: isMobile(), name: app.profile.name.trim() || 'Player', avatar: app.profile.avatar, image: app.profile.image,
 });
 
-$('#btn-create').onclick = () => { sfx.unlockAudio(); if (requireName()) openHostSetup(); };
 const join = (code) => {
   sfx.unlockAudio();
   if (!requireName()) return;
   if (!code || code.length < 5) return menuError('Enter the 5-letter lobby code.');
   app.socket.emit('join', joinPayload({ code }), (res) => (res.ok ? enterRoom(res) : menuError(res.error)));
 };
-$('#btn-join').onclick = () => join($('#join-code').value.trim().toUpperCase());
-$('#btn-boards').onclick = () => { sfx.unlockAudio(); openBoards(); };
+const volumesHtml = () => `<div class="vol-grid">${VOLUMES.map(([k, label]) => `
+      <label class="vol"><span>${label}</span><input type="range" min="0" max="1" step="0.05" data-vol="${k}" value="${app.volumes[k]}"><b>${Math.round(app.volumes[k] * 100)}%</b></label>`).join('')}</div>`;
+function bindVolumes(root) {
+  root.querySelectorAll('[data-vol]').forEach((r) => {
+    r.oninput = () => {
+      const k = r.dataset.vol;
+      app.volumes[k] = Number(r.value);
+      audio.setVolume(k, app.volumes[k]);
+      r.nextElementSibling.textContent = `${Math.round(app.volumes[k] * 100)}%`;
+      localStorage.setItem(VOLUME_KEY, JSON.stringify(app.volumes));
+    };
+  });
+}
+const menu = new Menu(app, stage, {
+  join, error: menuError,
+  host: () => { sfx.unlockAudio(); if (requireName()) openHostSetup(); },
+  boards: (start) => { sfx.unlockAudio(); openBoards(start); },
+  settings: {
+    volumes: volumesHtml, bindVolumes, device: () => deviceSettingsHtml(), bindDevice: (root) => bindDeviceSettings(root),
+    get checks() { return [['Show other players’ victory moves', showsOn, setShows], ['Show smoking (cigarettes, smoke and offers)', showSmoking, (on) => localStorage.setItem(SMOKING_KEY, on ? 'on' : 'off')],
+      ['Blackjack: show the basic strategy', bjHint, setBjHint], ['Tip the dealer automatically on big wins', autoTip, setAutoTip], ['Announcer reads out poker actions', announcerEnabled, setAnnouncer]]; },
+  },
+});
+app.menu = menu;
+const params = new URLSearchParams(location.search);
+if (params.get('room')) { $('#join-code').value = params.get('room').toUpperCase(); menu.show('play', true); }
 
 // ======================= PERFORMANCE OVERLAY (F3) =======================
 /** FPS counter (Settings) or the full overlay (F3): fps, frame time, draw calls, memory, network. */
@@ -204,9 +226,6 @@ function renderBoardPick() {
   };
   $('#bp-edit', f.el).onclick = () => { closeFloat(); openBoards(); };
 }
-$('#join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btn-join').click(); });
-$('#btn-rejoin').onclick = () => join(lastRoom);
-
 function openHostSetup() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(HOST_KEY)) || {}; } catch { /* none */ }
@@ -214,7 +233,7 @@ function openHostSetup() {
   const box = $('#menu-modal .modal-box');
   box.innerHTML = `
     <h2>🏠 Host a lobby</h2>
-    <p class="muted">Your friends join with a 5-letter code. The club has Monopoly, Poker, Blackjack, Okey, Darts, Spy, Werewolf and the Liar's Table. Everyone can sit wherever they like.</p>
+    <p class="muted">Your friends join with a 5-letter code, and everyone can sit wherever they like. You can change most of this later in 🏠 House rules.</p>
     <div class="host-grid">
       <label class="field wide"><span>Lobby name</span><input id="h-name" maxlength="28" value="${esc(saved.lobbyName || `${app.profile.name.trim()}'s Game Night`)}"></label>
       <label class="field wide"><span>Room mood</span><select id="h-theme">${opt(Object.keys(ROOM_THEMES), saved.theme || 'classic', (v) => ROOM_THEMES[v].label)}</select></label>
@@ -236,6 +255,7 @@ function openHostSetup() {
         <label class="field"><span>Darts entry fee</span><select id="h-darts">${opt([0, 25, 50, 100, 250], saved.dartsFee || 0, (v) => (v ? `${v} Maka` : 'Off'))}</select></label>
         <label class="field"><span>Pack of cigarettes</span><select id="h-cig">${opt([20, 50, 100, 200], saved.cigPrice || 50, (v) => `${v} Maka`)}</select></label>
       </div>
+      <div class="host-card p"><div class="hc-title">🎉 In the club</div>${[['entrances', 'Announce everyone who walks in'], ['happyHour', 'Happy hour about once an hour (double XP)'], ['outages', 'A power cut now and then (one minute by candlelight)']].map(([k, label]) => `<label class="check-row"><input type="checkbox" data-life="${k}" ${saved[k] === false ? '' : 'checked'}> <span>${label}</span></label>`).join('')}</div>
       ${clubFieldsHtml(saved)}
     </div>
     <div class="modal-btns"><button class="btn ghost" id="h-cancel">Cancel</button><button class="btn primary big" id="h-go">Create lobby</button></div>`;
@@ -253,6 +273,7 @@ function openHostSetup() {
       rebuyWaits: $('#h-waits').value.split(/[\s,;]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0),
       dartsFee: Number($('#h-darts').value),
       cigPrice: Number($('#h-cig').value),
+      ...Object.fromEntries([...box.querySelectorAll('[data-life]')].map((c) => [c.dataset.life, c.checked])),
       ...readClubFields(box),
     };
     localStorage.setItem(HOST_KEY, JSON.stringify(settings));
@@ -313,12 +334,19 @@ function enterRoom(res) {
   keep.set('room', res.code);
   history.replaceState(null, '', `?${keep}`);
   document.title = `MAK PUB · ${res.code}`;
-  if (app.world) return; // reconnect
+  if (app.world || app.entering) return; // reconnect
+  app.entering = true;
+  const loading = showLoading();
+  loading.painted.then(() => { buildRoom3D(res, loading); app.entering = false; });
+}
+
+/** Everything in the room is made here, in one go: the loading screen is already up. */
+function buildRoom3D(res, loading) {
 
   $('#menu').classList.add('hidden');
   $('#hud').classList.remove('hidden');
   document.documentElement.classList.add('in-room');
-  stage.stop();
+  app.menu.stop();
   app.lines.lazy = isMobile();
 
   app.world = new World($('#scene'), {
@@ -386,6 +414,14 @@ function enterRoom(res) {
   if (app.pending.chat) { app.hud.historyLoaded = true; app.loadingHistory = true; app.pending.chat.forEach((m) => app.hud.addChat(m)); app.loadingHistory = false; }
   uploadVoiceLines();
   app.world.start();
+  loading.to(0.7);
+  const t0 = performance.now();
+  const wait = setInterval(() => {
+    loading.to(Math.min(0.96, 0.7 + (performance.now() - t0) / 40000));
+    if (!app.world.ready && !isMobile()) return; // (phones have “Tap to start” from here on)
+    clearInterval(wait);
+    loading.done();
+  }, 120);
   setInterval(() => app.hud.setSpeaking(app.voice.speakingIds()), 400);
   setTimeout(() => (isImmersive() ? app.imm.hint('room') : toast(tip('👋 Walk up to a table and press <kbd>E</kbd> to sit. Press <kbd>1</kbd>–<kbd>6</kbd> for emotes.', '👋 Tap a chair to walk there and sit down.'))), isMobile() ? 2500 : 800);
 }
@@ -536,6 +572,7 @@ function onRoom(room) {
   const hadRoom = Boolean(app.room && app.world);
   const tableBefore = hadRoom ? myTable() : null;
   app.room = room;
+  if (room.settings && app.code) rememberLobby(app.code, room.settings.lobbyName);
   if (!app.world) { app.pending.room = room; return; }
   if (room.settings) app.world.setTheme(room.settings.theme);
   app.lines.sync(room.code, room.players);
@@ -708,8 +745,6 @@ function renderWallet() {
 }
 
 // ======================= CIGARETTES =======================
-const SMOKING_KEY = 'mitropoly.showSmoking';
-const showSmoking = () => localStorage.getItem(SMOKING_KEY) !== 'off';
 function amSmoking() {
   const me = app.room && app.room.players.find((p) => p.id === app.session.clientId);
   return Boolean(me && me.smoke);
@@ -1321,9 +1356,7 @@ function openSettings() {
   const f = openFloat('settings', `
     <div class="fp-head"><h3>⚙️ Settings</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
     <h4>Volume</h4>
-    <div class="vol-grid">${VOLUMES.map(([k, label]) => `
-      <label class="vol"><span>${label}</span><input type="range" min="0" max="1" step="0.05" data-vol="${k}" value="${app.volumes[k]}"><b>${Math.round(app.volumes[k] * 100)}%</b></label>`).join('')}
-    </div>
+    ${volumesHtml()}
     ${deviceSettingsHtml()}
     <label class="check-row"><input type="checkbox" id="set-ann" ${announcerEnabled() ? 'checked' : ''}> Poker announcer reads out actions for lines nobody recorded</label>
     <label class="check-row"><input type="checkbox" id="set-smoke" ${showSmoking() ? 'checked' : ''}> Show smoking (cigarettes, smoke and offers; only on your screen)</label>
@@ -1347,15 +1380,7 @@ function openSettings() {
     <label class="check-row"><input type="checkbox" id="set-autotip" ${autoTip() ? 'checked' : ''}> Tip the dealer automatically on big wins</label>
     <h4>🎙️ My poker voice lines</h4>
     <div class="fp-rec"></div>`);
-  f.el.querySelectorAll('[data-vol]').forEach((r) => {
-    r.oninput = () => {
-      const k = r.dataset.vol;
-      app.volumes[k] = Number(r.value);
-      audio.setVolume(k, app.volumes[k]);
-      r.nextElementSibling.textContent = `${Math.round(app.volumes[k] * 100)}%`;
-      localStorage.setItem(VOLUME_KEY, JSON.stringify(app.volumes));
-    };
-  });
+  bindVolumes(f.el);
   bindDeviceSettings(f.el);
   const q = app.world.quality;
   const showGfx = () => { const el = $('#set-gfx-now', f.el); if (el) el.textContent = gfxNow(q); };

@@ -91,8 +91,11 @@ await T.run(async () => {
     await screenCheck(A, 'start screen, upright 360×740', { needs: ['#preview', '#cz-name', '#btn-create', '#join-code', '#btn-join'], free: [] });
     ok(await A(`(() => { const r = document.querySelector('.stage-wrap').getBoundingClientRect(); return r.top + r.height / 2 < innerHeight / 2 && r.width > innerWidth * 0.8; })()`), 'the 3D character fills the top half, the tabs are below');
     await A.shot('menus-start');
+    for (const k of ['boards', 'profile', 'settings', 'news', 'play']) { await A.tap(`#tab-${k}`); await sleep(500); await screenCheck(A, `start screen, ${k}`, { free: [] }); await A.shot(`menus-tab-${k}`); }
+    await A.turn(false); await sleep(600); await screenCheck(A, 'start screen, sideways', { needs: ['#preview', '#cz-name', '#btn-create'], free: [] }); await A.shot('menus-sideways'); await A.turn(true); await sleep(400);
     ok(await A(`(() => { const i = document.querySelector('#join-code'); i.value = 'ab3'; i.dispatchEvent(new Event('input')); return i.autocapitalize === 'characters' && i.value === 'AB3'; })()`), 'the code field asks for capitals');
     await A(`document.querySelector('#join-code').value = ''`);
+    await A.tap('#tab-character'); await sleep(200);
     const tabs = await A(`document.querySelectorAll('.cz-tab').length`);
     for (let i = 0; i < Math.min(4, tabs); i++) { await A(`document.querySelectorAll('.cz-tab')[${i}].scrollIntoView({ inline: 'center' })`); await A.tap(`.cz-tab:nth-child(${i + 1})`); await screenCheck(A, `character editor, tab ${i + 1}`, { free: [] }); }
     await A.shot('menus-editor');
@@ -106,7 +109,7 @@ await T.run(async () => {
     await match(`async () => new Blob(['hello'])`);
     await A.until(`document.querySelector('#cz-match-msg.error')?.innerText.length > 10`, 5000);
     ok(true, 'a file that can’t be opened gets a visible answer');
-    await A(`window.scrollTo(0, 0); document.querySelector('#menu').scrollTop = 0`);
+    await A.tap('#tab-play'); await sleep(200);
     await A.setName('Ana');
     await A.tap('#btn-create'); await sleep(350);
     await screenCheck(A, 'host a lobby, upright', { needs: ['#h-go'], free: [] });

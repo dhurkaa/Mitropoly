@@ -296,29 +296,21 @@ html.mobile #dart-meter .dm-steady { font-size: 14px; } html.mobile #dart-meter 
 .ios-share { display: inline-block; width: 12px; height: 12px; border: 2px solid #4c8dff; border-top: 0; border-radius: 2px; position: relative; } .ios-share::before { content: ''; position: absolute; left: 3px; top: -8px; width: 2px; height: 12px; background: #4c8dff; }
 
 /* ---------- menus and the character editor ---------- */
-html.mobile #menu { display: block; padding: calc(10px + var(--st)) calc(10px + var(--sr)) calc(10px + var(--sb)) calc(10px + var(--sl)); height: 100dvh; touch-action: manipulation; overscroll-behavior: none; }
-html.mobile .menu-card { padding: 12px; min-height: 100%; display: flex; flex-direction: column; backdrop-filter: none; } html.mobile .logo { font-size: 32px; } html.mobile .tagline { margin: 2px 0 10px; font-size: 14px; }
-html.mobile .menu-bg { display: none; }
-html.mobile .menu-actions { position: sticky; bottom: calc(-10px - var(--sb)); z-index: 3; margin: 12px -12px -12px; padding: 12px 12px calc(12px + var(--sb)); background: #141828; border-top: 1px solid var(--line); border-radius: 0 0 22px 22px; }
-html.mobile #join-code { height: 50px; min-width: 0; flex: 1; font-size: 20px; } html.mobile .menu-actions .btn { min-height: 50px; }
 html.mobile .cz-tab, html.mobile .pill { min-height: 44px; padding: 0 16px; font-size: 15px; } html.mobile .color-pick .swatch { width: 44px; height: 44px; } html.mobile .slider { height: 10px; margin: 17px 0; touch-action: pan-y; } html.mobile .slider::-webkit-slider-thumb { width: 32px; height: 32px; }
 html.mobile .customizer { min-height: 0; } html.mobile .cz-pane { max-height: none; } html.mobile .stage-wrap canvas { touch-action: pan-y; }
 @media (orientation: portrait) {
   html.mobile .editor, html.mobile .editor.small { display: flex; flex-direction: column; gap: 12px; }
   html.mobile .stage-wrap, html.mobile .editor.small .stage-wrap { height: 42dvh !important; min-height: 220px; flex: none; }
-  html.mobile .menu-actions { flex-direction: column; align-items: stretch; gap: 8px; } html.mobile .menu-actions .or { display: none; } html.mobile .join-row .btn { flex: 0 0 34%; }
   html.mobile .host-grid { grid-template-columns: 1fr; }
 }
 @media (orientation: landscape) {
   html.mobile .editor, html.mobile .editor.small { grid-template-columns: 38% 1fr !important; } html.mobile .stage-wrap, html.mobile .editor.small .stage-wrap { height: 58dvh !important; min-height: 150px; }
-  html.phone .logo { font-size: 24px; } html.phone .tagline { display: none; }
 }
 html.mobile #menu-modal { padding: 0; place-items: end center; } html.mobile #menu-modal .modal-box { max-height: 92dvh; border-radius: 20px 20px 0 0; padding-bottom: 0; overscroll-behavior: contain; } html.mobile #menu-modal .modal-btns { position: sticky; bottom: 0; background: var(--panel-solid); padding: 10px 0 calc(10px + var(--sb)); }
 /* no scrollbars or pointer hints on touch screens */
 html.mobile *::-webkit-scrollbar { display: none; } html.mobile * { scrollbar-width: none; }
 html.mobile .stage-wrap .hint { display: none; }
 html.mobile .cz-tabs { flex-wrap: nowrap; overflow-x: auto; touch-action: pan-x; } html.mobile .cz-tab { flex: none; }
-html.mobile .tagline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* a sheet never blocks the game behind it */
 html.mobile.in-room #modal { pointer-events: none; } html.mobile.in-room #modal .modal-box { pointer-events: auto; }
 html.mobile.m-seated #modal .modal-box { max-height: 50vh; max-height: 50dvh; }
