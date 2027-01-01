@@ -5,7 +5,7 @@ Okey and darts in one room, with caricature characters, proximity voice and a pe
 currency (Maka). Renamed MAK PUB on 2026-12-09; the default Monopoly board keeps the name
 MITROPOLY, and localStorage keys / the `mitropoly-player:` key-hash salt are unchanged on purpose
 (renaming them would lose everyone's wallet). Codename for the 2.0 work: **Ascension**
-(merged). Current work: the **club expansion**, on the branch `club-expansion`.
+(merged). The **club expansion** (branch `club-expansion`) was merged into `main` on 2027-01-01.
 
 > This file is the project's own. A `CLAUDE.md` one folder up (TuneVerdict, an unrelated thesis
 > project) may also be loaded if the repo lives under that folder: ignore it here.
@@ -18,8 +18,8 @@ MITROPOLY, and localStorage keys / the `mitropoly-player:` key-hash salt are unc
 
 ## Where the work stands (2027-01-01)
 The owner's 13-section request (`docs/CLUB_SPEC.md`) is built and playable, apart from the list under
-"Not built". It is committed on `club-expansion`, which is pushed; it is **not merged into `main`**
-(`main` is what gets deployed, so merging is the owner's decision).
+"Not built". It was merged into `main` and pushed on 2027-01-01, at the owner's request (`main` is what gets
+deployed: new work goes on a branch, and merging stays the owner's decision).
 
 ### Status by section of the request
 | # | Section | Status |
@@ -43,8 +43,9 @@ The owner's 13-section request (`docs/CLUB_SPEC.md`) is built and playable, apar
 
 ### Next task
 1. Ask the owner to play it on a real phone and for a longer evening: neither was ever tested.
-2. Start it once against PostgreSQL: the new `progress` column is added on first start and has only been
-   tried with the JSON store.
+2. PostgreSQL was tried on 2027-01-01 with a temporary local database, not on Render: a database made by the
+   old version is upgraded, wallets stay, held Maka comes back after a crash, the old version can still use
+   it. The Prisma client must be generated from the new schema (`npm ci` does it), or saving fails.
 3. Then the "Not built" list, in the order the owner wants.
 
 ### Files added by the club expansion
