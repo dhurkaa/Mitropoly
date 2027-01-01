@@ -119,8 +119,10 @@ class PokerGame {
     if (seat.chips >= this.bb) fail('You still have chips');
     seat.chips += this.buyIn;
     this.addLog(`${seat.name} bought back in for ${this.money(this.buyIn)}.`);
-    if (this.phase === 'waiting') this.nextHandAt = this.now() + NEXT_HAND_MS;
+    this.wake();
   }
+  /** Somebody has chips again: if the table was waiting, the next hand can start. */
+  wake() { if (this.phase === 'waiting') this.nextHandAt = this.now() + NEXT_HAND_MS; }
 
   // ---------- hand flow ----------
   eligibleSeats() {

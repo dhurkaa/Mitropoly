@@ -2,7 +2,7 @@
  * The whole game with touch only, on emulated phones and an iPad, with a desktop player in the same
  * lobby. Every group is independent (its own server and browser), so they can run side by side:
  *
- *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | pool | cue | map | life | raid
+ *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | pool | cue | map | life | raid | fun | creator
  *
  * Without a group, all of them run, two at a time. SHOTS=<folder> saves screenshots.
  */
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { start, sleep } from './phone.mjs';
 import * as play from './clubPlay.mjs';
 
-const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'cue', 'map', 'life', 'raid', 'fun'];
+const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'cue', 'map', 'life', 'raid', 'fun', 'creator'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -32,6 +32,8 @@ if (!group) {
 }
 
 if (!GROUPS.includes(group)) throw new Error(`no such group: ${group}`);
+const PASSWORD = 'mpk test 42';
+if (group === 'creator') process.env.CREATOR_PASSWORD = PASSWORD; // (the server gets it from here)
 const T = await start(`Phone test, ${group}`);
 const { ok } = T;
 
@@ -568,6 +570,35 @@ await T.run(async () => {
 
   // ======================================================================
   if (group === 'cue') { const A = await T.page('Ana', 'android'); await T.host(A); await cue(A, [false]); const B = await T.page('Bo', 'ipad'); await T.host(B); await cue(B, [false, true]); }
+
+  // ======================================================================
+  // The creator's password in Settings: by touch on a phone, by keyboard on a computer.
+  if (group === 'creator') {
+    const A = await T.page('Ana', 'android'); const code = await T.host(A);
+    const B = await T.page('Bo', 'desktop'); await T.join(B, code);
+    await A.until('__app.wallet && __app.wallet.maka > 0'); await B.until('__app.wallet && __app.wallet.maka > 0');
+    const maka = (P) => P('__app.wallet.maka'); const start = await maka(A);
+    const type = (P, words) => P.S('Input.insertText', { text: words });
+    await menu(A, 'settings'); await A.until(shown('#set-creator input'), 5000, 'the password box');
+    await A.tap('#set-creator input'); await type(A, 'wrong one'); await A.tap('#set-creator form .btn'); await A.until(`/Wrong password/.test(document.querySelector('#toast, .toast-item')?.parentElement.innerText || '')`, 5000, 'the refusal');
+    ok(await A(`!__app.wallet.refill && document.querySelector('#set-creator input').value === 'wrong one'`), 'a wrong password is refused, and what was typed stays');
+    await A(`document.querySelector('#set-creator').scrollIntoView({ block: 'center' })`); await screenCheck(A, 'the password box', { needs: ['#set-creator input', '#set-creator form .btn'], free: [], top: '#set-creator' }); await A.shot('creator-phone-off');
+    await A(`document.querySelector('#set-creator input').value = ''`); await A.tap('#set-creator input'); await type(A, PASSWORD); await A.tap('#set-creator form .btn');
+    await A.until(shown('#set-creator-off'), 5000, 'unlocked'); ok(await A('__app.room.players.find((p) => p.id === __app.session.clientId).level >= 40'), 'the right one: a Diamond member at once');
+    await A(`document.querySelector('#set-creator').scrollIntoView({ block: 'center' })`); await screenCheck(A, 'unlocked', { needs: ['#set-creator-off'], free: [], top: '#set-creator' }); await A.shot('creator-phone-on');
+    await A.tap('#float-panel [data-close]'); await menu(A, 'refill'); await A.until(`__app.wallet.maka === ${start + 10000}`, 5000, 'the refill'); ok(true, 'and 👑 Refill in the menu works');
+    const no = await B.emit('refill', null); ok(!no.ok && !(await B('__app.wallet.refill')), 'a friend in the lobby still gets nothing');
+    await A('location.reload()'); await sleep(1500); await A.until(`typeof __app === 'object' && Boolean(__app.code && __app.room)`, 40000).catch(() => {});
+    if (!(await A('Boolean(__app.code)'))) await T.join(A, code); else await T.enter(A);
+    await A.until('__app.wallet && __app.wallet.refill === 10000', 10000, 'still the creator'); ok(true, 'after a reload it is still on');
+    // A computer: typing m, p and k must not open the map, the camera or the microphone. Enter sends it.
+    await B(`document.querySelector('#btn-settings').click()`); await B.until(shown('#set-creator input'), 5000); await B(`document.querySelector('#set-creator input').focus()`);
+    for (const ch of PASSWORD) await B.S('Input.dispatchKeyEvent', { type: 'keyDown', text: ch, key: ch, code: /[a-z]/.test(ch) ? `Key${ch.toUpperCase()}` : '' }).then(() => B.S('Input.dispatchKeyEvent', { type: 'keyUp', key: ch }));
+    ok(await B(`document.querySelector('#set-creator input').value === ${JSON.stringify(PASSWORD)} && __app.float.kind === 'settings'`), 'on a computer the letters go into the box only');
+    await B(`document.querySelector('#set-creator').scrollIntoView({ block: 'center' })`); await B.shot('creator-desktop-off');
+    await B.S('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }); await B.until(shown('#set-creator-off'), 5000, 'unlocked with Enter'); ok(true, 'Enter unlocks');
+    await B.shot('creator-desktop-on'); await B(`document.querySelector('#set-creator-off').click()`); await B.until(shown('#set-creator input'), 5000); ok(!(await B('__app.wallet.refill')), 'and it can be switched off on this device'); await B.until('__app.room.players.length === 2', 5000);
+  }
 
   // ======================================================================
   if (group === 'tablet') {

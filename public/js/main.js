@@ -541,6 +541,7 @@ function openMenu() {
       ${!amSmoking() ? item('light', '🚬', 'Light up') : ''}
       ${table ? '' : item('character', '🎨', 'Character')}
       ${item('profile', '🏅', 'Profile')}
+      ${w.refill ? item('refill', '👑', `Refill ${Number(w.refill).toLocaleString('en-US')}`) : ''}
       ${item('panel-log', '📜', 'Chat & log')}
       ${table === 'monopoly' ? item('cam', '🎥', `Dice camera ${app.world.autoCam ? 'on' : 'off'}`) : ''}
       ${item('settings', '⚙️', 'Settings')}
@@ -552,7 +553,7 @@ function openMenu() {
       const url = `${location.origin}/?room=${app.code}`;
       try { if (navigator.share) await navigator.share({ title: 'MAK PUB', text: `Join my game night, code ${app.code}`, url }); else { await navigator.clipboard.writeText(url); toast('📋 Invite link copied'); } } catch { /* closed the share sheet */ }
     },
-    stand: () => stand(), view: () => toggleView(), light: () => smokeKey(), character: () => openCharacterEditor(), profile: () => app.progress.open(openFloat), map: () => showMap(), photo: () => app.photo.open(), tip: () => openTip(),
+    stand: () => stand(), view: () => toggleView(), light: () => smokeKey(), character: () => openCharacterEditor(), profile: () => app.progress.open(openFloat), map: () => showMap(), photo: () => app.photo.open(), tip: () => openTip(), refill: () => refill(),
     voice: () => (V.enabled ? V.disable() : toggleVoice()),
     cam: () => $('#btn-cam').click(), settings: () => openSettings(), help: () => app.hud.showHelp(), leave: () => $('#btn-leave').click(),
   };
@@ -768,6 +769,11 @@ function renderWallet() {
   const held = w.locked ? Math.ceil((w.locked - (performance.now() - w.at)) / 1000) : 0;
   if (held > 0) { el.innerHTML = `🔒 <b>0</b> Maka <span class="muted">– confiscated (${Math.floor(held / 60)}:${String(held % 60).padStart(2, '0')})</span>`; return; }
   el.innerHTML = `👛 <b>${Number(w.maka).toLocaleString('en-US')}</b> Maka <span class="muted">·</span> <span class="${cigs ? '' : 'muted'}">🚬 ${cigs} left</span>`;
+}
+
+/** The creator of the game: more Maka. (Only after the password in Settings; nobody else sees the button.) */
+function refill() {
+  emit('refill', null, (r) => { if (r.ok) sfx.play('coin'); toast(r.ok ? `👑 You have ${Number(r.maka).toLocaleString('en-US')} Maka.` : `⚠️ ${esc(r.error)}`, r.ok ? 'good' : 'err'); });
 }
 
 // ======================= CIGARETTES =======================
@@ -1238,6 +1244,7 @@ function menuAction(m) {
     case 'photo': app.photo.open(); break;
     case 'profile': app.progress.open(openFloat); break;
     case 'tip': openTip(); break;
+    case 'refill': refill(); break;
     case 'rules': openClubRules(myTable()); break;
     case 'view': toggleView(); break;
     case 'lines': openVoicePanel(); break;
@@ -1412,8 +1419,10 @@ function openSettings() {
     <h4>🂡 Blackjack</h4>
     <label class="check-row"><input type="checkbox" id="set-bjhint" ${bjHint() ? 'checked' : ''}> Show the basic strategy (the best move lights up)</label>
     <label class="check-row"><input type="checkbox" id="set-autotip" ${autoTip() ? 'checked' : ''}> Tip the dealer automatically on big wins</label>
+    <div id="set-creator"></div>
     <h4>🎙️ My poker voice lines</h4>
     <div class="fp-rec"></div>`);
+  renderCreator();
   bindVolumes(f.el);
   bindDeviceSettings(f.el);
   const q = app.world.quality;
@@ -1437,6 +1446,22 @@ function openSettings() {
   }
   const rec = mountRecorder($('.fp-rec', f.el), { onChange: sendVoiceLine });
   f.onClose = () => { rec.destroy(); q.onChange = null; };
+}
+
+/** Settings: the creator's password, or the switch to turn it off. Only on a server that has one. */
+function renderCreator() {
+  const box = $('#set-creator');
+  const w = app.wallet || {};
+  const state = !w.creator ? '' : w.refill ? 'on' : 'off';
+  if (!box || box.dataset.state === state) return; // (a wallet update must not wipe what is being typed)
+  box.dataset.state = state;
+  box.innerHTML = !state ? '' : `<h4>👑 Creator of the game</h4>${state === 'on'
+    ? `<p class="muted small">On for this device: you are a Diamond member, and <b>👑 Refill</b> is in the menu (${tip('<kbd>Esc</kbd>', '☰')}).</p><button class="btn tiny ghost" id="set-creator-off">Switch off on this device</button>`
+    : `<form class="creator-row field"><input type="password" maxlength="200" placeholder="Creator password" aria-label="Creator password" autocomplete="current-password"><button class="btn tiny">Unlock</button></form>`}`;
+  const ask = (data, done) => emit('creator', data, (r) => toast(r.ok ? done : `⚠️ ${esc(r.error)}`, r.ok ? 'good' : 'err'));
+  const form = box.querySelector('form'); // ($ looks in the whole page)
+  if (form) form.onsubmit = (e) => { e.preventDefault(); ask({ password: form.querySelector('input').value }, '👑 Welcome, boss. Refill is in the menu now.'); };
+  else if (state) $('#set-creator-off').onclick = () => ask({ off: true }, '👑 Switched off on this device.');
 }
 
 /** The graphics levels, best first, with Auto on top. */
@@ -1498,7 +1523,7 @@ S.on('fame', (list) => { if (app.world) app.world.fame.set(list); else app.pendi
 S.on('sidebets', (b) => { if (app.bets) app.bets.set(b); else app.pending.bets = b; });
 S.on('weather', (kind) => sky().setWeather(kind));
 newYear(app);
-S.on('wallet', (w) => { app.wallet = w; w.at = performance.now(); if (app.hud) renderWallet(); });
+S.on('wallet', (w) => { app.wallet = w; w.at = performance.now(); if (app.hud) renderWallet(); renderCreator(); });
 setInterval(() => { if (app.wallet && app.wallet.locked && app.hud && app.room) renderWallet(); }, 1000);
 S.on('smokeFx', (fx) => {
   if (!app.world) return;

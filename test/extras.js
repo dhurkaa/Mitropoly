@@ -3,6 +3,8 @@
 const assert = require('assert');
 const D = require('../server/game/dartsBoard');
 const { DartsGame } = require('../server/game/darts');
+const fs = require('fs');
+const { Creator } = require('../server/creator');
 const { RoomManager, fakeIo, tempFile, makeStore, makeRoom, join, silence } = require('./helpers');
 const { rebuyWaitMs, CIG_ZONE } = require('../server/rooms');
 
@@ -11,6 +13,86 @@ const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
 
 (async () => {
+  // ======================= the creator of the game =======================
+  {
+    const PASSWORD = 'correct horse 42';
+    const was = process.env.CREATOR_PASSWORD;
+    process.env.CREATOR_PASSWORD = PASSWORD;
+    const file = tempFile('creator');
+    const st = await makeStore(file);
+    const sent = {};
+    const all = []; // everything that was sent to anybody
+    const io = { to: (who) => ({ emit: (ev, d) => { all.push(d); if (ev === 'wallet') sent[who] = d; } }) };
+    const mg = new RoomManager(io, st);
+    const ck = { t: 1e12 };
+    const r = makeRoom(mg, { buyIn: 1000 }, ck);
+    join(r, 'boss_00001', 'Boss'); join(r, 'guest_0001', 'Guest');
+    await r.loadWallet('boss_00001'); await r.loadWallet('guest_0001');
+    assert(!r.isVip('boss_00001') && sent['sock-boss_00001'].creator && !sent['sock-boss_00001'].refill, 'nobody is the creator before the password');
+    await assert.rejects(r.unlockCreator('guest_0001', 'correct horse 43'), /Wrong password/);
+    for (const bad of ['', '   ', undefined, null, {}, ['correct horse 42'], 42]) await assert.rejects(r.unlockCreator('guest_0001', bad), /Type the password/);
+    await assert.rejects(r.unlockCreator('guest_0001', 'x'.repeat(1e5)), /Wrong password/);
+    await r.unlockCreator('boss_00001', ` ${PASSWORD} `); // (phones like to add a space)
+    assert(r.isVip('boss_00001') && !r.isVip('guest_0001'), 'the VIP Lounge is open to the creator');
+    assert.strictEqual(sent['sock-boss_00001'].refill, 10000); assert(sent['sock-guest_0001'].maka === 1000 && !('refill' in sent['sock-guest_0001']), 'only their own wallet has the button');
+    for (let i = 1; i <= 30; i++) assert.strictEqual(r.refill('boss_00001'), 1000 + i * 10000, 'as often as they like');
+    assert.strictEqual(st.peek('boss_00001').chips, 301000, 'and it is saved');
+    assert.throws(() => r.refill('guest_0001'), /Only the creator/);
+    assert.strictEqual(r.walletOf('guest_0001'), 1000);
+    // At the poker table: no waits between rebuys, a refill between hands but never during one.
+    await r.sit('boss_00001', 'poker', 0);
+    const seat = () => r.poker.seats[r.poker.seatOf('boss_00001')];
+    for (let i = 0; i < 4; i++) { seat().chips = 0; assert(r.pokerAct('boss_00001', 'rebuy').ok, 'no wait'); }
+    assert.strictEqual(r.pokerView('boss_00001').me.rebuyIn, 0);
+    const board = () => r.scoreboard().rows.find((x) => x.id === 'boss_00001').profit;
+    const profit = board();
+    assert.strictEqual(r.refill('boss_00001'), 11000); assert.strictEqual(seat().chips, 11000);
+    assert.strictEqual(board(), profit, 'a refill is not a poker win');
+    await r.sit('guest_0001', 'poker', 1);
+    for (let i = 0; i < 20 && r.poker.phase !== 'playing'; i++) { ck.t += 1000; r.poker.tick(); }
+    assert.strictEqual(r.poker.phase, 'playing');
+    assert.throws(() => r.refill('boss_00001'), /poker hand is over/);
+    st.peek('guest_0001').chips = 0;
+    // Somebody who only knows the ID gets nothing.
+    const thief = makeRoom(mg, { buyIn: 1000 }, ck);
+    join(thief, 'boss_00001', 'Fake').secret = 'not-the-key';
+    await thief.loadWallet('boss_00001');
+    assert(!thief.isCreator('boss_00001') && !thief.isVip('boss_00001')); assert.throws(() => thief.refill('boss_00001'), /Only the creator/);
+    st.peek('boss_00001').chips = 999999999; r.poker.phase = 'waiting'; seat().chips = 999999999;
+    assert.throws(() => r.refill('boss_00001'), /full/);
+    const mark = st.peek('boss_00001').progress.creator;
+    assert(mark && !JSON.stringify([all, r.progress.view('boss_00001'), r.progress.card('boss_00001'), r.pokerView('guest_0001')]).includes(mark), 'the mark never leaves the server');
+    await st.flush();
+    assert(!fs.readFileSync(file, 'utf8').includes(PASSWORD) && !JSON.stringify(all).includes(PASSWORD), 'nor is the password saved or sent');
+    // Somebody else's mark is worth nothing.
+    r.progress.of('guest_0001').creator = mark; assert(!r.isCreator('guest_0001')); delete r.progress.of('guest_0001').creator;
+    // The server starts again: still the creator. With another password: no longer, but the level stays.
+    await st.flush(); await st.close();
+    const st2 = await makeStore(file);
+    const back = async (password) => {
+      if (password === undefined) delete process.env.CREATOR_PASSWORD; else process.env.CREATOR_PASSWORD = password;
+      const x = makeRoom(new RoomManager(io, st2), { buyIn: 1000 }, ck); join(x, 'boss_00001', 'Boss'); await x.loadWallet('boss_00001'); return x;
+    };
+    assert((await back(PASSWORD)).isCreator('boss_00001'), 'typed once is enough');
+    const changed = await back('another password'); assert(!changed.isCreator('boss_00001') && changed.isVip('boss_00001'));
+    const warn = console.warn; const warned = []; console.warn = (...a) => warned.push(a.join(' '));
+    const short = await back('1234567'); console.warn = warn;
+    assert(!short.creator.on && warned.length === 1 && !warned[0].includes('1234567'), 'too short: off, and the log says so without the password');
+    const none = await back(undefined); assert(!none.isCreator('boss_00001') && sent['sock-boss_00001'].creator === false, 'off unless it is set');
+    await assert.rejects(none.unlockCreator('boss_00001', PASSWORD), /no creator password/);
+    // Switched off on this device.
+    const last = await back(PASSWORD); last.lockCreator('boss_00001');
+    assert(!last.isCreator('boss_00001') && last.isVip('boss_00001') && !('refill' in sent['sock-boss_00001'])); assert.throws(() => last.refill('boss_00001'), /Only the creator/);
+    await st2.close();
+    if (was === undefined) delete process.env.CREATOR_PASSWORD; else process.env.CREATOR_PASSWORD = was;
+    // Guessing: ten wrong ones for everybody together, then one a minute. Right ones don't count.
+    const t = { t: 0 }; const c = new Creator(PASSWORD, () => t.t);
+    for (let i = 0; i < 15; i++) await c.check(PASSWORD);
+    const tries = await Promise.allSettled(Array.from({ length: 14 }, (_, i) => c.check(`guess number ${i}`)));
+    assert.deepStrictEqual(tries.map((x) => /Wrong/.test(x.reason.message)), Array.from({ length: 14 }, (_, i) => i < 10), 'also when they come all at once');
+    await assert.rejects(c.check(PASSWORD), /Too many/); t.t += 61000; await c.check(PASSWORD);
+  }
+
   // ======================= rebuy cooldown =======================
   assert.deepStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => rebuyWaitMs(n) / MIN), [5, 15, 30, 60, 120, 240, 480, 960, 1440, 1440], '5, 15, 30, then doubling, at most 24 h');
   assert.deepStrictEqual([1, 2, 3].map((n) => rebuyWaitMs(n, [1, 2]) / MIN), [1, 2, 4], "the host's list, then doubling");

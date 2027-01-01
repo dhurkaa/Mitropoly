@@ -52,7 +52,7 @@ deployed: new work goes on a branch, and merging stays the owner's decision).
 - Server: `game/tableGame.js` (seats, timers and timed events shared by the new tables), `blackjack.js`,
   `liars.js`, `spy.js`, `spyLocations.js`, `werewolf.js`, `pool.js`, `poolPhysics.js`, `progressData.js`;
   `progress.js`, `progressHooks.js`, `clubLife.js`, `raid.js`, `fame.js`, `bounty.js`, `sidebets.js`,
-  `held.js` (Maka held for bounties and bets, given back after a crash), `weather.js`.
+  `creator.js` (the creator password), `held.js` (Maka held for bounties and bets, given back after a crash), `weather.js`.
 - Venue: `venueLayout.js` (floor plan, doors, what can be seen from where), `venue.js`, `ambience.js`,
   `interior.js`, `paint.js`, `sky.js`, `tvs.js`, `clubLife.js`.
 - Tables: `clubWorld.js`, `clubKit.js` (`ClubTable`), `dealer.js`, `blackjackTable.js`, `liarsTable.js`,

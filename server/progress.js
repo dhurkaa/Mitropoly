@@ -27,6 +27,11 @@ const MAX_RECENT = 12;
 const SESSION_MS = 30 * 60 * 1000; // hands of the same game within half an hour are one line in "recent games"
 const DEALT = 3;
 
+/** Players the owner made Diamond: their IDs, with commas between them (DIAMOND_PLAYERS in the server's settings). */
+const DIAMOND_XP = D.xpFor(D.TIERS.find((t) => t.id === 'diamond').from);
+const ids = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+const diamondList = () => ids(process.env.DIAMOND_PLAYERS);
+
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 /** Whatever was saved, in the shape the code expects. */
 function shape(p) {
@@ -47,8 +52,9 @@ class Progress {
    * @param {function} [o.cheer] (message): to the whole lobby
    * @param {function} [o.lag]   how far the games' clock is behind (ms): it stops during a police raid
    */
-  constructor({ record, save, pay = () => {}, tell = () => {}, cheer = () => {}, now = Date.now, lag = () => 0, rng = Math.random }) {
+  constructor({ record, save, pay = () => {}, tell = () => {}, cheer = () => {}, now = Date.now, lag = () => 0, rng = Math.random, diamonds = diamondList() }) {
     Object.assign(this, { record, save, pay, tell, cheer, now, lag, rng });
+    this.diamonds = new Set(diamonds);
     this.queue = [];
     this.boost = 1; // happy hour: 2
   }
@@ -59,8 +65,16 @@ class Progress {
     if (!rec) return null;
     const p = shape(rec.progress);
     if (rec.progress !== p) rec.progress = p;
+    if (this.diamonds.has(id)) this.makeDiamond(id, p);
     this.deal(id, p);
     return p;
+  }
+
+  /** At least level 40, and saved. */
+  makeDiamond(id, p = this.of(id)) {
+    if (!p || p.xp >= DIAMOND_XP) return;
+    p.xp = DIAMOND_XP;
+    this.keep(id, p);
   }
 
   keep(id, p) { this.save(id, { progress: p }); }

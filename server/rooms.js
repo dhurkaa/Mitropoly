@@ -18,6 +18,7 @@ const B = require('./game/board');
 const BOARDS = require('./game/boards');
 const PD = require('./game/progressData');
 const { Progress, SPIN_MS } = require('./progress');
+const { Creator } = require('./creator');
 const { ClubLife } = require('./clubLife');
 const { Raid } = require('./raid');
 const { Fame } = require('./fame');
@@ -65,6 +66,8 @@ const OFFER_TTL_MS = 20000;
 const GIFT_RANGE = 2.6; // metres (a little more than the 2 m in the prompt: positions lag)
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_REBUY_WAITS = [5, 15, 30];
+const REFILL = 10000;             // Maka the game's creator gets each time they ask
+const REFILL_MAX = 1000000000;    // (the database keeps whole numbers up to about two billion)
 const inZone = (z, t) => Boolean(t && t.x >= z.minX && t.x <= z.maxX && t.z >= z.minZ && t.z <= z.maxZ);
 
 /**
@@ -207,8 +210,10 @@ class Room {
   /**
    * @param {object} store    PlayerStore: saved poker bankrolls (store.js)
    * @param {function} [seatedElsewhere]  (id, code) -> 'poker' | 'Okey for Maka' if that lobby has them at a money table
+   * @param {Creator} [creator]  the creator password (creator.js), one for all lobbies
    */
-  constructor(code, io, settings, store, seatedElsewhere = () => false) {
+  constructor(code, io, settings, store, seatedElsewhere = () => false, creator = new Creator()) {
+    this.creator = creator;
     this.code = code;
     this.io = io;
     this.store = store;
@@ -550,9 +555,48 @@ class Room {
 
   /** Time left before this player may rebuy (ms), and how long the wait after the next rebuy will be. */
   rebuyInfo(rec) {
+    if (this.isCreator(rec.id)) return { rebuyIn: 0, nextRebuyWait: 0 };
     const now = this.now();
     const streak = now - (rec.lastRebuyAt || 0) >= DAY_MS ? 0 : rec.rebuyStep || 0;
     return { rebuyIn: Math.max(0, (rec.rebuyReadyAt || 0) - now), nextRebuyWait: rebuyWaitMs(streak + 1, this.settings.rebuyWaits) };
+  }
+
+  // ---------- the game's creator ----------
+  /** Someone who gave the creator password (creator.js). record(): never somebody who only borrowed the ID. */
+  isCreator(id) { return this.creator.knows(this.record(id)); }
+  /** The creator password, typed in Settings: this player is the creator from now on, in every lobby. */
+  async unlockCreator(id, password) {
+    await this.needRecord(id);
+    await this.creator.check(password);
+    const p = this.progress.of(id);
+    if (!p) throw new Error('Not in this lobby'); // (they left in the meantime)
+    p.creator = this.creator.mark(id);
+    this.progress.keep(id, p);
+    this.progress.makeDiamond(id);
+    this.creatorChanged(id);
+  }
+  /** Off again on this device. The level stays. */
+  lockCreator(id) {
+    const p = this.progress.of(id);
+    if (!p || !p.creator) return;
+    delete p.creator;
+    this.progress.keep(id, p);
+    this.creatorChanged(id);
+  }
+  creatorChanged(id) {
+    this.sendWallet(id);
+    this.broadcastRoom(); // the level on their name
+    if (this.poker.seatOf(id) >= 0) this.broadcastPoker(); // the wait for a rebuy
+  }
+  /** More Maka, as often as they like. Returns what they have now. */
+  refill(id) {
+    if (!this.isCreator(id)) throw new Error('Only the creator of the game can do that');
+    const block = this.spendBlock(id);
+    if (block) throw new Error(block);
+    if (this.walletOf(id) + REFILL > REFILL_MAX) throw new Error('Your wallet is full');
+    this.adjustWallet(id, REFILL);
+    if (this.poker.seatOf(id) >= 0) { this.poker.wake(); this.broadcastPoker(); }
+    return this.walletOf(id);
   }
 
   // ---------- wallet (the saved poker bankroll, in Maka) ----------
@@ -608,7 +652,7 @@ class Room {
     if (!p || !p.connected) return;
     const rec = this.record(id);
     this.io.to(p.socketId).emit('wallet', rec ? {
-      maka: this.walletOf(id), cigarettes: rec.cigarettes, packs: rec.packs, ...this.rebuyInfo(rec),
+      maka: this.walletOf(id), cigarettes: rec.cigarettes, packs: rec.packs, ...this.rebuyInfo(rec), ...(this.isCreator(id) ? { refill: REFILL } : {}), creator: this.creator.on, // (is there a password to type?)
       locked: this.progress.locked(id) ? this.progress.locked(id).until - this.now() : 0,
     } : { maka: null, cigarettes: 0, packs: 0, error: p.walletError || null });
   }
@@ -787,7 +831,7 @@ class Room {
       // The cooldown belongs to the player (saved with their bankroll), not to the table or lobby.
       rec = this.record(id);
       const now = this.now();
-      if (rec && (rec.rebuyReadyAt || 0) > now) return { ok: false, error: `You can rebuy in ${fmtWait(rec.rebuyReadyAt - now)}` };
+      if (rec && !this.isCreator(id) && (rec.rebuyReadyAt || 0) > now) return { ok: false, error: `You can rebuy in ${fmtWait(rec.rebuyReadyAt - now)}` };
     }
     const res = this.poker.act(id, type, data);
     if (res.ok && type === 'rebuy') {
@@ -1371,6 +1415,7 @@ class RoomManager {
     this.io = io;
     this.store = store;
     this.rooms = new Map();
+    this.creator = new Creator(); // one for all lobbies: it counts the wrong passwords
     // The same records, for the menu: no lobby around them.
     this.progress = new Progress({ record: (id) => store.peek(id), save: (id, patch) => store.update(id, patch) });
     setInterval(() => this.tick(), 1000).unref();
@@ -1389,7 +1434,7 @@ class RoomManager {
     const room = new Room(this.newCode(), this.io, settings, this.store, (id, code) => {
       const other = this.rooms.get(code);
       return other ? other.moneyAt(id) : false;
-    });
+    }, this.creator);
     this.rooms.set(room.code, room);
     return room;
   }

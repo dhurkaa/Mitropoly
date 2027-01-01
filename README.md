@@ -66,6 +66,18 @@ That's all: `npm install` generates the Prisma client, and the server creates th
 
 When the server is stopped or redeployed in the middle of a hand, everyone at the poker table keeps their chips, including what they had in the pot. Bets in an unfinished Okey Plus round and darts entry fees go back to the players.
 
+### The creator of the game, and Diamond members (optional)
+
+**You, the creator:** choose a password (at least 8 characters, hard to guess, not one you use anywhere else) and add it as `CREATOR_PASSWORD` under **Environment**. Then join a lobby, open **⚙️ Settings**, type it under **👑 Creator of the game** and press **Unlock**: once on every phone or computer you play on. You are then a Diamond member (the VIP Lounge is open to you), you never wait for a poker rebuy, and the menu (**Esc**, or ☰ on a phone) has **👑 Refill**: 10,000 Maka each time, as often as you like, except in the middle of a hand or while your Maka is confiscated. Your friends see the password box, but not your button. After ten wrong passwords the server only takes one a minute. **Switch off on this device** is in the same place; changing the password on the server switches it off everywhere (your level stays). Each device still has its own wallet. Maka is play money and can't be bought.
+
+**Somebody else:** add `DIAMOND_PLAYERS` under **Environment** with their player ID (several: put commas between them). They are level 40 from the next time they join, with the VIP Lounge open to them. The level is saved, so it stays when you remove the setting. To find your own ID, open the game in the browser you play in, press F12, and type this in the **Console**:
+
+```
+JSON.parse(localStorage.getItem('mitropoly.session')).clientId
+```
+
+Share only this ID, never the `secret` saved next to it: that is the key to your wallet.
+
 ### Voice chat behind strict networks (optional)
 
 Voice connects peer-to-peer using Google's STUN servers, which works for most home networks. If one friend can never hear the others (some mobile hotspots and university or corporate networks), add a TURN server through environment variables on Render:

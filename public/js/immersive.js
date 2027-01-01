@@ -135,6 +135,7 @@ export class Immersive {
         ${table === 'poker' ? item('lines', '🎙️ My voice lines') + item('board', '📋 Poker scoreboard') + item('tip', '🎩 Tip the dealer') : ''}
         ${CLUB.includes(table) ? item('rules', `📜 ${TABLES[table].name}: rules`) : ''}
         ${item('profile', '🏅 Profile &amp; locker')}
+        ${a.wallet && a.wallet.refill ? item('refill', `👑 Refill ${fmt(a.wallet.refill)} Maka`) : ''}
         ${table ? '' : item('character', '🎨 Edit character')}
         ${item('settings', '⚙️ Settings')}
         ${item('help', '❔ Controls &amp; rules')}

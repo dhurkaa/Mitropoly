@@ -59,6 +59,7 @@ kbd { background: rgba(255,255,255,.1); border: 1px solid var(--line); border-bo
 .field input:not([type=checkbox]):not([type=color]), .field select, #chat-input {
   background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; outline: none;
 }
+.creator-row { flex-direction: row; align-items: stretch; margin: 8px 0 4px; } .creator-row input { flex: 1; min-width: 0; }
 .field input:focus, .field select:focus, #chat-input:focus { border-color: var(--gold); }
 .swatches { display: flex; gap: 8px; }
 .swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }

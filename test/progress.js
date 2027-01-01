@@ -36,6 +36,23 @@ const deal = (pr, id, k, ids) => { const p = pr.of(id); p[k].list = ids.map((c) 
   assert.deepStrictEqual([1, 9, 10, 20, 30, 39, 40, 50].map((l) => D.tierOf(l).id), ['bronze', 'bronze', 'silver', 'gold', 'platinum', 'platinum', 'diamond', 'diamond']);
 }
 
+// ---- the owner can make somebody Diamond: only them, and never downwards ----
+{
+  const recs = { boss: { progress: { xp: 90 } }, bo: {}, top: { progress: { xp: 50000 } } };
+  const make = (o) => new Progress({ record: (id) => recs[id] || null, save: (id, p) => Object.assign(recs[id], p), ...o });
+  const pr = make({ diamonds: ['boss', 'top', 'stranger'] });
+  assert.strictEqual(pr.card('boss').level, 40); assert.strictEqual(D.tierOf(pr.card('boss').level).id, 'diamond');
+  assert.strictEqual(recs.boss.progress.xp, D.xpFor(40), 'and it is saved');
+  assert.strictEqual(pr.card('bo').level, 1, 'nobody else');
+  assert.strictEqual(pr.of('top').xp, 50000, 'whoever has more keeps it');
+  assert.strictEqual(pr.card('stranger').level, 1, 'no record (or a wrong key): nothing');
+  pr.gain('boss', pr.of('boss'), 100, 'test', 0, false); assert.strictEqual(pr.of('boss').xp, D.xpFor(40) + 100, 'they go on from there');
+  const was = process.env.DIAMOND_PLAYERS;
+  process.env.DIAMOND_PLAYERS = ' a1 ,b2,, '; assert.deepStrictEqual([...make({}).diamonds], ['a1', 'b2']);
+  delete process.env.DIAMOND_PLAYERS; assert.strictEqual(make({}).diamonds.size, 0, 'off unless it is set');
+  if (was !== undefined) process.env.DIAMOND_PLAYERS = was;
+}
+
 // ---- days and weeks in Kosovo: an hour ahead of UTC in winter, two in summer ----
 assert.strictEqual(dayKey(utc('2027-01-04T22:59:00')), '2027-01-04');
 assert.strictEqual(dayKey(utc('2027-01-04T23:00:00')), '2027-01-05');

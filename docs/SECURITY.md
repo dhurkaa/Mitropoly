@@ -27,6 +27,7 @@ the secret is the only credential. All client input is untrusted.
 - **A raid never moves Maka:** confiscated means `spendBlock` refuses until the time is up.
 - **`profile`** checks the player's key, like joining does.
 - **Wall of Fame:** JPEG data only, 200 KB, 18 pictures a lobby in memory, one every 8 seconds; the list carries no pictures, they are asked for one at a time.
+- **Creator password** (`server/creator.js`): compared on the server as an scrypt hash in constant time; ten wrong ones for the whole server together, then one a minute. A player who gave it gets a mark in their saved progress (an HMAC of their ID), so it is useless on another record and after the password changes; it is never sent to a browser. It only works through `record()`, so knowing the creator's ID is not enough.
 - **Weather:** the server asks api.open-meteo.com every 15 minutes while somebody is in a lobby. Only Mitrovica's coordinates are sent. `WEATHER=off` stops it.
 
 ## Open (from the server audit, 2026-12-08; verify before fixing — H2–L4 were traced by a sub-audit, not re-verified line by line)

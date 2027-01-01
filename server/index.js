@@ -493,6 +493,21 @@ io.on('connection', (socket) => {
     room.bringGuest(player.id, String((payload || {}).id));
   }));
 
+  /** { password } switches the creator's extras on for this player, { off: true } switches them off. */
+  socket.on('creator', safe(async (payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'profile');
+    if ((payload || {}).off) room.lockCreator(player.id);
+    else await room.unlockCreator(player.id, (payload || {}).password);
+  }));
+
+  /** The creator of the game fills up their wallet. */
+  socket.on('refill', safe(() => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'profile');
+    return { maka: room.refill(player.id) };
+  }));
+
   /** The host's own secret locations for the Spy table. */
   socket.on('spyLocations', safe((payload = {}) => {
     const { room, player } = ctx(socket);
