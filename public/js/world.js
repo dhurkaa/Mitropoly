@@ -168,6 +168,7 @@ export class World {
     this.darts = new DartsArea(this.scene);
     this.smoke = new Smoke(this.scene);
     this.club = new ClubWorld(this); // Blackjack, Spy, Werewolf, Liar's Table
+    this.setupPoker();
     this.colliders = [...this.room.colliders, ...this.venue.colliders, this.monopoly.collider(), this.poker.collider(), this.okey.collider(), ...this.club.colliders(), ...this.darts.colliders];
     this.tables = { monopoly: this.monopoly, poker: this.poker, okey: this.okey, ...this.club.tables };
     this.room.rugs.push({ x: TABLES.okey.x, z: TABLES.okey.z, hw: 2.1, hd: 2.1 });
@@ -277,6 +278,8 @@ export class World {
     [[this.monopoly, 3.9], [this.poker, 3], [this.okey, 2.3]].forEach(([tb, r]) => { tb.root.userData.reach = r; });
     this.bartender.group.userData.reach = 0.8;
     this.club.addTo(this.byArea);
+    this.poker.dealer.group.userData.reach = 1;
+    this.byArea.main.push(this.poker.dealer.group);
     this.trays.forEach((t) => { const p = t.mesh.position; (this.byArea[zoneAt(p.x, p.z)] = this.byArea[zoneAt(p.x, p.z)] || []).push(t.mesh); });
     audio.setHearing(hearing); // walls muffle what's on the other side
 
@@ -316,7 +319,7 @@ export class World {
     liteLights(this.scene, [...air.lamps, this.okey.lights[0][0], fire, this.shadowLights.find((l) => l.isDirectionalLight && l !== air.moon)].filter(Boolean));
     liteMaterials(this.scene);
     liteAvatar(this.bartender);
-    Object.values(this.club.tables).forEach((t) => { if (t.dealer) liteAvatar(t.dealer.avatar); });
+    [this.poker, ...Object.values(this.club.tables)].forEach((t) => { if (t.dealer) liteAvatar(t.dealer.avatar); });
     this.room.hemiBoost = 2.3;
     const T = TABLES;
     const warm = (x, z, r, a, color = '#ffb566') => ({ x, z, r, a, color });
@@ -1767,45 +1770,48 @@ export class World {
     return end;
   }
 
-  syncPoker(state, fresh) {
-    this.poker.sync(state, this.localId, fresh);
+  /** The poker table plays the dealer's steps on the server's clock; this is what the rest of the room makes of them. */
+  setupPoker() {
+    const P = this.poker;
+    P.person = (k) => { const s = P.state && P.state.seats[k]; const e = s && this.players.get(s.id); return e && e.table === 'poker' ? e.avatar : null; };
+    P.onSound = (snd, pos, o) => { if (this.venue.visible.has('main')) sfx.play(snd, { ref: 1.3, ...o, at: pos }); };
+    P.onSay = (text, ev) => {
+      if (!this.nearPoker()) return;
+      this.club.onCaption('poker', text, ev);
+      if (this.onAnnounce) this.onAnnounce(text);
+    };
+    P.onEvent = (ev) => this.pokerEvent(ev);
+  }
+
+  /** What the screens show of the poker table: never ahead of the cards on it. */
+  onPokerView(state) {
     this.tagMoney.poker = new Map(state.seats.filter(Boolean).map((s) => [s.id, s.chips]));
     this.applyTagMoney();
-    const center = { x: this.poker.center.x, y: TABLE_Y, z: this.poker.center.z };
-    const seatOf = (id) => state.seats.find((s) => s && s.id === id);
-    fresh.forEach((ev) => {
-      if (ev.t === 'deal') {
-        // Two rounds of cards, one at a time around the table.
-        const n = ev.seats.length;
-        for (let r = 0; r < 2; r++) ev.seats.forEach((seat, i) => sfx.play('deal', { at: this.pokerSpot(seat, 0.3), delay: (r * n + i) * 0.08, ref: 1.2 }));
-      }
-      if (ev.t === 'board') {
-        const count = ev.street === 'flop' ? 3 : 1;
-        for (let i = 0; i < count; i++) sfx.play('deal', { at: center, delay: i * 0.12, ref: 1.2 });
-      }
-      if (ev.t === 'chips') sfx.play('chips', { at: this.pokerSpot(ev.seat), count: Math.round(Math.log2(Math.max(4, ev.amount)) - 1), ref: 1.2 });
+  }
+
+  pokerEvent(ev) {
+      const state = this.poker.state;
+      const seatOf = (id) => state.seats.find((s) => s && s.id === id);
       if (ev.t === 'act') {
-        if (ev.action === 'Check') sfx.play('knock', { at: this.pokerSpot(ev.seat, 0.15), ref: 1.2 });
-        if (ev.action === 'Fold') sfx.play('deal', { at: this.pokerSpot(ev.seat, 0.3), ref: 1.2 });
         const s = state.seats[ev.seat];
         if (s) {
           const n = s.name;
           const text = { Check: `${n} checks`, Call: `${n} calls`, Raise: `${n} raises to ${ev.bet}`, Bet: `${n} bets ${ev.bet}`, 'All-in': `${n} is all in!`, Fold: `${n} folds` }[ev.action];
-          this.speakLine(s.id, LINE_OF[ev.action], text, ev.action === 'All-in' ? pickLine(LINES.allIn) : null);
+          const how = this.speakLine(s.id, LINE_OF[ev.action], text, ev.action === 'All-in' ? pickLine(LINES.allIn) : null);
+          // Their own recording speaks for them: then the dealer only nods.
+          if (how !== 'clip' && this.nearPoker()) { this.poker.dealer.talk(text); this.club.onCaption('poker', text, {}); }
           const amount = ['Raise', 'Bet', 'Call', 'All-in'].includes(ev.action) && ev.bet ? ` ${ev.bet}` : '';
           if (this.onActBubble) this.onActBubble(s.id, `${ev.action}${amount}`, ev.action === 'Fold' ? 'fold' : '');
         }
       }
       if (ev.t === 'win') {
-        sfx.play('chips', { at: center, count: 10, delay: 0.2, ref: 1.4 });
         ev.winners.forEach((w, i) => {
           const s = seatOf(w.id);
-          if (s) setTimeout(() => this.speakLine(w.id, 'win', i === 0 ? `${s.name} wins ${w.amount}` : null, pickLine(LINES.winPot)), 400 + i * 900);
-          if (this.onActBubble) setTimeout(() => this.onActBubble(w.id, `🏆 ${w.hand ? `${w.hand} · ` : ''}+${w.amount}`, 'win'), 500 + i * 300);
+          if (s) setTimeout(() => this.speakLine(w.id, 'win', null, pickLine(LINES.winPot)), 300 + i * 900); // the dealer has said who won
+          if (this.onActBubble) setTimeout(() => this.onActBubble(w.id, `🏆 ${w.hand ? `${w.hand} · ` : ''}+${w.amount}`, 'win'), 100 + i * 300);
           this.playEmote(w.id, ev.showdown ? 'cheer' : 'clap');
         });
       }
-    });
   }
 
   /** Table-room mood picked by the host: 'classic' | 'night' | 'casino'. */

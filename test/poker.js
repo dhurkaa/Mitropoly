@@ -118,3 +118,74 @@ console.log(`OK: poker evaluator + ${hands} simulated hands (${showdowns} showdo
   assert.notStrictEqual(view.seats[g.seatOf('X')].hole[0], '??');
 }
 console.log('OK: side pots, heads-up order, BB option, hidden cards.');
+
+// ---- the live dealer ----
+{
+  const play = (pace, skipShuffle = false) => {
+    let t = 1000;
+    let seed = 77;
+    const g = new PokerGame({ smallBlind: 5, bigBlind: 10, now: () => t, rng: () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; } });
+    g.configure({ speed: pace, skipShuffle });
+    ['A', 'B', 'C'].forEach((id, i) => g.sit(id, id, [0, 3, 6][i], 1000));
+    t += 4000;
+    const t0 = t;
+    g.tick();
+    return { g, t0, at: () => t, set: (x) => { t = x; } };
+  };
+  const { g, t0, set } = play(1);
+  const names = () => g.events.map((e) => e.t);
+  assert.deepStrictEqual(names(), ['shuffle', 'blind', 'blind', 'deal', 'turn']);
+  const deal = g.events[3];
+  const sb = (g.dealer + 3) % 9 > 7 ? 0 : g.dealer === 0 ? 3 : g.dealer === 3 ? 6 : 0;
+  assert.deepStrictEqual(deal.seats, [sb, (sb + 3) % 9, g.dealer], 'dealt from the left of the button');
+  // Steps follow each other without gaps, and the clock starts after the last one.
+  g.events.reduce((end, e) => { assert(e.at >= end, `${e.t} waits for the step before it`); return e.at + e.dur; }, t0);
+  assert(deal.at + deal.dur - t0 > 3000 && deal.at + deal.dur - t0 < 5500, 'shuffle, blinds and deal take a few seconds');
+  assert.strictEqual(g.hand.deadline, deal.at + deal.dur + 30000, 'thirty seconds from when the cards have landed');
+  assert(g.snapshot('A').readyIn > 3000);
+  // Nobody runs out of time while the dealer is still at it.
+  set(deal.at + deal.dur + 29000); g.tick();
+  assert.strictEqual(g.hand.toAct >= 0 && g.hand.players[g.hand.toAct].acted, false);
+  // No card that isn't on the table yet is in an event.
+  const button = g.dealer;
+  const cur = () => g.seats[g.hand.players[g.hand.toAct].seat].id;
+  let guard = 0;
+  while (g.phase === 'playing' && guard++ < 30) {
+    assert(!g.events.some((e) => e.cards), 'no hole cards before the showdown');
+    const p = g.current();
+    g.act(cur(), g.hand.currentBet > p.bet ? 'call' : 'check');
+  }
+  const n = names();
+  assert.strictEqual(n.filter((x) => x === 'burn').length, 3);
+  n.forEach((x, i) => { if (x === 'board') assert.strictEqual(n[i - 1], 'burn', 'a card is burned first'); });
+  assert.strictEqual(n.filter((x) => x === 'show').length, 3, 'all three hands are shown');
+  assert.strictEqual(n.filter((x) => x === 'collect').length, 1, 'bets are swept in once: nobody bet after the flop');
+  const pots = g.events.filter((e) => e.t === 'pot');
+  assert.strictEqual(pots.reduce((s, e) => s + e.to.reduce((a, w) => a + w.amount, 0), 0), 30, 'the pot that is pushed is what was bet');
+  const last = g.events[g.events.length - 1];
+  assert(g.nextHandAt > last.at + last.dur, 'the next hand waits for the dealer');
+  set(g.nextHandAt); g.tick();
+  assert.notStrictEqual(g.dealer, button, 'the button moves on');
+  // Fast is half the time; skipping the shuffle saves more.
+  const len = (x) => { const e = x.g.events[3]; return e.at + e.dur - x.t0; };
+  assert(Math.abs(len(play(0.5)) * 2 - len(play(1))) < 10);
+  assert(len(play(1, true)) < len(play(1)) - 1000);
+}
+{
+  // Three stacks: two side pots, the last one a bet nobody could match.
+  let t = 0;
+  const g = new PokerGame({ smallBlind: 5, bigBlind: 10, now: () => t, rng: () => 0.42 });
+  g.configure({ speed: 1 });
+  [100, 300, 700].forEach((c, i) => g.sit('ABC'[i], 'ABC'[i], i, c));
+  t = 9000; g.tick();
+  let guard = 0;
+  while (g.phase === 'playing' && guard++ < 10) g.act(g.current().id, 'allin');
+  const collect = g.events.filter((e) => e.t === 'collect').pop();
+  assert.deepStrictEqual(collect.pots, [300, 400, 400], 'main pot, side pot, and the rest');
+  const pots = g.events.filter((e) => e.t === 'pot');
+  assert.deepStrictEqual(pots.map((e) => e.amount), [300, 400, 400]);
+  assert(pots[2].back && /takes 400 back/.test(pots[2].say), pots[2].say);
+  pots.forEach((e) => assert.strictEqual(e.to.reduce((a, w) => a + w.amount, 0), e.amount));
+  assert.strictEqual(g.totalChips(), 1100);
+}
+console.log('OK: the dealer: order, burns, timing, side pots, the button, no early cards.');

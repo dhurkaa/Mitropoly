@@ -210,3 +210,76 @@ export async function map(D, open) {
   ok(await until(D, `Boolean(__app.world.nearSeat && __app.world.nearSeat.table === 'liars')`, 30000, "Liar's Corner").catch(() => false), "“Go there” walks to Liar's Corner, up to a free chair", await P('JSON.stringify([__app.world.me.x, __app.world.me.z])'));
   ok(await P('clearInterval(__zt), __most < 8'), `never the whole club is drawn (at most ${await P('__most')} of 8 areas)`);
 }
+
+/** One hand at the poker table with its dealer, then an all-in with side pots. */
+export async function poker(D) {
+  const { P, ok } = D;
+  const T = '__app.world.poker';
+  const pokerUntil = async (expr, ms, what) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await P(expr)) return; await sleep(100); } throw new Error(`timed out waiting for ${what}: ${await P(`JSON.stringify([${T}.view.phase, ${T}.state.hand && ${T}.state.hand.street, ${T}.queue.map((e) => e.t)])`)}`); };
+  await must(D, 'houseRules', { dealerSpeed: 'normal' });
+  await P(`(async () => { (window.__b || []).forEach((s) => s.close()); window.__b = []; window.__err = []; window.__plan = 'call';
+    const looks = ${JSON.stringify(LOOKS)}, names = ${JSON.stringify(NAMES)};
+    for (let i = 0; i < 3; i++) {
+      const s = io({ forceNew: true, transports: ['websocket'] });
+      s.id_ = 'pbot' + i + Math.random().toString(36).slice(2) + 'xxxxxxxxxx';
+      let done = '';
+      s.on('poker', (st) => {
+        s.st = st;
+        const h = st.hand, me = h && st.seats.find((x) => x && x.id === s.id_);
+        if (!me || h.toActSeat !== me.seat) return;
+        const key = [st.handNo, h.street, h.pot, h.currentBet].join(); if (done === key) return; done = key;
+        setTimeout(() => { const call = h.currentBet > me.bet; s.emit('poker', { type: window.__plan === 'allin' ? 'allin' : call ? 'call' : 'check', data: {} }, (r) => { if (!r.ok) __err.push(r.error); }); }, st.readyIn + 150);
+      });
+      await new Promise((r) => s.on('connect', r));
+      const r = await new Promise((r) => s.emit('join', { code: __app.code, clientId: s.id_, secret: s.id_ + 's', name: names[i], avatar: looks[i] }, r));
+      if (!r.ok) throw new Error(r.error);
+      __b.push(s);
+    }
+    window.__seen = []; const t = ${T}; const on = t.onEvent; t.onEvent = (ev) => { __seen.push({ t: ev.t, late: Math.round(t.serverNow() - ev.at), dur: ev.dur, say: ev.say }); on(ev); }; })()`);
+  await must(D, 'sit', { table: 'poker', seat: 0 });
+  await P(`Promise.all(__b.map((s, i) => new Promise((r, no) => s.emit('sit', { table: 'poker', seat: [2, 4, 6][i] }, (x) => (x.ok ? r() : no(new Error(x.error)))))))`);
+  await pokerUntil(`__seen.some((e) => e.t === 'shuffle') && ${T}.state.seats.filter(Boolean).length === 4`, 15000, 'the first hand');
+  await sleep(700);
+  ok(await P(`Boolean(${T}.riffle) && !document.querySelector('#poker-bar [data-p="fold"]')`), 'the dealer shuffles; nobody can act yet');
+  await D.shot('poker-shuffle');
+  await pokerUntil(`${T}.state.hand && ${T}.ready()`, 15000, 'the cards to land');
+  ok(await P(`[...${T}.cards.keys()].filter((k) => k[0] === 'h').length`) === 8, 'two rounds of cards lie in front of the four players');
+  const order = await P(`__seen.map((e) => e.t).join()`);
+  ok(/shuffle,blind,blind,deal,turn/.test(order), 'shuffle, both blinds, then the deal', order);
+  await D.shot('poker-dealt');
+  await pokerUntil(`document.querySelector('#poker-bar [data-p="call"], #poker-bar [data-p="check"]')`, 45000, 'your turn');
+  const left = await P(`${T}.view.hand.remaining - (performance.now() - ${T}.viewAt)`);
+  ok(left > 26000 && left <= 30000, `your 30 seconds start when the dealer is done (${Math.round(left / 100) / 10} s left)`);
+  await D.screen('poker: your turn', ['#poker-bar [data-p="fold"]']);
+  // Everybody calls or checks down to the showdown.
+  let flop = false;
+  for (let i = 0; i < 700 && !(await P(`${T}.view.phase === 'showdown'`)); i++) {
+    await P(`(() => { const b = document.querySelector('#poker-bar [data-p="call"], #poker-bar [data-p="check"]'); if (b && ${T}.ready()) b.click(); })()`);
+    if (!flop && (await P(`${T}.view.hand && ${T}.view.hand.board.length === 3`))) { flop = true; await D.shot('poker-flop'); }
+    if (i % 5 === 0 && (await P(`__seen.some((e) => e.t === 'show') && !window.__shot`))) { await P('window.__shot = true'); await D.shot('poker-show'); }
+    await sleep(100);
+  }
+  const seen = await P('JSON.stringify(__seen)').then(JSON.parse);
+  const names = seen.map((e) => e.t);
+  ok(names.filter((t) => t === 'burn').length === 3 && names.join().includes('burn,board'), 'a card is burned before the flop, the turn and the river');
+  ok(names.filter((t) => t === 'show').length === 4 && names.includes('pot') && names.indexOf('pot') > names.lastIndexOf('show'), 'all hands are shown one by one, then the pot is pushed');
+  ok(seen.filter((e) => e.say).every((e) => e.say.length > 4), 'the dealer says what they have', seen.filter((e) => e.say).map((e) => e.say).join(' / '));
+  ok(seen.every((e) => e.late < 1500), 'every step was played at its moment', JSON.stringify(seen.filter((e) => e.late >= 1500)));
+  await D.shot('poker-won');
+  // A tip for the dealer.
+  const maka = await P(`${T}.view.seats[0].chips`);
+  await must(D, 'tip', { amount: 10 });
+  await pokerUntil(`${T}.state.seats[0].chips <= ${maka} - 10 || ${T}.state.handNo > 1`, 5000, 'the tip');
+  ok(true, 'you can tip the dealer');
+  // All in: with different stacks there are side pots.
+  await P(`window.__plan = 'allin'; window.__seen.length = 0`);
+  for (let i = 0; i < 600 && !(await P(`__seen.some((e) => e.t === 'win')`)); i++) {
+    await P(`(() => { const s = ${T}.state, h = s.hand; if (h && ${T}.ready() && h.toActSeat === 0) __app.socket.emit('poker', { type: 'allin', data: {} }, () => {}); })()`);
+    if (await P(`__seen.some((e) => e.t === 'collect') && !window.__shot2`)) { await sleep(900); await P('window.__shot2 = true'); await D.shot('poker-sidepots'); }
+    await sleep(100);
+  }
+  ok(await P(`__seen.filter((e) => e.t === 'board').length`) === 3, 'after an all-in the dealer runs the board out');
+  const chips = await P(`${T}.state.seats.reduce((n, s) => n + (s ? s.chips : 0), 0)`);
+  ok(chips === 4000 - 10, `no Maka lost: ${chips} on the table after the tip`);
+  ok((await P('JSON.stringify(__err)')) === '[]', 'the friends could do everything they tried', await P('JSON.stringify(__err)'));
+}

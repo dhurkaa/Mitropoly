@@ -198,7 +198,7 @@ try {
 
   // ---- Bo sits, a hand is dealt
   ok((await B(emitP('sit', { table: 'poker', seat: (aSeat + 4) % 8 }))).ok, 'Bo sits at the poker table');
-  await until(A, `__app.poker.state && __app.poker.state.phase === 'playing'`, 9000, 'hand dealt');
+  await until(A, `__app.poker.state && __app.poker.state.phase === 'playing'`, 20000, 'hand dealt');
   const hole = await A(`__app.poker.mySeat().hole`);
   ok(Array.isArray(hole) && hole.length === 2 && hole[0] !== '??', `Ana is dealt ${hole.join(' ')}`);
   ok(await A(`document.querySelectorAll('#poker-bar .p-cards.peekable .flip').length === 2 && !document.querySelector('#poker-bar .p-cards').classList.contains('peek')`), 'her cards are face down in the panel ("Hold SPACE to peek")');
@@ -208,14 +208,14 @@ try {
   await key(A, 'Space', 'down');
   await until(B, `__app.world.avatarOf('${aId}').peekW > 0.8`, SHOTS ? 20000 : 12000, 'peek animation').catch(() => {});
   if (SHOTS) await sleep(3000);
-  console.log('    peek weights:', await A(`JSON.stringify({ avatar: __app.world.mine().avatar.peekW.toFixed(2), cards: __app.world.poker.peekW[${aSeat}].toFixed(2), peeking: __app.peeking })`), '| on Bo:', await B(`JSON.stringify({ avatar: __app.world.avatarOf('${aId}').peekW.toFixed(2), cards: __app.world.poker.peekW[${aSeat}].toFixed(2) })`));
+  console.log('    peek weights:', await A(`JSON.stringify({ avatar: __app.world.mine().avatar.peekW.toFixed(2), cards: (__app.world.poker.peeks.get(${aSeat}) || 0).toFixed(2), peeking: __app.peeking })`), '| on Bo:', await B(`JSON.stringify({ avatar: __app.world.avatarOf('${aId}').peekW.toFixed(2), cards: (__app.world.poker.peeks.get(${aSeat}) || 0).toFixed(2) })`));
   ok(await A(`document.querySelector('#poker-bar .p-cards').classList.contains('peek')`), 'holding Space flips the cards up in the panel');
   ok((await A(`document.querySelector('#poker-bar .peek-hint').innerText`)).length > 0, `and shows the hand name ("${await A(`document.querySelector('#poker-bar .peek-hint').innerText`)}")`);
-  await until(A, `__app.world.mine().avatar.peekW > 0.8 && __app.world.poker.peekW[${aSeat}] > 0.8`, 12000, 'peek on Ana').catch(() => {});
-  ok(await A(`__app.world.mine().avatar.peekW > 0.8 && __app.world.poker.peekW[${aSeat}] > 0.8`), 'her character leans in and the 3D cards lift');
+  await until(A, `__app.world.mine().avatar.peekW > 0.8 && (__app.world.poker.peeks.get(${aSeat}) || 0) > 0.8`, 12000, 'peek on Ana').catch(() => {});
+  ok(await A(`__app.world.mine().avatar.peekW > 0.8 && (__app.world.poker.peeks.get(${aSeat}) || 0) > 0.8`), 'her character leans in and the 3D cards lift');
   ok(await A(`__app.world.me.y === 0 && __app.world.mySeat() !== null`), 'Space did not make her jump or stand');
   ok(await B(`__app.world.avatarOf('${aId}').peeking && __app.world.avatarOf('${aId}').peekW > 0.5`), 'Bo sees her peeking (hands cupped over the cards)');
-  ok(await B(`__app.world.poker.peekOn[${aSeat}] && __app.world.poker.peekW[${aSeat}] > 0.5`), 'Bo sees the corners of her cards lift');
+  ok(await B(`__app.world.poker.peekOn.has(${aSeat}) && (__app.world.poker.peeks.get(${aSeat}) || 0) > 0.5`), 'Bo sees the corners of her cards lift');
   ok(await B(`[0, 1].every((r) => __app.world.poker.cards.get('h${aSeat}_' + r).userData.code === '??')`), 'Bo only ever has the card backs');
   if (SHOTS) { await B('__app.world.me.pitch = -0.22'); await sleep(2500); }
   await shot(B, 'peek-bo');
@@ -258,7 +258,7 @@ try {
   await until(B, `__app.world.lastLine && __app.world.lastLine.id === '${aId}' && __app.world.lastLine.line === 'raise'`, 5000, 'Bo hears the raise line');
   ok(true, 'Enter submits the raise, and Bo hears her recorded line from her character');
   ok(await B(`__app.world.avatarOf('${aId}').isTalking()`), 'her mouth moves while it plays');
-  await sleep(300);
+  await until(A, `__app.world.poker.ready()`, 5000, 'the dealer').catch(() => {});
   ok(await A(`__app.poker.state.log.some((l) => /^Ana (raises to|bets) ${amount} /.test(l.text))`), `the server took the raise to ${amount}`, await A(`JSON.stringify(__app.poker.state.log.slice(-5).map((l) => l.text))`));
 
   // Bo never received her hole cards (before the showdown, where cards are shown to everyone).
@@ -274,7 +274,7 @@ try {
     for (const P of [A, B]) await P(`(() => { const s = __app.poker.state; const me = __app.poker.mySeat(); if (s.phase === 'playing' && s.hand.toActSeat === me.seat) __app.socket.emit('poker', { type: s.hand.currentBet > me.bet ? 'call' : 'check' }); })()`);
     await sleep(400);
   }
-  await until(B, `__app.poker.state.phase !== 'playing'`, 8000, 'hand over');
+  await until(B, `__app.poker.state.phase !== 'playing'`, 20000, 'hand over');
   await sleep(600);
   const boardA = await A('JSON.stringify(__app.room.scoreboard.rows)');
   const boardB = await B('JSON.stringify(__app.room.scoreboard.rows)');

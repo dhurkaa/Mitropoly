@@ -130,7 +130,7 @@ export class Immersive {
         ${table ? item('table', `📋 ${TABLES[table].short || TABLES[table].name} panel${body.contains('pin-table') ? ' (shown)' : ''}`) : ''}
         ${table === 'monopoly' ? item('cam', `🎥 Dice camera: ${a.world.autoCam ? 'on' : 'off'}`) : ''}
         ${table ? item('view', '🗺️ Overhead view', '', 'V') : ''}
-        ${table === 'poker' ? item('lines', '🎙️ My voice lines') + item('board', '📋 Poker scoreboard') : ''}
+        ${table === 'poker' ? item('lines', '🎙️ My voice lines') + item('board', '📋 Poker scoreboard') + item('tip', '🎩 Tip the dealer') : ''}
         ${CLUB.includes(table) ? item('rules', `📜 ${TABLES[table].name}: rules`) : ''}
         ${table ? '' : item('character', '🎨 Edit character')}
         ${item('settings', '⚙️ Settings')}
@@ -436,7 +436,7 @@ export class Immersive {
     const w = a.world;
     const h = a.poker && a.poker.state && a.poker.state.hand;
     const near = w.nearPoker();
-    const pot = h && h.pot > 0 && near ? h.pot : 0;
+    const pot = h && h.pot > 0 && near && !w.poker.potLabels[0].sprite.visible ? h.pot : 0; // side pots have their own signs on the table
     if (!pot) { if (this.pot) { this.removeAnchor(this.pot); this.pot = null; } return; }
     if (!this.pot || !this.anchors.includes(this.pot)) {
       const at = w.poker.root.localToWorld(new THREE.Vector3(0, 0.9, 0.3));

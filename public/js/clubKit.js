@@ -108,8 +108,10 @@ export function chipsFor(amount, max = 24) {
 
 /** All chips of a table: one mesh with a colour per chip. Stacks have names and slide from place to place. */
 export class Chips {
-  constructor(parent, max = 420) {
-    const geo = Cyl(CHIP_R, CHIP_R, CHIP_H * 0.94, 16);
+  constructor(parent, max = 420, size = 1) {
+    this.r = CHIP_R * size;
+    this.h = CHIP_H * size;
+    const geo = Cyl(this.r, this.r, this.h * 0.94, 16);
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.75, envMapIntensity: 0.15 });
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.setColorAt(0, new THREE.Color('#fff'));
@@ -156,7 +158,7 @@ export class Chips {
         const k = i % s.columns;
         // Real stacks are never quite straight.
         const wob = ((i * 7919) % 13 - 6) * 0.00022;
-        m.makeRotationY(i * 1.7).setPosition(s.pos.x + (k - (s.columns - 1) / 2) * CHIP_R * 2.15 + wob, s.pos.y + CHIP_H * (Math.floor(i / s.columns) + 0.5), s.pos.z - wob);
+        m.makeRotationY(i * 1.7).setPosition(s.pos.x + (k - (s.columns - 1) / 2) * this.r * 2.15 + wob, s.pos.y + this.h * (Math.floor(i / s.columns) + 0.5), s.pos.z - wob);
         this.mesh.setMatrixAt(n, m);
         this.mesh.setColorAt(n, c.set(col));
         n += 1;
@@ -333,6 +335,7 @@ export class ClubTable {
   update(now, dt) {
     this.pump();
     const q = this.tmpQ || (this.tmpQ = new THREE.Quaternion());
+    const landed = []; // called afterwards: what they start must not get lost
     this.tweens = this.tweens.filter((tw) => {
       if (now < tw.t0) return true;
       const t = Math.min(1, (now - tw.t0) / tw.dur);
@@ -340,9 +343,10 @@ export class ClubTable {
       tw.obj.position.y += Math.sin(t * Math.PI) * tw.arc;
       if (tw.rotTo) tw.obj.quaternion.slerpQuaternions(tw.rotFrom, tw.rotTo, ease(t));
       if (tw.spin && t < 1) tw.obj.quaternion.premultiply(q.setFromAxisAngle(UP, (1 - easeOut(t)) * tw.spin));
-      if (t >= 1 && tw.done) tw.done();
+      if (t >= 1 && tw.done) landed.push(tw.done);
       return t < 1;
     });
+    landed.forEach((f) => f());
     if (this.chips) this.chips.update(now);
     this.seats.forEach((_, k) => {
       const want = this.peekOn.has(k) ? 1 : 0;

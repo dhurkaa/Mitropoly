@@ -254,7 +254,7 @@ try {
 
   // ---------- Poker ----------
   ok((await A(emitP('sit', { table: 'poker', seat: 0 }))).ok && (await B(emitP('sit', { table: 'poker', seat: 4 }))).ok, 'both sit at poker');
-  await until(A, `__app.poker.state && __app.poker.state.hand && __app.poker.state.hand.toActSeat >= 0`, 8000, 'hand dealt');
+  await until(A, `__app.poker.state && __app.poker.state.hand && __app.poker.state.hand.toActSeat >= 0`, 20000, 'hand dealt');
   await sleep(600);
   const actId = await A(`__app.poker.state.seats[__app.poker.state.hand.toActSeat].id`);
   const [PT, PO] = actId === aId ? [A, B] : [B, A];

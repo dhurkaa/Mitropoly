@@ -4,6 +4,11 @@
  * No-limit Texas Hold'em cash table for up to 8 seats.
  * Pure state machine: the room calls act(), sit(), leave(), and tick() once a second.
  * Hole cards are only included in snapshot(viewerId) for the viewer (or everyone at showdown).
+ *
+ * A dealer performs every hand. The rules are decided at once; each event says when it happens
+ * (`at`, server time) and how long it takes (`dur`), as at the newer tables (tableGame.js), and
+ * clocks only start once the dealer's hands are still. `pace` 0 (the default here) means no dealer:
+ * everything happens at once.
  */
 
 const { newDeck, bestHand, compare } = require('./pokerEval');
@@ -18,6 +23,16 @@ const MAX_LOG = 60;
 
 class PokerError extends Error {}
 const fail = (m) => { throw new PokerError(m); };
+
+/** What the dealer's work takes, in ms at normal speed. */
+const WORK = { shuffle: 1900, quickShuffle: 450, blind: 480, card: 105, land: 350, act: 620, collect: 750, burn: 380, flop: 1200, street: 850, show: 950, pot: 1500, clear: 600 };
+const ONE = ['', '', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Jack', 'Queen', 'King', 'Ace'];
+const MANY = ONE.map((w) => (w === 'Six' ? 'Sixes' : `${w}s`));
+/** A hand as a dealer says it: "Two pair, Kings and Nines". */
+function handWords({ score: [cat, a, b], name }) {
+  return [`${ONE[a]} high`, `Pair of ${MANY[a]}`, `Two pair, ${MANY[a]} and ${MANY[b]}`, `Three ${MANY[a]}`, `Straight, ${ONE[a]} high`, `Flush, ${ONE[a]} high`, `Full house, ${MANY[a]} full of ${MANY[b]}`, `Four ${MANY[a]}`, name === 'Royal Flush' ? 'Royal flush' : `Straight flush, ${ONE[a]} high`][cat];
+}
+const list = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
 class PokerGame {
   constructor({ buyIn = 1000, smallBlind = 5, bigBlind = 10, currency = 'Maka', rng = Math.random, now = Date.now } = {}) {
@@ -38,11 +53,25 @@ class PokerGame {
     this.log = [];
     /** Called with { handNo, players: [{ id, name, put, won, chips }] } when a hand is decided. */
     this.onHandEnd = null;
+    this.pace = 0;
+    this.skipShuffle = false;
+    this.clock = 0; // the dealer is busy until then
   }
+
+  configure({ speed, skipShuffle }) { this.pace = speed; this.skipShuffle = Boolean(skipShuffle); }
+  /** When the dealer has done everything so far. */
+  ready() { return Math.max(this.now(), this.clock); }
 
   money(n) { return `${n} ${this.currency}`; }
   addLog(text) { this.log.push({ seq: ++this.seq, text }); if (this.log.length > MAX_LOG) this.log.shift(); }
-  emit(ev) { this.events.push({ seq: ++this.seq, ...ev }); if (this.events.length > MAX_EVENTS) this.events.shift(); }
+  /** Something everybody sees. ms: how long it keeps the dealer busy. */
+  emit(ev, ms = 0) {
+    const at = this.ready();
+    const dur = Math.round(ms * this.pace);
+    this.clock = at + dur;
+    this.events.push({ seq: ++this.seq, at, dur, ...ev });
+    if (this.events.length > MAX_EVENTS) this.events.shift();
+  }
   seatOf(id) { return this.seats.findIndex((s) => s && s.id === id); }
 
   // ---------- seating ----------
@@ -149,12 +178,14 @@ class PokerGame {
     this.phase = 'playing';
     // Two rounds of dealing, starting left of the dealer.
     for (let r = 0; r < 2; r++) this.hand.players.forEach((p) => p.hole.push(deck.pop()));
-    this.emit({ t: 'deal', hand: this.handNo, seats: this.hand.players.map((p) => p.seat), dealer: this.dealer });
+    this.emit({ t: 'shuffle', hand: this.handNo, dealer: this.dealer, quick: this.skipShuffle }, this.skipShuffle ? WORK.quickShuffle : WORK.shuffle);
     this.addLog(`— Hand #${this.handNo} — dealer: ${this.seats[this.dealer].name}`);
 
     this.postBlind(this.hp(sbSeat), this.sb, 'SB');
     this.postBlind(this.hp(bbSeat), this.bb, 'BB');
     this.hand.currentBet = this.bb;
+    const round = this.hand.players.map((p) => p.seat);
+    this.emit({ t: 'deal', hand: this.handNo, seats: round, dealer: this.dealer }, round.length * 2 * WORK.card + WORK.land);
     // First to act preflop: left of the big blind (heads-up: the dealer/SB).
     this.setTurn(this.indexOfSeat(this.nextSeat(bbSeat, seats)));
     this.skipIfRoundDone();
@@ -171,6 +202,7 @@ class PokerGame {
     this.putIn(p, amt);
     p.last = label;
     this.addLog(`${seat.name} posts ${label} ${this.money(amt)}.`);
+    this.emit({ t: 'blind', seat: p.seat, amount: amt, big: label === 'BB', stack: seat.chips }, WORK.blind);
   }
 
   putIn(p, amount) {
@@ -186,7 +218,7 @@ class PokerGame {
     h.toAct = idx;
     if (idx >= 0) {
       const seat = this.seats[h.players[idx].seat];
-      h.deadline = this.now() + (seat && seat.connected ? ACTION_MS : DISCONNECTED_ACTION_MS);
+      h.deadline = this.ready() + (seat && seat.connected ? ACTION_MS : DISCONNECTED_ACTION_MS);
       this.emit({ t: 'turn', seat: h.players[idx].seat });
     }
   }
@@ -244,7 +276,7 @@ class PokerGame {
           this.putIn(p, amt);
           p.last = p.allIn ? 'All-in' : 'Call';
           this.addLog(`${seat.name} ${p.allIn ? 'calls all-in' : 'calls'} ${this.money(amt)}.`);
-          this.emit({ t: 'chips', seat: p.seat, amount: amt });
+          this.emit({ t: 'chips', seat: p.seat, amount: amt, bet: p.bet, stack: seat.chips });
           break;
         }
         case 'raise':
@@ -259,7 +291,7 @@ class PokerGame {
               this.putIn(p, amt);
               p.last = 'All-in';
               this.addLog(`${seat.name} calls all-in ${this.money(amt)}.`);
-              this.emit({ t: 'chips', seat: p.seat, amount: amt });
+              this.emit({ t: 'chips', seat: p.seat, amount: amt, bet: p.bet, stack: seat.chips });
               break;
             }
             fail(`Raise must be more than ${this.money(h.currentBet)}`);
@@ -275,14 +307,14 @@ class PokerGame {
           h.players.forEach((o) => { if (o !== p && this.canAct(o)) o.acted = false; });
           p.last = p.allIn ? 'All-in' : wasBet ? 'Bet' : 'Raise';
           this.addLog(`${seat.name} ${p.allIn ? 'goes all-in to' : wasBet ? 'bets' : 'raises to'} ${this.money(to)}.`);
-          this.emit({ t: 'chips', seat: p.seat, amount: amt });
+          this.emit({ t: 'chips', seat: p.seat, amount: amt, bet: p.bet, stack: seat.chips });
           break;
         }
         default:
           fail('Unknown action');
       }
       p.acted = true;
-      this.emit({ t: 'act', seat: p.seat, action: p.last, bet: p.bet });
+      this.emit({ t: 'act', seat: p.seat, action: p.last, bet: p.bet }, WORK.act);
       this.afterAction();
       return { ok: true };
     } catch (e) {
@@ -297,7 +329,7 @@ class PokerGame {
     p.last = 'Fold';
     const seat = this.seats[p.seat];
     this.addLog(`${seat ? seat.name : 'Player'} folds.`);
-    this.emit({ t: 'act', seat: p.seat, action: 'Fold' });
+    this.emit({ t: 'act', seat: p.seat, action: 'Fold' }, WORK.act);
     this.afterAction();
   }
 
@@ -315,12 +347,14 @@ class PokerGame {
 
   nextStreet() {
     const h = this.hand;
+    this.collect();
     h.players.forEach((p) => { p.bet = 0; p.acted = false; if (!p.folded && !p.allIn) p.last = null; });
     h.currentBet = 0;
     h.minRaise = this.bb;
     const deal = (n) => { for (let i = 0; i < n; i++) h.board.push(h.deck.pop()); };
     if (h.street === 'preflop') { h.street = 'flop'; deal(3); } else if (h.street === 'flop') { h.street = 'turn'; deal(1); } else if (h.street === 'turn') { h.street = 'river'; deal(1); } else return this.showdown();
-    this.emit({ t: 'board', street: h.street, board: [...h.board] });
+    this.emit({ t: 'burn' }, WORK.burn);
+    this.emit({ t: 'board', street: h.street, board: [...h.board] }, h.street === 'flop' ? WORK.flop : WORK.street);
     this.addLog(`${h.street[0].toUpperCase() + h.street.slice(1)}: ${h.board.join(' ')}`);
 
     const actors = h.players.filter((p) => this.canAct(p));
@@ -329,17 +363,46 @@ class PokerGame {
     this.setTurn(this.nextActor(h.players.length - 1));
   }
 
+  /**
+   * What lies in the middle, split the way it will be won: [{ amount, players }] with the main pot
+   * first. `players` can win it; money from folded hands is in there too.
+   */
+  pots() {
+    const h = this.hand;
+    const live = h.players.filter((p) => !p.folded);
+    const out = [];
+    let prev = 0;
+    [...new Set(h.players.map((p) => p.total).filter((t) => t > 0))].sort((a, b) => a - b).forEach((level) => {
+      const amount = h.players.reduce((s, p) => s + Math.max(0, Math.min(p.total, level) - prev), 0);
+      prev = level;
+      let players = live.filter((p) => p.total >= level);
+      if (!players.length) players = live;
+      const last = out[out.length - 1];
+      // Pots the same people can win are one pot.
+      if (last && last.players.length === players.length && players.every((p) => last.players.includes(p))) last.amount += amount;
+      else out.push({ amount, players });
+    });
+    return out;
+  }
+
+  /** The bets go to the middle. */
+  collect() {
+    if (this.hand.players.some((p) => p.bet > 0)) this.emit({ t: 'collect', pots: this.pots().map((p) => p.amount) }, WORK.collect);
+  }
+
   winByFold(winner) {
     const h = this.hand;
+    this.collect();
     const pot = h.players.reduce((s, p) => s + p.total, 0);
     const seat = this.seats[winner.seat];
     if (seat) seat.chips += pot;
     h.toAct = -1;
     h.results = { byFold: true, winners: [{ id: winner.id, seat: winner.seat, amount: pot }] };
     this.addLog(`${seat ? seat.name : 'Player'} wins ${this.money(pot)}.`);
+    this.emit({ t: 'pot', k: 0, amount: pot, to: [{ seat: winner.seat, amount: pot }], say: `${winner.name} takes the pot` }, WORK.pot);
     this.emit({ t: 'win', winners: h.results.winners });
     this.phase = 'showdown';
-    this.nextHandAt = this.now() + NEXT_HAND_MS;
+    this.nextHandAt = this.ready() + NEXT_HAND_MS;
     this.finishHand(new Map([[winner.id, pot]]));
   }
 
@@ -361,6 +424,14 @@ class PokerGame {
     return p ? p.total : 0;
   }
 
+  /** The pots already in the middle (bets of this round still lie in front of the players). */
+  collected() {
+    const out = this.pots().map((p) => p.amount);
+    let bets = this.hand.players.reduce((s, p) => s + p.bet, 0);
+    for (let i = out.length - 1; i >= 0 && bets > 0; i--) { const n = Math.min(out[i], bets); out[i] -= n; bets -= n; }
+    return out.filter((n) => n > 0);
+  }
+
   seatChips(id) {
     const s = this.seatOf(id);
     return s >= 0 ? this.seats[s].chips : null;
@@ -374,42 +445,33 @@ class PokerGame {
     const evals = new Map(live.map((p) => [p.id, bestHand([...p.hole, ...h.board])]));
     live.forEach((p) => { h.reveal[p.id] = p.hole; });
 
-    // Side pots by contribution level.
-    const levels = [...new Set(h.players.map((p) => p.total).filter((t) => t > 0))].sort((a, b) => a - b);
     const winnings = new Map();
-    let prev = 0;
-    const pots = [];
-    levels.forEach((level) => {
-      const amount = h.players.reduce((s, p) => s + Math.max(0, Math.min(p.total, level) - prev), 0);
-      let eligible = live.filter((p) => p.total >= level);
-      if (!eligible.length) eligible = live;
-      prev = level;
-      if (amount > 0) pots.push({ amount, eligible });
-    });
-    // Merge consecutive pots with identical eligibility.
-    const merged = [];
-    pots.forEach((pt) => {
-      const last = merged[merged.length - 1];
-      const key = pt.eligible.map((p) => p.id).sort().join();
-      if (last && last.key === key) last.amount += pt.amount;
-      else merged.push({ ...pt, key });
-    });
+    const pots = this.pots();
+    // Everyone still in turns their cards up, one after the other, starting left of the button.
+    live.forEach((p) => this.emit({ t: 'show', seat: p.seat, cards: p.hole, say: `${p.name}: ${handWords(evals.get(p.id))}` }, WORK.show));
 
-    const potResults = merged.map((pot, k) => {
+    const potResults = pots.map((pot, k) => {
       let best = null;
       let winners = [];
-      pot.eligible.forEach((p) => {
+      pot.players.forEach((p) => {
         const e = evals.get(p.id);
         const c = best ? compare(e.score, best.score) : 1;
         if (c > 0) { best = e; winners = [p]; } else if (c === 0) winners.push(p);
       });
       const share = Math.floor(pot.amount / winners.length);
       let rest = pot.amount - share * winners.length;
-      winners.forEach((w) => {
+      const to = winners.map((w) => {
         const amt = share + (rest > 0 ? 1 : 0);
         if (rest > 0) rest -= 1;
         winnings.set(w.id, (winnings.get(w.id) || 0) + amt);
+        return { seat: w.seat, amount: amt };
       });
+      const label = k === 0 ? (pots.length > 1 ? 'main pot' : 'pot') : pots.length > 2 ? `side pot ${k}` : 'side pot';
+      const names = list(winners.map((w) => w.name));
+      // A bet nobody could match comes back: nothing was won.
+      const back = k > 0 && pot.players.length === 1;
+      const say = back ? `${names} takes ${pot.amount} back` : winners.length > 1 ? `${handWords(best)}. ${names} split the ${label}` : `${handWords(best)}. The ${label} goes to ${names}`;
+      this.emit({ t: 'pot', k, amount: pot.amount, to, cards: back ? [] : best.cards, back, say, clap: !back && (best.score[0] === 8 || pot.amount >= this.bb * 100) }, back ? WORK.clear : WORK.pot);
       return { name: k === 0 ? 'Main pot' : `Side pot ${k}`, amount: pot.amount, winners: winners.map((w) => w.id), hand: best.name };
     });
 
@@ -430,7 +492,7 @@ class PokerGame {
     };
     this.emit({ t: 'win', winners: winnersList, showdown: true });
     this.phase = 'showdown';
-    this.nextHandAt = this.now() + SHOWDOWN_MS;
+    this.nextHandAt = this.ready() + (this.pace ? NEXT_HAND_MS : SHOWDOWN_MS);
     this.finishHand(winnings);
   }
 
@@ -472,6 +534,8 @@ class PokerGame {
     const showdown = this.phase === 'showdown' && h && !h.results?.byFold;
     return {
       phase: this.phase,
+      now,
+      readyIn: Math.max(0, this.clock - now),
       handNo: this.handNo,
       blinds: [this.sb, this.bb],
       buyIn: this.buyIn,
@@ -494,6 +558,7 @@ class PokerGame {
         street: h.street,
         board: h.board,
         pot: h.players.reduce((s, p) => s + p.total, 0),
+        pots: this.phase === 'playing' ? this.collected() : [],
         currentBet: h.currentBet,
         minRaise: h.minRaise,
         toActSeat: h.toAct >= 0 ? h.players[h.toAct].seat : -1,

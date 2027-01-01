@@ -21,7 +21,7 @@ Features:
 - A cigarette machine by the bar. Your Maka (the saved poker bankroll) buys packs; smoke, offer one to a friend, or light theirs. Anyone can hide it all in Settings.
 - Plays on phones and tablets too, in the same lobbies as computers: see [Phones and tablets](#phones-and-tablets).
 - **A map** (**M**): see where everybody is and press **Go** to walk to an area or a table by yourself. A small map can stay on the screen. Walls and doors muffle voices and music.
-- **A live Blackjack dealer** who deals, talks and takes tips, and chalkboards that keep the evening's scores.
+- **Live dealers** at the poker and Blackjack tables who deal, talk and take tips, and chalkboards that keep the evening's scores.
 
 ## Run it locally
 
@@ -196,6 +196,8 @@ If you switch to another app, your seat is kept for 3 minutes.
 ## Poker: bankroll, peeking, scoreboard, voice lines
 
 **Your bankroll.** Your chips are saved under the player ID your browser keeps, together with a hash of its private key (the key itself is never stored). They're saved when a hand ends, when you stand up and when you disconnect. Sit at any poker table later, in any lobby, and you get your saved balance back instead of a fresh buy-in. New players start with the lobby's buy-in. If you lose connection mid-hand, what you already bet stays in the pot and the rest is saved. The poker panel shows your bankroll, your biggest pot, hands won and your all-time result. You can only sit at one poker table at a time.
+
+**The dealer.** A live dealer stands at the far side of the table and plays every hand with their own hands: shuffle, blinds, two rounds of cards, sweeping the bets into the pot (with a labelled stack for every side pot), a burned card before the flop, turn and river, pulling in folded hands, turning the cards up at the showdown and pushing each pot to its winner. They announce every action, with captions; your own recorded voice line plays instead when you have one. Everyone sees the same step at the same moment, and your 30 seconds only start once the dealer is done. Tip them 5, 10 or 25 Maka (**Esc** menu, **☰** or the poker panel), or switch on the automatic tip after big wins. The host sets the speed (Relaxed, Normal, Fast), the clothes and whether shuffles are skipped.
 
 **Your cards in the corner.** While you're dealt in, your two hole cards sit in the bottom-left corner of the screen in every view (seat, overhead **V**, looking around), slid in with the deal and fanned like cards in a hand. They're face down ("Hold SPACE" under them for your first few hands). When you fold they slide away; at a showdown where your hand is shown they turn up on their own. **⚙️ Settings → Poker → Always show my cards face up** skips the holding.
 
@@ -417,7 +419,7 @@ test/
   diff.mjs          Phone state patches rebuild the exact state (20,000 random changes)
   blackjack.js / social.js / club.js   Rules of the newer tables, and how they behave in a lobby
   venue.mjs         The floor plan: every area can be reached, nothing blocks a door, sound through walls
-  browser-club.mjs  Blackjack, Spy, Werewolf, Liar's Table and the map, played in Chrome (clubPlay.mjs has the
+  browser-club.mjs  Poker and Blackjack with their dealers, Spy, Werewolf, Liar's Table and the map, played in Chrome (clubPlay.mjs has the
                     play-throughs, shared with the phone tests)
   mobile.mjs        The whole game by touch on an emulated phone and iPad, with a desktop player in the lobby;
                     checks every screen for covered, tiny or cut-off controls

@@ -74,9 +74,7 @@ const app = {
   voice: null,
   room: null,
   monoSeq: 0,
-  pokerSeq: 0,
   gotMonopoly: false,
-  gotPoker: false,
   images: new Map(),
   pending: {},
   volumes: loadVolumes(),
@@ -342,7 +340,7 @@ function enterRoom(res) {
   app.hud.onModal = (open) => { app.world.inputBlocked = open; if (open) app.world.unlock(); };
   app.poker = new PokerHud({
     me: app.session.clientId, currency: 'Maka', emit, toast, // poker chips are the Maka wallet, whatever the board says
-    onPeek: (on) => setPeek(on), onVoiceLines: () => openVoicePanel(), onScoreboard: () => openScoreboard(),
+    onPeek: (on) => setPeek(on), onVoiceLines: () => openVoicePanel(), onScoreboard: () => openScoreboard(), onTip: () => openTip(),
   });
   setupClub();
   app.world.lines = app.lines;
@@ -470,6 +468,7 @@ function openMenu() {
       ${table ? item('stand', '🚶', 'Stand up') : ''}
       ${table === 'poker' ? item('panel-poker', '♠', 'Poker table') : table === 'okey' ? item('panel-okey', '🀄', 'Okey table') : table === 'monopoly' && app.hud.game ? item('panel-monopoly', '🎲', 'Monopoly players') : ''}
       ${TABLES[table] && CLUB.includes(table) ? item('panel-club', TABLES[table].icon, `${TABLES[table].name}: scores`) : ''}
+      ${table === 'poker' ? item('tip', '🎩', 'Tip the dealer') : ''}
       ${item('map', '🧭', 'Map & go to…')}
       ${table ? item('view', '🗺️', app.world.tableView ? 'Seat view' : 'View from above') : ''}
       ${item('panel-lobby', '👥', 'Players & tables')}
@@ -487,7 +486,7 @@ function openMenu() {
       const url = `${location.origin}/?room=${app.code}`;
       try { if (navigator.share) await navigator.share({ title: 'MAK PUB', text: `Join my game night, code ${app.code}`, url }); else { await navigator.clipboard.writeText(url); toast('📋 Invite link copied'); } } catch { /* closed the share sheet */ }
     },
-    stand: () => stand(), view: () => toggleView(), light: () => smokeKey(), character: () => openCharacterEditor(), map: () => showMap(),
+    stand: () => stand(), view: () => toggleView(), light: () => smokeKey(), character: () => openCharacterEditor(), map: () => showMap(), tip: () => openTip(),
     voice: () => (V.enabled ? V.disable() : toggleVoice()),
     cam: () => $('#btn-cam').click(), settings: () => openSettings(), help: () => app.hud.showHelp(), leave: () => $('#btn-leave').click(),
   };
@@ -530,6 +529,10 @@ function onRoom(room) {
   if (room.settings) app.world.setTheme(room.settings.theme);
   app.lines.sync(room.code, room.players);
   if (room.trays) app.world.setTrays(room.trays);
+  // The server books a hand at once: the scores wait until the dealer has turned the cards.
+  const P = app.world && app.world.poker;
+  if (room.scoreboard && P && P.view && P.view !== P.state) { app.laterBoard = room.scoreboard; room.scoreboard = app.shownBoard || room.scoreboard; } else app.laterBoard = null;
+  app.shownBoard = room.scoreboard;
   if (room.scoreboard) {
     app.world.setScoreboard(`POKER NIGHT \u2013 ${room.settings.lobbyName}`, room.scoreboard.rows);
     if (app.float && app.float.kind === 'board') renderScoreboard();
@@ -596,14 +599,49 @@ function flushHud() {
 
 function onPoker(state) {
   if (!app.world) { app.pending.poker = state; return; }
-  // The first snapshot carries the table's recent history: don't replay it (sounds, voice lines).
-  const fresh = app.gotPoker ? state.events.filter((e) => e.seq > app.pokerSeq) : [];
-  app.gotPoker = true;
-  if (state.events.length) app.pokerSeq = Math.max(app.pokerSeq, state.events[state.events.length - 1].seq);
-  app.world.syncPoker(state, fresh);
-  app.poker.setState(state, fresh, (html) => app.hud.addFeed(html, 'log', 'poker'));
-  if (app.peeking && myTable() === 'poker' && !app.poker.peekable()) setPeek(false);
+  app.world.poker.sync(state, app.session.clientId); // plays the dealer's steps, then shows the state (setupPoker)
 }
+
+/** The poker screen follows the table: it shows a state once the dealer has played everything that led to it. */
+function setupPokerTable() {
+  const P = app.world.poker;
+  let played = [];
+  const event = P.onEvent;
+  P.onEvent = (ev) => { played.push(ev); event(ev); };
+  P.onView = (v) => {
+    const fresh = played;
+    played = [];
+    app.world.onPokerView(v);
+    app.poker.setState(v, fresh, (html) => app.hud.addFeed(html, 'log', 'poker'), v === P.view ? P.viewAt : performance.now());
+    if (app.peeking && myTable() === 'poker' && !app.poker.peekable()) setPeek(false);
+    else if (app.peekHeld && !app.peeking && myTable() === 'poker' && app.poker.peekable()) setPeek(true); // Space was already down when the cards came
+    autoTipPoker(v);
+    if (app.laterBoard && v === P.state) {
+      app.room.scoreboard = app.shownBoard = app.laterBoard;
+      app.laterBoard = null;
+      app.world.setScoreboard(`POKER NIGHT \u2013 ${app.room.settings.lobbyName}`, app.room.scoreboard.rows);
+    }
+  };
+}
+
+/** "Tip automatically on big wins": once a hand, 5, 10 or 25 Maka. */
+function autoTipPoker(v) {
+  const won = v.phase === 'showdown' && v.hand && v.hand.results && v.hand.results.winners.find((w) => w.id === app.session.clientId);
+  if (!won || !autoTip() || myTable() !== 'poker' || app.tippedHand === v.handNo) return;
+  app.tippedHand = v.handNo;
+  const me = v.seats.find((s) => s && s.id === app.session.clientId);
+  const net = won.amount - (me ? me.total : 0);
+  if (net < v.blinds[1] * 20) return;
+  tipDealer(net >= v.blinds[1] * 100 ? 25 : net >= v.blinds[1] * 50 ? 10 : 5);
+}
+function openTip() {
+  const f = openFloat('tip', `<div class="fp-head"><h3>🎩 Tip the dealer</h3><button class="x" data-close title="Close" aria-label="Close">✕</button></div>
+    <div class="cb-row">${[5, 10, 25].map((n) => `<button class="btn" data-tip="${n}">${n} Maka</button>`).join('')}</div>
+    <label class="check-row"><input type="checkbox" id="tip-auto" ${autoTip() ? 'checked' : ''}> Tip automatically on big wins</label>`);
+  f.el.querySelectorAll('[data-tip]').forEach((b) => { b.onclick = () => { closeFloat(); tipDealer(Number(b.dataset.tip)); }; });
+  $('#tip-auto', f.el).onchange = (e) => setAutoTip(e.target.checked);
+}
+const tipDealer = (amount) => emit('tip', { amount }, (r) => { if (!r.ok) toast(`⚠️ ${esc(r.error)}`, 'err'); });
 
 // ======================= PEEKING =======================
 /** Hold Space (or press the cards) to look at your hole cards. Only "peeking on/off" goes to the server. */
@@ -992,8 +1030,9 @@ function setupClub() {
   app.clubHud = new ClubHud({
     app, me: app.session.clientId, toast, rules: (t) => openClubRules(t),
     act: (table, type, data) => emit('club', { table, type, data }, (r) => { if (!r.ok) toast(`⚠️ ${esc(r.error)}`, 'err'); }),
-    tip: (amount) => emit('tip', { amount }, (r) => { if (!r.ok) toast(`⚠️ ${esc(r.error)}`, 'err'); }),
+    tip: tipDealer,
   });
+  setupPokerTable();
   app.standUp = () => stand();
   app.openPlaces = showPlaces;
   setupMiniMap(app);
@@ -1110,6 +1149,7 @@ function menuAction(m) {
     case 'voice': toggleVoice(); break;
     case 'cam': $('#btn-cam').click(); break;
     case 'map': showMap(); break;
+    case 'tip': openTip(); break;
     case 'rules': openClubRules(myTable()); break;
     case 'view': toggleView(); break;
     case 'lines': openVoicePanel(); break;

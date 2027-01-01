@@ -247,6 +247,7 @@ class Room {
   applyClubSettings() {
     const s = this.settings;
     this.club.blackjack.configure({ min: s.bjMin, max: s.bjMax, surrender: s.bjSurrender, speed: s.dealerSpeed, skipShuffle: s.skipShuffle });
+    this.poker.configure({ speed: SPEEDS[s.dealerSpeed], skipShuffle: s.skipShuffle });
     this.club.spy.configure({ minutes: s.spyMinutes });
     this.club.werewolf.configure({ wolves: s.wolves, minutes: s.wolfMinutes, human: s.humanNarrator });
     this.club.liars.buyIn = s.liarsFee;

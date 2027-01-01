@@ -382,7 +382,7 @@ await T.run(async () => {
     await T.join(B, code);
     const aId = await id(A);
     await A.emit('sit', { table: 'poker', seat: 0 }); await B.emit('sit', { table: 'poker', seat: 4 });
-    const mine = `(() => { const s = __app.poker.state, h = s && s.hand, me = s && s.seats.find((x) => x && x.id === '${aId}'); return Boolean(h && me && s.phase === 'playing' && h.toActSeat === me.seat); })()`;
+    const mine = `Boolean(__app.poker.isMyTurn())`;
     const p = (a) => `.p-strip [data-p=${a}]`;
     const bo = `(() => { const s = __app.poker.state, h = s && s.hand, me = s && s.seats.find((x) => x && x.id === __app.session.clientId); return Boolean(h && me && s.phase === 'playing' && h.toActSeat === me.seat); })()`;
     /** Bo checks or calls until it's Ana's turn. */

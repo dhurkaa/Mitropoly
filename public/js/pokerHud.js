@@ -63,13 +63,14 @@ export const setCornerFaceUp = (on) => localStorage.setItem(CORNER_UP_KEY, on ? 
  * the seat list with your saved bankroll, and the results banner.
  */
 export class PokerHud {
-  constructor({ me, currency, emit, toast, onPeek, onVoiceLines, onScoreboard }) {
+  constructor({ me, currency, emit, toast, onPeek, onVoiceLines, onScoreboard, onTip }) {
     this.me = me;
     this.currency = currency;
     this.emit = emit;
     this.toast = toast;
     this.onPeek = onPeek || (() => {});
     this.onVoiceLines = onVoiceLines || (() => {});
+    this.onTip = onTip || (() => {});
     this.onScoreboard = onScoreboard || (() => {});
     this.state = null;
     this.active = false;
@@ -150,14 +151,17 @@ export class PokerHud {
     sfx.play('click');
     // Immersive HUD: the bet strip slides away as soon as you act.
     if (isImmersive() && type !== 'rebuy') this.el.bar.classList.add('idle');
-    this.emit('poker', { type, data }, (res) => { if (!res.ok) this.toast(`⚠️ ${esc(res.error)}`, 'err'); });
+    if (type !== 'rebuy') { this.acted = true; this.render(); } // until the table has shown it
+    this.emit('poker', { type, data }, (res) => { if (!res.ok) { this.acted = false; this.render(); this.toast(`⚠️ ${esc(res.error)}`, 'err'); } });
   }
 
-  setState(state, fresh, feed) {
+  /** at: when the server sent it (its clocks count from there). */
+  setState(state, fresh, feed, at = performance.now()) {
     const prevTurn = this.state && this.state.hand ? this.state.hand.toActSeat : -1;
     const prevHand = this.state ? this.state.handNo : -1;
+    this.acted = false;
     this.state = state;
-    this.received = performance.now();
+    this.received = at;
     // Rebuy cooldown: the server says how long is left; count down locally.
     if (state.me && Number.isFinite(state.me.rebuyIn)) this.rebuyAt = this.received + state.me.rebuyIn;
     state.log.filter((l) => l.seq > this.lastLogSeq).forEach((l) => feed(`♠ ${esc(l.text)}`));
@@ -259,12 +263,14 @@ export class PokerHud {
       <div class="p-btns">
         <button class="btn tiny" data-p="lines">🎙️ My voice lines</button>
         <button class="btn tiny" data-p="board">📋 Scoreboard</button>
+        ${me ? '<button class="btn tiny" data-p="tip">🎩 Tip the dealer</button>' : ''}
       </div>
       <button class="btn tiny ghost" data-p="stand">🚶 Stand up</button>`;
     this.el.panel.querySelectorAll('[data-p]').forEach((b) => {
       b.onclick = () => {
         if (b.dataset.p === 'stand') this.emit('stand', null, (r) => !r.ok && this.toast(`⚠️ ${esc(r.error)}`, 'err'));
         if (b.dataset.p === 'lines') this.onVoiceLines();
+        if (b.dataset.p === 'tip') this.onTip();
         if (b.dataset.p === 'board') this.onScoreboard();
       };
     });
@@ -276,7 +282,7 @@ export class PokerHud {
     const focused = document.activeElement && document.activeElement.id === 'p-bet' ? document.activeElement : null;
     const sel = focused ? [focused.selectionStart, focused.selectionEnd] : null;
 
-    const myTurn = h && h.toActSeat === me.seat;
+    const myTurn = h && h.toActSeat === me.seat && !this.acted;
     let status = '';
     let controls = '';
     const hole = me.hole && me.hole.length ? me.hole : [];
@@ -335,7 +341,7 @@ export class PokerHud {
           <div class="bet-err" aria-live="polite"></div>
         </div>` : ''}`;
     } else {
-      const cur = s.seats[h.toActSeat];
+      const cur = this.acted ? null : s.seats[h.toActSeat];
       status = cur ? `Waiting for <b>${esc(cur.name)}</b>…` : '';
     }
 
@@ -464,7 +470,7 @@ export class PokerHud {
     const h = this.state && this.state.hand;
     if (!h || h.toActSeat < 0 || this.state.phase !== 'playing') return null;
     const me = this.mySeat();
-    return { mine: Boolean(me && h.toActSeat === me.seat), left: Math.max(0, h.remaining - (performance.now() - this.received)) };
+    return { mine: Boolean(me && h.toActSeat === me.seat && !this.acted), left: Math.max(0, h.remaining - (performance.now() - this.received)) };
   }
 
   /** True while you have a decision to make (C and F are check/call and fold then). */

@@ -1,25 +1,20 @@
 import * as THREE from 'three';
 import { Cyl, Ball, TurnedSmooth, Rounded, Cushion } from './geo.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TX from './textures.js';
 import { enhance, surface } from './materials.js';
+import { ClubTable, Chips, Label, TOP, CARD, cardQuat, makeCard, setFace } from './clubKit.js';
+import { Dealer } from './dealer.js';
 
-const TOP = 0.78;
 const A = 2.05; // half length (x)
 const B = 1.22; // half width (z)
+const CUT = 1.04; // the dealer's side is straight, this far from the middle (towards −z)
 const CARD_W = 0.15;
 const CARD_H = 0.21;
-const CHIP_COLORS = [[500, '#6a1b9a'], [100, '#212121'], [25, '#2e7d32'], [5, '#c62828'], [1, '#eeeeee']];
-const easeOut = (t) => 1 - (1 - t) ** 3;
-const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
-
+const SEATS = 8;
 const PEEK_ANGLE = 1.05; // how far the inner edge of a card lifts when peeking (radians)
 const UP = new THREE.Vector3(0, 1, 0);
 
-/**
- * Matte, glare-free material for cards and chips: no shine, no environment reflections, and the
- * lit colour is capped just under the bloom threshold so lamps never make them glow.
- */
+/** Matte material for the button: lamps never make it glow. */
 function matte(params) {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0, envMapIntensity: 0, ...params });
   m.onBeforeCompile = (sh) => {
@@ -30,54 +25,65 @@ function matte(params) {
   return m;
 }
 
-const texCache = new Map();
-const cardTex = (code) => { if (!texCache.has(code)) texCache.set(code, TX.cardTexture(code)); return texCache.get(code); };
+/**
+ * Where the players sit: evenly around the oval, leaving out the dealer's place in the middle of
+ * the far side (angle −90°). Seat 0 is opposite the dealer; seat numbers go round the same way
+ * the cards do.
+ */
+const DEALER_GAP = 2.1; // metres along the chairs
+const ANGLES = (() => {
+  const at = (a) => [Math.cos(a) * (A + 0.85), Math.sin(a) * (B + 0.85)];
+  const N = 1440;
+  const along = [0];
+  for (let i = 1; i <= N; i++) { const [x0, z0] = at(-Math.PI / 2 + ((i - 1) / N) * Math.PI * 2), [x1, z1] = at(-Math.PI / 2 + (i / N) * Math.PI * 2); along.push(along[i - 1] + Math.hypot(x1 - x0, z1 - z0)); }
+  const step = (along[N] - DEALER_GAP) / (SEATS - 1 + 0.25); // a little closer to the dealer's sides than to each other
+  const first = (along[N] - step * (SEATS - 1)) / 2;
+  return Array.from({ length: SEATS }, (_, k) => {
+    const want = first + ((k + SEATS / 2) % SEATS) * step;
+    const i = along.findIndex((d) => d >= want);
+    return -Math.PI / 2 + (i / N) * Math.PI * 2;
+  });
+})();
 
 /** Point on the table ellipse for seat k at a fraction of the radius. */
 function ellipsePoint(k, scale, offset = 0) {
-  const a = Math.PI / 2 + (k * Math.PI) / 4;
+  const a = ANGLES[k];
   return { x: Math.cos(a) * (A * scale + offset), z: Math.sin(a) * (B * scale + offset), angle: a };
 }
+/** The oval, straight on the dealer's side. */
+const oval = (a, b, cut) => { const s = new THREE.Shape(); const c = Math.asin(cut / b); s.absellipse(0, 0, a, b, Math.PI - c, Math.PI * 2 + c, false, 0); s.closePath(); return s; };
+const potAt = (k) => new THREE.Vector3(k ? 0.5 * (k % 2 ? 1 : -1) * Math.ceil(k / 2) : 0, TOP + 0.001, 0.25);
 
-export class PokerTable {
+/**
+ * The Hold'em table. Its dealer plays every hand live, step by step as the server says
+ * (poker.js, ClubTable): shuffle, blinds, deal, sweep the bets, burn and turn, pull in folded
+ * hands, turn the cards up and push the pots.
+ */
+export class PokerTable extends ClubTable {
   constructor(scene, center) {
-    this.center = new THREE.Vector3(center.x, 0, center.z);
-    this.root = new THREE.Group();
-    this.root.position.copy(this.center);
-    scene.add(this.root);
-    this.tweens = [];
-    this.state = null;
+    super(scene, 'poker', center, { reach: 3 });
+    this.cards = new Map(); // h3_0: seat 3's first card; b2: the third board card
     this.handNo = -1;
-    this.boardCount = 0;
-    this.cards = new Map(); // key -> mesh
-    this.stackKeys = [];
-    this.peekOn = Array(8).fill(false);
-    this.peekW = Array(8).fill(0);
-    this.seats = Array.from({ length: 8 }, (_, k) => {
+    this.seats = Array.from({ length: SEATS }, (_, k) => {
       const p = ellipsePoint(k, 1, 0.85);
-      const yaw = Math.atan2(p.x, p.z); // face the table center
-      return { x: center.x + p.x, z: center.z + p.z, yaw };
+      return { x: center.x + p.x, z: center.z + p.z, yaw: Math.atan2(p.x, p.z) }; // facing the middle
     });
     this.build();
+    this.dealer = new Dealer(scene, { x: center.x, z: center.z - CUT - 0.36, yaw: Math.PI, face: 1 });
   }
 
   build() {
     const r = this.root;
-    // Parts that never move are merged into a few meshes (world.js → perf.mergeStatic).
-    this.statics = new THREE.Group();
-    r.add(this.statics);
     const st = this.statics;
-    // Oval shape helper
-    const oval = (a, b) => { const s = new THREE.Shape(); s.absellipse(0, 0, a, b, 0, Math.PI * 2, false, 0); return s; };
     const woodMat = new THREE.MeshStandardMaterial({ map: TX.darkWood([3, 3]), roughness: 0.35 });
-    const base = new THREE.Mesh(new THREE.ExtrudeGeometry(oval(A + 0.18, B + 0.18), { depth: 0.1, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 3, curveSegments: 64 }), woodMat);
+    const base = new THREE.Mesh(new THREE.ExtrudeGeometry(oval(A + 0.18, B + 0.18, CUT + 0.06), { depth: 0.1, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 3, curveSegments: 64 }), woodMat);
     base.rotation.x = -Math.PI / 2;
     base.position.y = TOP - 0.15;
     base.castShadow = base.receiveShadow = true;
     st.add(base);
     // Felt with printed logo
     const feltTex = TX.felt('#1d7a3a', 'MAK PUB', "TEXAS HOLD'EM");
-    const felt = new THREE.Mesh(new THREE.ShapeGeometry(oval(A - 0.05, B - 0.05), 64), new THREE.MeshStandardMaterial({ map: feltTex, roughness: 1 }));
+    const felt = new THREE.Mesh(new THREE.ShapeGeometry(oval(A - 0.05, B - 0.05, CUT), 64), new THREE.MeshStandardMaterial({ map: feltTex, roughness: 1 }));
     // ShapeGeometry UVs are in shape units; remap to 0..1
     const uv = felt.geometry.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) + A) / (2 * A), (uv.getY(i) + B) / (2 * B));
@@ -90,12 +96,14 @@ export class PokerTable {
     const railTex = TX.leather('#33200f');
     railTex.repeat.set(30, 1.9); // it's 11 m around
     const pts = [];
-    for (let i = 0; i < 96; i++) { const a = (i / 96) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * (A + 0.08), 0, Math.sin(a) * (B + 0.08))); }
-    const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 160, 0.1, 16, true), enhance(surface(new THREE.MeshPhysicalMaterial({ map: railTex, roughness: 0.4, clearcoat: 0.35, clearcoatRoughness: 0.35 })), { noise: 0.3, scale: 24 }));
+    const open = Math.asin(CUT / (B + 0.08)); // open where the dealer stands
+    for (let i = 0; i <= 96; i++) { const a = -open + (i / 96) * (Math.PI + open * 2); pts.push(new THREE.Vector3(Math.cos(a) * (A + 0.08), 0, Math.sin(a) * (B + 0.08))); }
+    const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 160, 0.1, 16), enhance(surface(new THREE.MeshPhysicalMaterial({ map: railTex, roughness: 0.4, clearcoat: 0.35, clearcoatRoughness: 0.35 })), { noise: 0.3, scale: 24 }));
     rail.position.y = TOP + 0.03;
     rail.scale.y = 0.75;
     rail.castShadow = true;
     r.add(rail);
+    [pts[0], pts[96]].forEach((p) => { const e = new THREE.Mesh(Ball(0.1, 18, 12), rail.material); e.position.copy(p).setY(TOP + 0.03); e.scale.y = 0.75; e.castShadow = true; st.add(e); });
     // Brass inlay line
     const inlayPts = [];
     for (let i = 0; i <= 96; i++) { const a = (i / 96) * Math.PI * 2; inlayPts.push(new THREE.Vector3(Math.cos(a) * (A - 0.32), 0, Math.sin(a) * (B - 0.3))); }
@@ -144,206 +152,276 @@ export class PokerTable {
     this.turnRing.visible = false;
     r.add(this.turnRing);
 
-    // Deck position (dealer shoe in the middle-left)
-    this.deckPos = new THREE.Vector3(-0.85, TOP + 0.03, -0.35);
-    const shoe = new THREE.Mesh(Rounded(0.2, 0.08, 0.26, 2, 0.02), new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.3 }));
-    shoe.position.copy(this.deckPos).setY(TOP + 0.04);
-    r.add(shoe);
+    // The house's side: chip rack, deck, muck and tip box.
+    const dark = new THREE.MeshStandardMaterial({ color: '#15161b', roughness: 0.4 });
+    const put = (geo, m, x, y, z, cast = true) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = cast; o.receiveShadow = true; st.add(o); return o; };
+    this.rack = new THREE.Vector3(0, TOP, -CUT + 0.11);
+    put(Rounded(0.62, 0.035, 0.17, 2, 0.012), dark, 0, TOP + 0.012, -CUT + 0.11);
+    [['#6a1b9a', 1], ['#23262d', 2], ['#2e7d32', 3], ['#c62828', 3], ['#e8e8e8', 1]].reduce((x, [c, rows]) => {
+      const m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 });
+      for (let i = 0; i < rows; i++) { const q = put(Cyl(0.024, 0.024, 0.14, 14), m, x + i * 0.056, TOP + 0.034, -CUT + 0.11, false); q.rotation.x = Math.PI / 2; }
+      return x + rows * 0.056;
+    }, -0.252);
+    this.deckPos = new THREE.Vector3(-0.44, TOP + 0.02, -CUT + 0.24); // at his right hand
+    this.muck = new THREE.Vector3(0.46, TOP + 0.014, -CUT + 0.2);
+    [-1, 1].forEach((k) => put(Rounded(0.012, 0.07, 0.23, 2, 0.004), dark, this.muck.x + k * 0.088, TOP + 0.035, this.muck.z));
+    put(Rounded(0.17, 0.01, 0.23, 2, 0.004), dark, this.muck.x, TOP + 0.005, this.muck.z);
+    this.tipBox = new THREE.Vector3(0.74, TOP + 0.1, -CUT + 0.14);
+    put(Rounded(0.13, 0.1, 0.1, 2, 0.012), woodMat, 0.74, TOP + 0.05, -CUT + 0.14);
+    put(Rounded(0.055, 0.004, 0.012, 1, 0.001), dark, 0.74, TOP + 0.1015, -CUT + 0.14);
+    put(Rounded(0.1, 0.03, 0.004, 1, 0.001), brass, 0.74, TOP + 0.05, -CUT + 0.192);
+
+    // The deck, as two halves for the riffle, and the muck's pile.
+    const paper = new THREE.MeshStandardMaterial({ color: '#f1ece2', roughness: 0.85 });
+    const pile = (h) => { const m = new THREE.Mesh(Rounded(CARD_W, h, CARD_H, 1, 0.002), paper); m.userData.dynamic = true; m.castShadow = true; r.add(m); return m; };
+    this.halves = [-1, 1].map((k) => { const m = pile(0.018); m.userData.k = k; return m; });
+    this.used = pile(0.02);
+    this.used.visible = false;
+    this.restDeck();
 
     this.chipGroup = new THREE.Group();
     r.add(this.chipGroup);
-    this.chipMats = new Map(CHIP_COLORS.map(([v, c]) => [v, matte({ color: c, roughness: 0.75 })]));
-    this.chipGeo = Cyl(0.032, 0.032, 0.009, 18);
+    this.chips = new Chips(this.chipGroup, 640, 1.33);
+    this.potLabels = Array.from({ length: 4 }, () => new Label(this.root, 0.062));
   }
 
+  get lookDown() { return -0.4; }
+
   collider() {
-    return { minX: this.center.x - A - 0.25, maxX: this.center.x + A + 0.25, minZ: this.center.z - B - 0.25, maxZ: this.center.z + B + 0.25 };
+    return { minX: this.center.x - A - 0.25, maxX: this.center.x + A + 0.25, minZ: this.center.z - B - 0.42, maxZ: this.center.z + B + 0.25 };
   }
 
   seatSpot(k, scale, offset = 0) {
     const p = ellipsePoint(k, scale, offset);
     return new THREE.Vector3(p.x, TOP, p.z);
   }
+  beside(k, scale, side, y = TOP) { return this.seatSpot(k, scale).add(new THREE.Vector3(...rotate2(side, 0, ANGLES[k]))).setY(y); }
+  stackSpot(k) { return this.beside(k, 0.8, -0.27, TOP + 0.001); }
+  betSpot(k) { return this.seatSpot(k, 0.47).setY(TOP + 0.001); }
+  chair(k) { return new THREE.Vector3(this.seats[k].x, 0, this.seats[k].z); }
 
   // ---------------- cards ----------------
-  makeCard(code) {
-    const edge = () => matte({ color: '#eeeeee' });
-    const mats = [
-      edge(), edge(),
-      matte({ map: cardTex(code) }), // +y face
-      matte({ map: cardTex('??') }), // -y face (back)
-      edge(), edge(),
-    ];
-    const m = new THREE.Mesh(this.cardGeo || (this.cardGeo = Rounded(CARD_W, 0.003, CARD_H, 2, 0.0012)), mats);
-    m.castShadow = true;
-    m.userData.code = code;
+  fresh(key, code, pos = this.deckPos) {
+    const m = makeCard(code);
+    m.scale.set(CARD_W / CARD.w, 1, CARD_H / CARD.h);
+    m.position.copy(pos);
+    m.quaternion.copy(cardQuat(false, 0));
     this.root.add(m);
+    if (key) this.cards.set(key, m);
     return m;
   }
-
-  setFace(m, code) {
-    if (m.userData.code === code) return false;
-    m.userData.code = code;
-    m.material[2].map = cardTex(code);
-    m.material[2].needsUpdate = true;
-    return true;
+  clearCards() { this.cards.forEach((m) => m.removeFromParent()); this.cards.clear(); }
+  holeSpot(k, n) {
+    const mine = k === this.mySeat();
+    return this.beside(k, mine ? 0.62 : 0.7, n ? 0.085 : -0.085, TOP + 0.003 + n * 0.002);
   }
-
-  tween(obj, { to, rotTo, dur = 450, delay = 0, arc = 0.15 }) {
-    const now = performance.now();
-    this.tweens = this.tweens.filter((t) => t.obj !== obj);
-    this.tweens.push({ obj, from: obj.position.clone(), to, rotFrom: obj.quaternion.clone(), rotTo, t0: now + delay, dur, arc });
+  boardSpot(i) { return new THREE.Vector3(-0.44 + i * 0.22, TOP + 0.003, -0.12); }
+  /** A hole card at its place. It can be lifted from there (peeking). */
+  rest(k, n, up) { const m = this.cards.get(`h${k}_${n}`); if (m) m.userData.rest = { pos: this.holeSpot(k, n), quat: cardQuat(up, this.seats[k].yaw), seat: k, up }; return m; }
+  toMuck(m, dur, delay = 0) {
+    m.userData.rest = null;
+    this.tween(m, { to: this.muck.clone().setY(TOP + 0.05), rotTo: cardQuat(false, 0.1), dur, delay, arc: 0.03, spin: 0.8, done: () => { m.removeFromParent(); this.showUsed(this.usedN + 1); } });
   }
+  showUsed(n) { this.usedN = n; this.used.visible = n > 0; const h = Math.min(0.06, n * 0.0016); this.used.scale.y = Math.max(0.05, h / 0.02); this.used.position.set(this.muck.x, TOP + 0.011 + h / 2, this.muck.z); }
+  restDeck() { this.riffle = null; this.halves.forEach((m, i) => { m.visible = true; m.position.copy(this.deckPos).setY(TOP + 0.0095 + i * 0.018); m.rotation.set(0, 0, 0); }); }
 
-  clearCards() {
-    this.cards.forEach((m) => { this.root.remove(m); m.material.forEach((x) => x.dispose()); });
-    this.cards.clear();
-    this.tweens = this.tweens.filter((t) => t.obj.parent === this.root && t.obj.userData.chips);
-  }
-
-  /**
-   * Card orientation: faceUp = +y face up; yaw aligns with the seat. Face-down cards are turned
-   * end over end, so when the near edge is lifted for a peek the face reads the right way up.
-   */
-  cardQuat(faceUp, yaw, tilt = 0) {
-    return new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt + (faceUp ? 0 : Math.PI), yaw, 0, 'YXZ'));
-  }
-
-  sync(state, myId, fresh) {
-    this.state = state;
-    const h = state.hand;
-    // New hand: clear and deal
-    if (!h || state.handNo !== this.handNo) {
-      this.clearCards();
-      this.boardCount = 0;
-    }
-    if (h && state.handNo !== this.handNo) {
-      this.handNo = state.handNo;
-      const order = state.seats.filter((s) => s && s.inHand).map((s) => s.seat);
-      let d = 0;
-      for (let round = 0; round < 2; round++) {
-        order.forEach((k) => {
-          const m = this.makeCard('??');
-          m.position.copy(this.deckPos);
-          m.quaternion.copy(this.cardQuat(false, 0));
-          this.cards.set(`h${k}_${round}`, m);
-          d += 1;
-          m.userData.dealDelay = d * 110;
-        });
+  // ---------------- one step ----------------
+  play(ev, ms) {
+    const D = this.dealer;
+    const snd = (name, at, o = {}) => this.onSound(name, this.world(at), o);
+    const who = ev.seat !== undefined ? this.person(ev.seat) : null;
+    if (ev.say) D.talk(ev.say);
+    switch (ev.t) {
+      case 'shuffle': {
+        this.handNo = ev.hand;
+        this.sweepTable(Math.min(500, ms));
+        this.turnRing.visible = false;
+        this.moveButton(ev.dealer, 500);
+        D.watch(null);
+        D.do('shuffle', ms);
+        this.riffle = { t0: performance.now(), ms };
+        (ev.quick ? [0] : [0, 0.35, 0.65]).forEach((f) => snd('shuffle', this.deckPos, { delay: (ms * f) / 1000 }));
+        // The screens let go of the last hand.
+        if (this.state) this.onView({ ...this.state, phase: 'dealing', hand: null, seats: this.state.seats.map((s) => s && { ...s, inHand: false, hole: null, bet: 0, last: null }) });
+        break;
       }
+      case 'blind':
+        D.do('point', Math.max(450, ms), this.chair(ev.seat));
+        this.bet(ev, ms, who);
+        snd('chips', this.betSpot(ev.seat), { count: 3 });
+        break;
+      case 'deal': {
+        const n = ev.seats.length * 2;
+        const gap = Math.max(20, (ms - 300) / n);
+        for (let i = 0; i < n; i++) {
+          const k = ev.seats[i % ev.seats.length];
+          const round = Math.floor(i / ev.seats.length);
+          this.fresh(`h${k}_${round}`, '??');
+          const m = this.rest(k, round, false);
+          this.tween(m, { to: m.userData.rest.pos, rotTo: m.userData.rest.quat, dur: Math.min(380, gap * 3 + 120), delay: i * gap, arc: 0.05, spin: 1.8 });
+          snd('deal', this.seatSpot(k, 0.7), { delay: (i * gap) / 1000 });
+          if (i % 2 === 0) setTimeout(() => D.do('deal', Math.max(260, gap * 2), this.chair(k)), i * gap);
+        }
+        break;
+      }
+      case 'turn':
+        this.ring(ev.seat);
+        D.watch(this.chair(ev.seat));
+        break;
+      case 'chips':
+        this.bet(ev, 380, who);
+        snd('chips', this.betSpot(ev.seat), { count: Math.round(Math.log2(Math.max(4, ev.amount)) - 1) });
+        break;
+      case 'act': {
+        this.turnRing.visible = false;
+        D.watch(this.chair(ev.seat));
+        if (ev.action === 'Check') { snd('knock', this.seatSpot(ev.seat, 0.85)); if (who) who.play('hit', 0.8); }
+        if (ev.action === 'Fold') {
+          D.do('pull', Math.max(600, ms), this.chair(ev.seat));
+          [0, 1].forEach((n) => { const key = `h${ev.seat}_${n}`; const m = this.cards.get(key); if (m) { this.cards.delete(key); this.toMuck(m, Math.max(300, ms * 0.8), n * 50); } });
+          snd('deal', this.seatSpot(ev.seat, 0.7));
+        }
+        break;
+      }
+      case 'collect':
+        D.do('sweep', ms);
+        for (let k = 0; k < SEATS; k++) this.chips.move(`b${k}`, potAt(0), ms * 0.7, true, (k % 4) * 30);
+        setTimeout(() => this.showPots(ev.pots), ms * 0.72);
+        snd('chips', potAt(0), { count: 7, delay: ms / 3000 });
+        break;
+      case 'burn': {
+        this.turnRing.visible = false;
+        D.do('sweep', Math.max(450, ms));
+        this.toMuck(this.fresh(null, '??'), ms * 0.85);
+        snd('deal', this.deckPos);
+        break;
+      }
+      case 'board': {
+        const from = ev.board.length === 3 ? 0 : ev.board.length - 1;
+        D.do('deal', Math.max(500, ms));
+        ev.board.slice(from).forEach((code, n) => {
+          const i = from + n;
+          const m = this.fresh(`b${i}`, code);
+          // The flop lands as one pile and is spread with one sweep.
+          this.tween(m, { to: this.boardSpot(from), rotTo: cardQuat(true, 0), dur: ms * 0.5, delay: n * 40, arc: 0.14, done: i > from ? () => this.tween(m, { to: this.boardSpot(i), dur: ms * 0.35, arc: 0.004 }) : null });
+          snd('deal', this.boardSpot(i), { delay: n * 0.1 });
+        });
+        if (from === 0) setTimeout(() => D.do('sweep', ms * 0.5), ms * 0.5);
+        break;
+      }
+      case 'show':
+        D.do('point', Math.max(600, ms * 0.8), this.chair(ev.seat));
+        this.turnUp(ev.seat, ev.cards, ms * 0.5);
+        snd('deal', this.seatSpot(ev.seat, 0.7));
+        break;
+      case 'pot': {
+        D.do('push', Math.max(700, ms * 0.7), this.chair(ev.to[0].seat));
+        this.raise(ev.cards || []);
+        this.potLabels[Math.min(3, ev.k)].set('');
+        this.chips.remove(`p${ev.k}`);
+        ev.to.forEach((w, i) => {
+          this.chips.set(`w${ev.k}_${w.seat}`, w.amount, this.beside(w.seat, 0.66, -0.3, TOP + 0.001), { from: potAt(ev.k), dur: ms * 0.55, columns: 4, delay: i * 120 });
+          const p = this.person(w.seat);
+          if (p) setTimeout(() => p.play('chipsHome', 1.2), ms * 0.55);
+          setTimeout(() => this.chips.move(`w${ev.k}_${w.seat}`, this.stackSpot(w.seat), 320, true), ms * 0.72);
+        });
+        snd('chips', potAt(ev.k), { count: 10 });
+        if (ev.clap) { setTimeout(() => D.do('slowclap', 1900), ms * 0.75); snd('cheer', this.rack, { gain: 0.5 }); }
+        break;
+      }
+      default: break;
     }
-    if (!h) { this.handNo = state.handNo; this.dealerBtn.visible = false; this.turnRing.visible = false; this.syncChips(state); return; }
+  }
 
-    // Hole cards
-    const shownDown = Boolean(state.phase === 'showdown' && h.results && !h.results.byFold && (h.results.hands || []).some((x) => x.id === myId));
-    state.seats.forEach((s) => {
-      if (!s || !s.inHand) return;
-      const k = s.seat;
-      const mine = s.id === myId;
-      [0, 1].forEach((round) => {
-        const m = this.cards.get(`h${k}_${round}`);
-        if (!m) return;
-        if (s.folded) {
-          // Mucked: slide to the middle and fade away.
-          if (!m.userData.mucked) {
-            m.userData.mucked = true;
-            this.tween(m, { to: new THREE.Vector3(-0.5 + round * 0.05, TOP + 0.004, 0.1), rotTo: this.cardQuat(false, 0.3), dur: 400 });
-            setTimeout(() => { m.visible = false; }, 450);
-          }
-          return;
-        }
-        const code = s.hole && s.hole[round];
-        const visible = code && code !== '??';
-        if (visible) this.setFace(m, code);
-        const spot = this.seatSpot(k, mine ? 0.62 : 0.72).add(new THREE.Vector3(...rotate2(round ? 0.085 : -0.085, 0, ellipsePoint(k, 1).angle)));
-        spot.y = TOP + 0.003 + round * 0.002;
-        const yaw = this.seats[k].yaw;
-        // Your own cards stay face down too (hold Space to peek); everyone's turn up at showdown.
-        const faceUp = visible && (mine ? shownDown : true);
-        const targetQ = this.cardQuat(faceUp, yaw);
-        const key = `${spot.x.toFixed(3)},${faceUp}`;
-        m.userData.rest = { pos: spot.clone(), quat: targetQ.clone(), seat: k, up: faceUp };
-        if (m.userData.placed !== key) {
-          m.userData.placed = key;
-          this.tween(m, { to: spot, rotTo: targetQ, dur: 420, delay: m.userData.dealDelay || 0, arc: faceUp && m.userData.dealt ? 0.12 : 0.06 });
-          m.userData.dealDelay = 0;
-          m.userData.dealt = true;
-        }
+  /** Chips from somebody's stack to the line in front of them. */
+  bet({ seat, bet, amount, stack }, ms, who) {
+    this.chips.set(`b${seat}`, bet || amount, this.betSpot(seat), { from: this.stackSpot(seat), dur: Math.min(420, ms), columns: 2 });
+    this.chips.set(`s${seat}`, stack, this.stackSpot(seat), { columns: 4 });
+    if (who) who.play('chipsIn', 0.9);
+  }
+  ring(k) { const p = this.seatSpot(k, 0.7); this.turnRing.position.set(p.x, TOP + 0.004, p.z); this.turnRing.visible = true; }
+  moveButton(k, dur) {
+    if (k < 0) return;
+    const to = this.beside(k, 0.55, 0.32, TOP + 0.011);
+    if (!this.dealerBtn.visible) { this.dealerBtn.visible = true; dur = 0; }
+    if (to.distanceToSquared(this.dealerBtn.position) > 1e-5) this.tween(this.dealerBtn, { to, dur, arc: 0.05 });
+  }
+  /** Everything from the last hand goes away. */
+  sweepTable(dur) {
+    this.cards.forEach((m) => this.tween(m, { to: this.deckPos, rotTo: cardQuat(false, 0), dur, arc: 0.03, done: () => m.removeFromParent() }));
+    this.cards.clear();
+    this.showUsed(0);
+    for (let k = 0; k < SEATS; k++) this.chips.remove(`b${k}`);
+    this.showPots([]);
+  }
+  showPots(pots) {
+    for (let i = 0; i < SEATS; i++) { if (pots[i]) { const old = this.chips.stacks.get(`p${i}`); if (!old || old.amount !== pots[i]) this.chips.set(`p${i}`, pots[i], potAt(i), { columns: 4 }); } else this.chips.remove(`p${i}`); }
+    this.potLabels.forEach((l, i) => {
+      l.set(pots[i] && pots.length > 1 ? `${i ? (pots.length > 2 ? `Side pot ${i}` : 'Side pot') : 'Main pot'} ${pots[i]}` : '', i ? '#9fd4ff' : '#ffe08a');
+      l.sprite.position.copy(potAt(i)).add(new THREE.Vector3(0, 0.015, 0.11));
+    });
+  }
+  turnUp(k, codes, dur) {
+    codes.forEach((code, n) => {
+      if (!this.cards.has(`h${k}_${n}`)) this.fresh(`h${k}_${n}`, code, this.holeSpot(k, n));
+      const m = this.rest(k, n, true);
+      setFace(m, code);
+      this.tween(m, { to: m.userData.rest.pos, rotTo: m.userData.rest.quat, dur, delay: n * 60, arc: 0.12 });
+    });
+  }
+  /** The board cards that make the winning hand move up a little. */
+  raise(codes) { for (let i = 0; i < 5; i++) { const m = this.cards.get(`b${i}`); if (m) this.tween(m, { to: this.boardSpot(i).add(new THREE.Vector3(0, 0, codes.includes(m.userData.code) ? 0.045 : 0)), dur: 260, arc: 0 }); } }
+
+  // ---------------- as it is now ----------------
+  layout(s, instant) {
+    const h = s.hand;
+    if (instant) { this.clearCards(); this.tweens = []; this.restDeck(); this.showUsed(0); this.chips.clear(); }
+    this.handNo = s.handNo;
+    s.seats.forEach((p, k) => {
+      const keys = [0, 1].map((n) => `h${k}_${n}`);
+      if (!h || !p || !p.inHand || p.folded) { keys.forEach((key) => { const m = this.cards.get(key); if (m && !this.moving(m)) { m.removeFromParent(); this.cards.delete(key); } }); return; }
+      const shown = s.phase === 'showdown' && !h.results.byFold;
+      keys.forEach((key, n) => {
+        const code = p.hole && p.hole[n];
+        if (!this.cards.has(key)) this.fresh(key, '??', this.holeSpot(k, n));
+        const m = this.rest(k, n, shown); // your own stay face down too: hold Space to peek
+        if (code) setFace(m, code);
+        if (!this.moving(m)) { m.position.copy(m.userData.rest.pos); m.quaternion.copy(m.userData.rest.quat); }
       });
     });
-
-    // Community cards
-    h.board.forEach((code, i) => {
-      let m = this.cards.get(`b${i}`);
-      if (!m) {
-        m = this.makeCard(code);
-        m.position.copy(this.deckPos);
-        m.quaternion.copy(this.cardQuat(false, 0));
-        this.cards.set(`b${i}`, m);
-        const delay = (i - this.boardCount) * 160;
-        this.tween(m, { to: new THREE.Vector3(-0.44 + i * 0.22, TOP + 0.003, -0.12), rotTo: this.cardQuat(true, 0), dur: 520, delay: Math.max(0, delay), arc: 0.18 });
+    const board = h ? h.board : [];
+    for (let i = 0; i < 5; i++) {
+      const m = this.cards.get(`b${i}`);
+      if (!board[i]) { if (m) { m.removeFromParent(); this.cards.delete(`b${i}`); } } else {
+        const q = m || this.fresh(`b${i}`, board[i], this.boardSpot(i));
+        if (!m) q.quaternion.copy(cardQuat(true, 0));
+        else if (!this.moving(q) && s.phase === 'playing') q.position.copy(this.boardSpot(i));
       }
-    });
-    this.boardCount = h.board.length;
-
-    // Dealer button + turn ring
-    if (state.dealer >= 0) {
-      const p = this.seatSpot(state.dealer, 0.55);
-      const a = ellipsePoint(state.dealer, 1).angle;
-      const off = rotate2(0.32, 0, a);
-      this.dealerBtn.visible = true;
-      this.tween(this.dealerBtn, { to: new THREE.Vector3(p.x + off[0], TOP + 0.011, p.z + off[2]), dur: 500, arc: 0.05 });
     }
-    if (h.toActSeat >= 0) {
-      const p = this.seatSpot(h.toActSeat, 0.7);
-      this.turnRing.position.set(p.x, TOP + 0.004, p.z);
-      this.turnRing.visible = true;
-    } else this.turnRing.visible = false;
-
-    this.syncChips(state, fresh);
+    this.moveButton(h ? s.dealer : -1, 400);
+    if (!h) this.dealerBtn.visible = false;
+    if (h && h.toActSeat >= 0) { this.ring(h.toActSeat); this.dealer.watch(this.chair(h.toActSeat)); } else this.turnRing.visible = false;
+    s.seats.forEach((p, k) => {
+      const set = (key, n, at, columns) => { const old = this.chips.stacks.get(key); if (!n) this.chips.remove(key); else if (!old || (old.amount !== n && !old.dur)) this.chips.set(key, n, at, { columns }); };
+      set(`s${k}`, p ? p.chips : 0, this.stackSpot(k), 4);
+      set(`b${k}`, p ? p.bet : 0, this.betSpot(k), 2);
+    });
+    this.showPots(h && s.phase === 'playing' ? h.pots || [] : []);
   }
 
-  /** Stacks per seat (bankroll), bets in front, and the pot in the middle. */
-  syncChips(state, fresh = []) {
-    const h = state.hand;
-    const potTotal = h ? h.pot - state.seats.reduce((s, x) => s + (x ? x.bet : 0), 0) : 0;
-    const key = JSON.stringify([state.seats.map((s) => s && [s.chips, s.bet]), potTotal, h && h.results && h.results.winners.map((w) => w.seat)]);
-    if (key === this.chipKey) return;
-    this.chipKey = key;
-    // Win animation: pot flies to the winners.
-    const win = fresh.find((e) => e.t === 'win');
-    if (win && this.potMesh) {
-      const pm = this.potMesh;
-      this.potMesh = null;
-      const w = win.winners[0];
-      const target = this.seatSpot(w.seat, 0.5);
-      pm.userData.chips = true;
-      this.tween(pm, { to: target, dur: 700, delay: 600, arc: 0.3 });
-      setTimeout(() => {
-        this.chipGroup.remove(pm);
-        pm.children.forEach((m) => m.geometry && m.geometry !== this.chipGeo && m.geometry.dispose());
-      }, 1500);
-    }
-    this.chipGroup.children.filter((c) => c !== this.potMesh && !c.userData.flying).forEach((c) => { this.chipGroup.remove(c); c.children.forEach((m) => m.geometry && m.geometry !== this.chipGeo && m.geometry.dispose()); });
-    state.seats.forEach((s) => {
-      if (!s) return;
-      if (s.chips > 0) this.chipGroup.add(this.stack(s.chips, this.seatSpot(s.seat, 0.78).add(new THREE.Vector3(...rotate2(-0.25, 0, ellipsePoint(s.seat, 1).angle))), 4));
-      if (s.bet > 0) this.chipGroup.add(this.stack(s.bet, this.seatSpot(s.seat, 0.5), 2));
-    });
-    if (this.potMesh) { this.chipGroup.remove(this.potMesh); this.potMesh = null; }
-    if (potTotal > 0) {
-      this.potMesh = this.stack(potTotal, new THREE.Vector3(0, TOP, 0.3), 5);
-      this.chipGroup.add(this.potMesh);
-    }
+  /** A tip: the chip goes from the player's stack to the box, and the dealer knocks on the table. */
+  tip(seat, amount) {
+    this.chips.set(`tip${performance.now()}`, amount, this.tipBox, { from: this.stackSpot(seat), dur: 900, gone: true });
+    const who = this.person(seat);
+    if (who) who.play('chipsIn', 0.9);
+    setTimeout(() => { this.dealer.do('tap', 900); this.dealer.talk('Thank you!'); this.onSound('knock', this.world(this.tipBox), {}); this.onSay('Thank you!', { small: true }); }, 850);
   }
-
-  /** Peeking at hole cards: the inner edges of that seat's cards lift up (eased in update). */
-  setPeek(seat, on) { if (seat >= 0 && seat < 8) this.peekOn[seat] = Boolean(on); }
+  setLook(name) { this.dealer.setLook(name); }
 
   /** Where a seated player's drink stands: on the felt to their right, inside the rail. */
   drinkSpot(k) {
     const p = this.seatSpot(k, 1, -0.3);
-    const off = rotate2(-0.5, 0, ellipsePoint(k, 1).angle);
+    const off = rotate2(-0.5, 0, ANGLES[k]);
     return new THREE.Vector3(this.center.x + p.x + off[0], TOP + 0.002, this.center.z + p.z + off[2]);
   }
 
@@ -352,14 +430,13 @@ export class PokerTable {
     return this.seatSpot(k, 0.62).add(this.center).setY(TOP + 0.01);
   }
 
-  updatePeek(dt) {
-    for (let k = 0; k < 8; k++) this.peekW[k] += ((this.peekOn[k] ? 1 : 0) - this.peekW[k]) * Math.min(1, dt * 9);
-    const busy = new Set(this.tweens.map((tw) => tw.obj));
+  /** Peeking at hole cards: the inner edges of that seat's cards lift up. */
+  updatePeek() {
     this.cards.forEach((m) => {
       const rest = m.userData.rest;
-      if (!rest || m.userData.mucked || busy.has(m) || !m.visible) return;
-      const w = rest.up ? 0 : this.peekW[rest.seat];
-      if (w < 0.002) {
+      if (!rest || this.moving(m)) return;
+      const w = rest.up ? 0 : this.peeks.get(rest.seat) || 0;
+      if (w < 0.003) {
         if (m.userData.lifted) { m.position.copy(rest.pos); m.quaternion.copy(rest.quat); m.userData.lifted = false; }
         return;
       }
@@ -385,50 +462,26 @@ export class PokerTable {
     if (old) old.dispose();
   }
 
-  /** Build a stack (several columns) for an amount, by denomination. */
-  stack(amount, pos, columns) {
-    const g = new THREE.Group();
-    g.position.copy(pos);
-    let rest = amount;
-    let col = 0;
-    let placed = 0;
-    CHIP_COLORS.forEach(([v]) => {
-      let n = Math.floor(rest / v);
-      rest -= n * v;
-      n = Math.min(n, 20);
-      if (!n) return;
-      const geos = [];
-      for (let i = 0; i < n; i++) {
-        const geo = this.chipGeo.clone();
-        geo.translate(((col % columns) - (columns - 1) / 2) * 0.072 + (Math.random() - 0.5) * 0.004, 0.0046 + i * 0.0092, Math.floor(col / columns) * 0.072);
-        geos.push(geo);
-      }
-      const mesh = new THREE.Mesh(mergeGeometries(geos), this.chipMats.get(v));
-      mesh.castShadow = true;
-      g.add(mesh);
-      col += 1;
-      placed += n;
-    });
-    g.userData.placed = placed;
-    return g;
-  }
-
   update(now, dt = 1 / 60) {
-    this.tweens = this.tweens.filter((tw) => {
-      if (now < tw.t0) return true;
-      const t = Math.min(1, (now - tw.t0) / tw.dur);
-      const e = ease(t);
-      tw.obj.position.lerpVectors(tw.from, tw.to, e);
-      tw.obj.position.y += Math.sin(t * Math.PI) * tw.arc;
-      if (tw.rotTo) tw.obj.quaternion.slerpQuaternions(tw.rotFrom, tw.rotTo, easeOut(t));
-      return t < 1;
-    });
-    this.updatePeek(dt);
+    super.update(now, dt);
+    this.updatePeek();
+    if (this.riffle) {
+      const t = (now - this.riffle.t0) / 1000;
+      const beat = Math.sin(t * 7);
+      const mid = this.rack.z + 0.26;
+      this.halves.forEach((m) => {
+        const apart = Math.max(0, beat) * 0.09 + 0.004;
+        m.position.set(m.userData.k * apart, TOP + 0.014 + Math.max(0, -beat) * 0.02, mid);
+        m.rotation.set(0, m.userData.k * Math.max(0, beat) * 0.35, m.userData.k * Math.max(0, beat) * 0.22);
+      });
+      if (now > this.riffle.t0 + this.riffle.ms * 0.94) this.restDeck();
+    }
     if (this.turnRing.visible) {
       const s = 1 + Math.sin(now * 0.006) * 0.08;
       this.turnRing.scale.set(s, s, s);
       this.turnRing.material.opacity = 0.55 + Math.sin(now * 0.006) * 0.3;
     }
+    this.dealer.update(dt, now, this.queue.length > 0);
   }
 
   tableCamera(seatYaw) {

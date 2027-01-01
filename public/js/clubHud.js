@@ -137,8 +137,8 @@ export class ClubHud {
   // ---------------- words ----------------
   caption(name, text, ev = {}) {
     if (this.active ? this.active !== name : false) return;
-    const who = { blackjack: '🎩 Dealer', werewolf: '📖 Narrator', spy: '🕵️ Spy table', liars: '🔫' }[name];
-    const seat = ev.seat !== undefined && this.tables[name].state.seats[ev.seat];
+    const who = { poker: '🎩 Dealer', blackjack: '🎩 Dealer', werewolf: '📖 Narrator', spy: '🕵️ Spy table', liars: '🔫' }[name];
+    const seat = name === 'liars' && ev.seat !== undefined && this.tables[name].state.seats[ev.seat];
     const speaker = name === 'liars' && seat && ['play', 'bid', 'liar'].includes(ev.t) ? esc(seat.name) : who;
     this.el.cap.innerHTML = `<b>${speaker}</b> ${esc(text)}`;
     this.el.cap.className = ev.big || ev.t === 'liar' ? 'big' : '';

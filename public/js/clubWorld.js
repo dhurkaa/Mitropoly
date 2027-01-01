@@ -204,7 +204,7 @@ export class ClubWorld {
   }
 
   tip({ id, table, amount, total }) {
-    const tb = this.tables[table];
+    const tb = table === 'poker' ? this.world.poker : this.tables[table];
     if (!tb || !tb.tip) return;
     const k = tb.seatOfId(id);
     if (k >= 0) tb.tip(k, amount);
@@ -213,7 +213,7 @@ export class ClubWorld {
     this.chalk();
   }
 
-  setLook(name) { Object.values(this.tables).forEach((t) => { if (t.setLook) t.setLook(name); }); }
+  setLook(name) { [this.world.poker, ...Object.values(this.tables)].forEach((t) => { if (t.setLook) t.setLook(name); }); }
 
   update(now, dt) {
     const w = this.world;
