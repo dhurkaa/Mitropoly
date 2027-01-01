@@ -5,7 +5,7 @@ import { badgeHtml, challengesHtml, mountProfile, playTune } from './profileView
 import { isMobile } from './device.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const SHOWS_KEY = 'mitropoly.victoryShows';
+const SHOWS_KEY = 'makpub.victoryShows';
 /** Victory moves of other players: yours to switch off. */
 export const showsOn = () => localStorage.getItem(SHOWS_KEY) !== 'off';
 export const setShows = (on) => localStorage.setItem(SHOWS_KEY, on ? 'on' : 'off');

@@ -1,7 +1,7 @@
 {
-  "name": "MAK PUB",
-  "short_name": "MAK PUB",
-  "description": "Monopoly, Texas Hold'em, Okey and darts with your friends in a 3D pub",
+  "name": "%GAME%",
+  "short_name": "%GAME%",
+  "description": "%TYCOON%, Texas Hold'em, Okey and darts with your friends in a 3D pub",
   "id": "/",
   "start_url": "/?app=1",
   "scope": "/",

@@ -1,8 +1,8 @@
 'use strict';
-/* Liar's Table, Spy and Werewolf: the rules, what each player may know, and thousands of bot games. */
+/* Gënjeshtari, Spiuni and Werewolf: the rules, what each player may know, and thousands of bot games. */
 const assert = require('assert');
-const { LiarsTable, kindOf, honest } = require('../server/game/liars');
-const { SpyTable } = require('../server/game/spy');
+const { LiarsTable, kindOf, honest, CARDS } = require('../server/game/liars');
+const { SpyTable, POINTS } = require('../server/game/spy');
 const { LOCATIONS } = require('../server/game/spyLocations');
 const { WerewolfTable, wolvesFor } = require('../server/game/werewolf');
 
@@ -23,50 +23,50 @@ function make(Table, n, { seed = 5, chips = 1000 } = {}) {
   return { g, clock, wallet };
 }
 
-// ======================= Liar's Table =======================
+// ======================= Gënjeshtari =======================
 {
-  const kinds = Array.from({ length: 20 }, (_, i) => kindOf(i));
-  assert.deepStrictEqual(['K', 'Q', 'A', 'J'].map((k) => kinds.filter((x) => x === k).length), [6, 6, 6, 2]);
-  assert(honest(18, 'K') && honest(0, 'K') && !honest(6, 'K'), 'jokers are wild');
+  const kinds = Array.from({ length: CARDS }, (_, i) => kindOf(i));
+  assert.deepStrictEqual([CARDS, ...['B', 'K', 'Q', 'X'].map((k) => kinds.filter((x) => x === k).length)], [24, 7, 7, 7, 3]);
+  assert([21, 22, 23].every((c) => ['B', 'K', 'Q'].every((t) => honest(c, t))) && honest(0, 'B') && !honest(7, 'B'), 'the xhoker passes for anything');
 }
-const setup = (hands, table = 'K', bullets = [5, 5, 5, 5]) => {
+const setup = (hands, table = 'B', hot = [5, 5, 5, 5]) => {
   const x = make(LiarsTable, hands.length);
   ok(x.g.go('p0', 'start', { mode: 'deck' }));
   x.g.game.table = table;
-  x.g.game.players.forEach((p, i) => { p.hand = hands[i].slice(); p.bullet = bullets[i]; });
+  x.g.game.players.forEach((p, i) => { p.hand = hands[i].slice(); p.hot = hot[i]; });
   x.g.game.turn = 0;
   return x;
 };
-{ // an honest play that is called: the caller pulls
-  const { g } = setup([[0, 18, 6], [7, 8], [9]]);
-  no(g.go('p1', 'play', { cards: [7] }), /turn/);
+{ // an honest play that is called: the caller drinks
+  const { g } = setup([[0, 21, 7], [8, 9], [10]]);
+  no(g.go('p1', 'play', { cards: [8] }), /turn/);
   no(g.go('p0', 'liar'), /Nobody/);
   no(g.go('p0', 'play', { cards: [] }), /1 to 3/);
   no(g.go('p0', 'play', { cards: [0, 0] }), /1 to 3/);
   no(g.go('p0', 'play', { cards: [1] }), /don't have/);
-  ok(g.go('p0', 'play', { cards: [0, 18] }));
+  ok(g.go('p0', 'play', { cards: [0, 21] }));
   const other = JSON.stringify(g.snapshot('p1'));
   assert(!/"cards":\[/.test(other), 'what was really played is not sent to anyone');
-  assert(!other.includes('bullet'), 'nor is the bullet');
+  assert(!other.includes('hot'), 'nor is the cup with the chili');
   assert.strictEqual(g.snapshot('p1').me.hand.length, 2);
   ok(g.go('p1', 'liar'));
-  assert.strictEqual(g.game.shooter, 1);
-  assert.deepStrictEqual(g.game.reveal.cards, ['K', 'J']);
-  no(g.go('p0', 'pull'), /turn/);
-  ok(g.go('p1', 'pull'));
-  assert.strictEqual(g.game.players[1].pulls, 1);
+  assert.strictEqual(g.game.drinker, 1);
+  assert.deepStrictEqual(g.game.reveal.cards, ['B', 'X']);
+  no(g.go('p0', 'drink'), /turn/);
+  ok(g.go('p1', 'drink'));
+  assert.strictEqual(g.game.players[1].cups, 1);
   assert.strictEqual(g.phase, 'turn', 'a new round');
-  assert.strictEqual(g.game.turn, 1, 'the survivor starts it');
+  assert.strictEqual(g.game.turn, 1, 'whoever drank the water starts it');
   assert(g.game.players.every((p) => p.hand.length === 5));
 }
-{ // a lie that is called: the liar pulls, and the chambers are kept between rounds
-  const { g } = setup([[6, 7], [0, 1]], 'K', [1, 5]);
-  ok(g.go('p0', 'play', { cards: [6] })); ok(g.go('p1', 'liar'));
-  assert.strictEqual(g.game.shooter, 0);
-  ok(g.go('p0', 'pull')); assert(g.game.players[0].alive); assert.strictEqual(g.game.players[0].bullet, 1);
-  g.game.table = 'K'; g.game.players[0].hand = [6, 7]; g.game.turn = 0;
-  ok(g.go('p0', 'play', { cards: [7] })); ok(g.go('p1', 'liar')); ok(g.go('p0', 'pull'));
-  assert(!g.game.players[0].alive, 'the second chamber was the loud one');
+{ // a lie that is called: the liar drinks, and the cups stay as they are between rounds
+  const { g } = setup([[7, 8], [0, 1]], 'B', [1, 5]);
+  ok(g.go('p0', 'play', { cards: [7] })); ok(g.go('p1', 'liar'));
+  assert.strictEqual(g.game.drinker, 0);
+  ok(g.go('p0', 'drink')); assert(g.game.players[0].alive); assert.deepStrictEqual([g.game.players[0].hot, g.game.players[0].cups], [1, 1], 'the same tray in the next round, one cup emptier');
+  g.game.table = 'B'; g.game.players[0].hand = [7, 8]; g.game.turn = 0;
+  ok(g.go('p0', 'play', { cards: [8] })); ok(g.go('p1', 'liar')); ok(g.go('p0', 'drink'));
+  assert(!g.game.players[0].alive, 'the second cup was the chili');
   assert.strictEqual(g.phase, 'over'); assert.strictEqual(g.game.winner, 'p1');
 }
 { // no cards left: skipped, and the last one with nothing has to call
@@ -76,18 +76,18 @@ const setup = (hands, table = 'K', bullets = [5, 5, 5, 5]) => {
   assert.strictEqual(g.game.turn, 2);
   assert(g.snapshot('p2').me.mustCall);
   no(g.go('p2', 'play', { cards: [1] }));
-  g.expire(); assert.strictEqual(g.game.shooter, 2, 'called for them, and they were wrong');
+  g.expire(); assert.strictEqual(g.game.drinker, 2, 'called for them, and they were wrong');
 }
 { // dice: ones are wild, bids go up
   const { g } = make(LiarsTable, 2);
   ok(g.go('p0', 'start', { mode: 'dice' }));
-  g.game.players[0].dice = [1, 4, 4, 2, 3]; g.game.players[1].dice = [4, 1, 6, 6, 2]; g.game.players.forEach((p) => { p.bullet = 5; }); g.game.turn = 0;
+  g.game.players[0].dice = [1, 4, 4, 2, 3]; g.game.players[1].dice = [4, 1, 6, 6, 2]; g.game.players.forEach((p) => { p.hot = 5; }); g.game.turn = 0;
   assert(!JSON.stringify(g.snapshot('p0')).includes('[4,1,6,6,2]'), 'the other dice stay under the cup');
   no(g.go('p0', 'bid', { count: 2, face: 1 }), /wild/); no(g.go('p0', 'bid', { count: 11, face: 3 }), /only 10/);
   ok(g.go('p0', 'bid', { count: 4, face: 4 }));
   no(g.go('p1', 'bid', { count: 4, face: 3 }), /higher/); ok(g.go('p1', 'bid', { count: 4, face: 5 }));
   g.game.bid = { seat: 1, count: 5, face: 4 };
-  ok(g.go('p0', 'liar')); assert.strictEqual(g.game.reveal.actual, 5); assert.strictEqual(g.game.shooter, 0);
+  ok(g.go('p0', 'liar')); assert.strictEqual(g.game.reveal.actual, 5); assert.strictEqual(g.game.drinker, 0);
 }
 { // the buy-in: all or nobody pays; the winner takes the pot; leaving is losing
   const { g, wallet } = make(LiarsTable, 3); g.buyIn = 100; wallet.p2 = 50;
@@ -96,29 +96,40 @@ const setup = (hands, table = 'K', bullets = [5, 5, 5, 5]) => {
   g.leave('p0'); g.leave('p1'); assert.deepStrictEqual(wallet, { p0: 900, p1: 900, p2: 300 });
 }
 { // bots, both modes
-  const rnd = random(77); const fired = {}; let games = 0;
+  const rnd = random(77); const water = {}; let games = 0;
   for (let n = 0; n < 1500; n++) {
     const k = 2 + (n % 3); const { g, wallet } = make(LiarsTable, k, { seed: n + 1 }); g.buyIn = 10;
-    g.onOver = (o) => { games++; o.players.forEach((p) => { fired[p.survived] = (fired[p.survived] || 0) + 1; }); };
+    g.onOver = (o) => { games++; o.players.forEach((p) => { water[p.water] = (water[p.water] || 0) + 1; }); };
     ok(g.go('p0', 'start', { mode: n % 2 ? 'dice' : 'deck' }));
     let guard = 0;
     while (g.phase !== 'over') {
       assert(guard++ < 2000, 'a game never hangs');
       if (rnd() < 0.05) { g.expire(); continue; }
-      if (g.phase === 'roulette') { ok(g.go(g.game.players.find((p) => p.seat === g.game.shooter).id, 'pull')); continue; }
+      if (g.phase === 'drink') { ok(g.go(g.game.players.find((p) => p.seat === g.game.drinker).id, 'drink')); continue; }
       const p = g.game.players.find((q) => q.seat === g.game.turn); const me = g.snapshot(p.id).me;
       if (me.mustCall || (me.canCall && rnd() < 0.3)) ok(g.go(p.id, 'liar'));
       else if (g.game.mode === 'deck') ok(g.go(p.id, 'play', { cards: p.hand.slice(0, 1 + Math.floor(rnd() * Math.min(3, p.hand.length))) }));
       else { const b = g.game.bid; const most = g.alive().length * 5; if (b && b.count >= most) ok(g.go(p.id, 'liar')); else ok(g.go(p.id, 'bid', { count: b ? b.count + 1 : 1, face: 2 + Math.floor(rnd() * 5) })); }
     }
     assert.strictEqual(Object.values(wallet).reduce((a, b) => a + b, 0), k * 1000);
-    assert(g.game.players.every((p) => p.pulls <= 6));
+    assert(g.game.players.every((p) => p.cups <= 6));
   }
   assert.strictEqual(games, 1500);
+  assert(water[0] > water[3] && !water[6], `every cup gets drunk, and nobody survives six: ${JSON.stringify(water)}`);
 }
 
-// ======================= Spy =======================
-assert(LOCATIONS.length >= 30 && LOCATIONS.every((l) => l.roles.length >= 6 && l.roles.length <= 8));
+{ // nothing of the old penalty is left: no guns anywhere in the game
+  const fs = require('fs'); const path = require('path');
+  const all = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? all(path.join(d, e.name)) : [path.join(d, e.name)]));
+  const root = path.join(__dirname, '..');
+  const word = new RegExp(['revol' + 'ver', 'bul' + 'let\\b', 'gunC', 'trig' + 'ger the', '🔫'].join('|'), 'i');
+  ['server', 'public'].flatMap((d) => all(path.join(root, d))).filter((f) => /\.(js|css|html)$/.test(f)).forEach((f) => { const m = word.exec(fs.readFileSync(f, 'utf8')); assert(!m, `${f}: ${m && m[0]}`); });
+}
+
+// ======================= Spiuni =======================
+assert(LOCATIONS.length >= 30 && LOCATIONS.every((l) => l.en && l.roles.length >= 6 && l.roles.length <= 8 && new Set(l.roles).size === l.roles.length));
+['Minierat e Trepçës', 'Tregu i Gjelbër', 'Dasma në Sallë', 'Berberi', 'Kafeneja e Pleqve', 'Pazari i Shtunës'].forEach((n) => assert(LOCATIONS.some((l) => l.name === n), n));
+assert.deepStrictEqual(POINTS, { guessed: 3, innocent: 2, undecided: 1, caught: 2, accuser: 1, wrongGuess: 1 });
 assert.strictEqual(new Set(LOCATIONS.map((l) => l.name)).size, LOCATIONS.length);
 const spyRound = (n, seed) => { const x = make(SpyTable, n, { seed }); ok(x.g.go('p0', 'start')); x.spy = x.g.round.spy; x.rest = x.g.round.players.map((p) => p.id).filter((id) => id !== x.spy); return x; };
 {
@@ -128,7 +139,7 @@ const spyRound = (n, seed) => { const x = make(SpyTable, n, { seed }); ok(x.g.go
   for (let seed = 1; seed < 60; seed++) {
     const { g, spy, rest } = spyRound(3 + (seed % 6), seed);
     const s = g.snapshot(spy); assert.deepStrictEqual(s.me, { spy: true });
-    const copy = JSON.stringify({ ...s, round: { ...s.round, list: null } }); assert(!copy.includes(JSON.stringify(g.round.location)), 'the spy is not told the location');
+    const copy = JSON.stringify({ ...s, round: { ...s.round, list: null, en: null } }); assert(!copy.includes(JSON.stringify(g.round.location)), 'the spy is not told the location');
     rest.forEach((id) => { const v = g.snapshot(id); assert.strictEqual(v.me.location, g.round.location); assert(v.me.role); assert(!('spy' in v.round)); assert.strictEqual(v.round.result, null); });
     assert.strictEqual(g.snapshot('watcher').me, null);
   }
@@ -142,7 +153,7 @@ const spyRound = (n, seed) => { const x = make(SpyTable, n, { seed }); ok(x.g.go
   const { g, spy, rest } = spyRound(4, 8);
   ok(g.go(rest[0], 'accuse', { target: spy })); no(g.go(spy, 'vote', { yes: false }), /yourself/); no(g.go(spy, 'guess', { location: g.round.location }), /during a vote/);
   ok(g.go(rest[1], 'vote', { yes: true })); assert.strictEqual(g.phase, 'vote'); ok(g.go(rest[2], 'vote', { yes: true }));
-  assert.strictEqual(g.round.result.how, 'caught'); assert.deepStrictEqual(g.round.result.gained, { [rest[0]]: 2, [rest[1]]: 1, [rest[2]]: 1 });
+  assert.strictEqual(g.round.result.how, 'caught'); assert.deepStrictEqual(g.round.result.gained, { [rest[0]]: 3, [rest[1]]: 2, [rest[2]]: 2 });
 }
 { // one no: carry on, the clock had stopped, and you only get one accusation
   const { g, spy, rest, clock } = spyRound(4, 9);
@@ -150,27 +161,27 @@ const spyRound = (n, seed) => { const x = make(SpyTable, n, { seed }); ok(x.g.go
   ok(g.go(rest[0], 'accuse', { target: spy })); clock.t += 5000; ok(g.act(rest[1], 'vote', { yes: false }));
   assert.strictEqual(g.phase, 'playing'); assert.strictEqual(g.round.endsAt - clock.t, left);
   no(g.go(rest[0], 'accuse', { target: rest[1] }), /already/);
-  ok(g.go(spy, 'guess', { location: g.round.location })); assert.strictEqual(g.round.result.gained[spy], 2, 'someone was accused before the guess: 2');
+  ok(g.go(spy, 'guess', { location: g.round.location })); assert.strictEqual(g.round.result.gained[spy], 3, 'naming the place is worth 3');
 }
-{ // an innocent convicted: 4 for the spy. No vote in time counts as no
+{ // an innocent convicted: 2 for the spy. No vote in time counts as no
   const { g, spy, rest } = spyRound(3, 10);
-  ok(g.go(rest[0], 'accuse', { target: rest[1] })); ok(g.go(spy, 'vote', { yes: true })); assert.deepStrictEqual(g.round.result.gained, { [spy]: 4 });
+  ok(g.go(rest[0], 'accuse', { target: rest[1] })); ok(g.go(spy, 'vote', { yes: true })); assert.deepStrictEqual(g.round.result.gained, { [spy]: 2 });
   const b = spyRound(4, 11); ok(b.g.go(b.rest[0], 'accuse', { target: b.spy })); b.g.expire(); assert.strictEqual(b.g.phase, 'playing');
 }
 { // guesses
-  const a = spyRound(3, 12); no(a.g.go(a.rest[0], 'guess', { location: a.g.round.location }), /Only the spy/); ok(a.g.go(a.spy, 'guess', { location: a.g.round.location })); assert.deepStrictEqual(a.g.round.result.gained, { [a.spy]: 4 });
-  const b = spyRound(3, 13); ok(b.g.go(b.spy, 'guess', { location: LOCATIONS.find((l) => l.name !== b.g.round.location).name })); assert.strictEqual(b.g.round.result.how, 'wrongGuess'); assert.strictEqual(b.g.round.result.gained[b.spy], undefined);
+  const a = spyRound(3, 12); no(a.g.go(a.rest[0], 'guess', { location: a.g.round.location }), /Only the spy/); ok(a.g.go(a.spy, 'guess', { location: a.g.round.location })); assert.deepStrictEqual(a.g.round.result.gained, { [a.spy]: 3 });
+  const b = spyRound(3, 13); ok(b.g.go(b.spy, 'guess', { location: LOCATIONS.find((l) => l.name !== b.g.round.location).name })); assert.strictEqual(b.g.round.result.how, 'wrongGuess'); assert.deepStrictEqual(b.g.round.result.gained, { [b.rest[0]]: 1, [b.rest[1]]: 1 });
 }
 { // time up: most votes; a tie lets the spy go; who voted for whom stays private
   const a = spyRound(4, 14); a.g.expire(); assert.strictEqual(a.g.phase, 'final');
   ok(a.g.go(a.rest[0], 'suspect', { target: a.spy })); assert(!('final' in a.g.snapshot(a.rest[1]).round && JSON.stringify(a.g.snapshot(a.rest[1]).round.final).includes(':')));
   ok(a.g.go(a.rest[1], 'suspect', { target: a.spy })); ok(a.g.go(a.rest[2], 'suspect', { target: a.rest[0] })); ok(a.g.go(a.spy, 'suspect', { target: a.rest[0] === undefined ? a.rest[1] : a.rest[2] }));
-  assert.strictEqual(a.g.round.result.how, 'caught'); assert.strictEqual(a.g.round.result.gained[a.rest[0]], 1, 'nobody called this vote: no extra point');
-  const b = spyRound(4, 15); b.g.expire(); ok(b.g.go(b.rest[0], 'suspect', { target: b.spy })); ok(b.g.go(b.rest[1], 'suspect', { target: b.rest[2] })); b.g.expire(); assert.strictEqual(b.g.round.result.how, 'undecided'); assert.strictEqual(b.g.round.result.gained[b.spy], 2);
+  assert.strictEqual(a.g.round.result.how, 'caught'); assert.strictEqual(a.g.round.result.gained[a.rest[0]], 2, 'nobody called this vote: no extra point');
+  const b = spyRound(4, 15); b.g.expire(); ok(b.g.go(b.rest[0], 'suspect', { target: b.spy })); ok(b.g.go(b.rest[1], 'suspect', { target: b.rest[2] })); b.g.expire(); assert.strictEqual(b.g.round.result.how, 'undecided'); assert.strictEqual(b.g.round.result.gained[b.spy], 1);
 }
 { // the spy leaves: no points; custom locations; 60 s before the game moves on without someone
   const a = spyRound(4, 16); a.g.leave(a.spy); assert.strictEqual(a.g.round.result.how, 'void'); assert.deepStrictEqual(a.g.round.result.gained, {});
-  const { g } = make(SpyTable, 3); g.configure({ custom: [{ name: '<b>Hama\'s Garage</b>', roles: ['Hama', 'Goat'] }, { name: '', roles: [] }] }); assert.deepStrictEqual(g.custom.map((l) => l.name), ["bHama's Garage/b"]); assert(g.locations().length === LOCATIONS.length + 1);
+  const { g } = make(SpyTable, 3); g.configure({ custom: [{ name: '<b>Grandpa\'s Garage</b>', roles: ['Grandpa', 'Goat'] }, { name: '', roles: [] }] }); assert.deepStrictEqual(g.custom.map((l) => l.name), ["bGrandpa's Garage/b"]); assert(g.locations().length === LOCATIONS.length + 1);
   const c = spyRound(4, 17); const who = c.g.round.asker; c.g.setConnected(who, false); c.clock.t += 59000; c.g.tick(); assert.strictEqual(c.g.round.asker, who); c.clock.t += 1500; c.g.tick(); assert.notStrictEqual(c.g.round.asker, who);
 }
 

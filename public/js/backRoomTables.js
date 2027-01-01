@@ -148,7 +148,52 @@ export const ROLES = {
   narrator: { name: 'Narrator', icon: '📖', color: '#d9c2ff', win: 'You run the night. You see everything.', what: 'Say the lines out loud, then go on.' },
 };
 
-/** Fronts of the role cards and their back, on one picture (six cells). */
+/** The pictures on the role cards, in the middle of a 180 × 252 card: paper cut-outs under a big moon. */
+export const ROLE_ART = {
+  scene(g, sky, ground) {
+    g.fillStyle = sky; g.fillRect(18, 18, 144, 150);
+    g.fillStyle = 'rgba(255,246,214,.9)'; g.beginPath(); g.arc(122, 58, 24, 0, 7); g.fill();
+    g.fillStyle = ground; g.beginPath(); g.moveTo(18, 168); g.lineTo(18, 138); g.quadraticCurveTo(60, 116, 100, 134); g.quadraticCurveTo(136, 148, 162, 128); g.lineTo(162, 168); g.fill();
+  },
+  wolf(g) {
+    this.scene(g, '#5b1f2a', '#2a0f16');
+    g.fillStyle = '#16090d';
+    g.beginPath(); g.moveTo(50, 168); g.quadraticCurveTo(46, 118, 62, 98); g.lineTo(58, 62); g.lineTo(78, 82); g.lineTo(94, 80); g.lineTo(112, 58); g.lineTo(110, 92); g.lineTo(136, 112); g.lineTo(128, 124); g.lineTo(102, 126); g.quadraticCurveTo(108, 150, 118, 168); g.fill();
+    g.fillStyle = '#ffd24a'; g.beginPath(); g.moveTo(84, 98); g.lineTo(100, 94); g.lineTo(96, 103); g.fill();
+    g.fillStyle = '#f4ead2'; [108, 117, 125].forEach((x) => { g.beginPath(); g.moveTo(x - 3, 124); g.lineTo(x + 3, 123); g.lineTo(x, 131); g.fill(); });
+  },
+  person(g, coat, skin, hair) {
+    g.fillStyle = coat; g.beginPath(); g.moveTo(48, 168); g.quadraticCurveTo(50, 122, 84, 120); g.quadraticCurveTo(118, 122, 120, 168); g.fill();
+    g.fillStyle = skin; g.beginPath(); g.ellipse(84, 94, 20, 25, 0, 0, 7); g.fill(); g.beginPath(); g.ellipse(87, 101, 7, 9, 0.2, 0, 7); g.fillStyle = '#d99a77'; g.fill();
+    g.fillStyle = hair; g.beginPath(); g.ellipse(84, 78, 22, 14, 0, Math.PI, 0); g.fill();
+    g.fillStyle = '#1a1210'; [76, 94].forEach((x) => { g.beginPath(); g.arc(x, 90, 2.6, 0, 7); g.fill(); });
+  },
+  detective(g) {
+    this.scene(g, '#274a66', '#152a3c'); this.person(g, '#8a6a43', '#efc3a0', '#3c2a1e');
+    g.fillStyle = '#6b4f30'; g.fillRect(58, 72, 52, 7); g.beginPath(); g.roundRect(67, 50, 34, 24, 8); g.fill();
+    g.strokeStyle = '#e9c46a'; g.lineWidth = 6; g.beginPath(); g.arc(126, 118, 17, 0, 7); g.stroke(); g.fillStyle = 'rgba(200,235,255,.45)'; g.fill();
+    g.beginPath(); g.moveTo(138, 131); g.lineTo(152, 150); g.stroke();
+  },
+  doctor(g) {
+    this.scene(g, '#2d6350', '#173a2e'); this.person(g, '#f3f1ea', '#e7b48f', '#8a8580');
+    g.strokeStyle = '#41525c'; g.lineWidth = 3.5; g.beginPath(); g.moveTo(70, 122); g.quadraticCurveTo(72, 150, 86, 150); g.quadraticCurveTo(98, 150, 99, 122); g.stroke(); g.fillStyle = '#41525c'; g.beginPath(); g.arc(86, 153, 6, 0, 7); g.fill();
+    g.fillStyle = '#7a4a2a'; g.beginPath(); g.roundRect(116, 130, 38, 28, 5); g.fill(); g.fillStyle = '#7ddb9b'; g.beginPath(); g.moveTo(135, 153); g.bezierCurveTo(116, 140, 128, 130, 135, 139); g.bezierCurveTo(142, 130, 154, 140, 135, 153); g.fill();
+  },
+  villager(g) {
+    this.scene(g, '#a8702c', '#57391a'); this.person(g, '#56733a', '#f0c8a5', '#5d3a20');
+    g.fillStyle = '#e3c069'; g.beginPath(); g.ellipse(84, 72, 36, 7, 0, 0, 7); g.fill(); g.beginPath(); g.ellipse(84, 66, 19, 13, 0, Math.PI, 0); g.fill();
+    g.strokeStyle = '#4a2f18'; g.lineWidth = 5; g.beginPath(); g.moveTo(136, 168); g.lineTo(136, 92); g.stroke(); g.lineWidth = 3.5; [126, 136, 146].forEach((x) => { g.beginPath(); g.moveTo(136, 102); g.lineTo(x, 96); g.lineTo(x, 72); g.stroke(); });
+  },
+};
+
+// The one who tells the story: an open book under the moon.
+ROLE_ART.narrator = (g) => {
+  ROLE_ART.scene(g, '#41325f', '#231a38');
+  g.fillStyle = '#7a4a2a'; g.fillRect(40, 104, 100, 50);
+  for (const s of [-1, 1]) { g.fillStyle = '#f6efdc'; g.beginPath(); g.moveTo(90, 108); g.quadraticCurveTo(90 + s * 24, 90, 90 + s * 46, 102); g.lineTo(90 + s * 46, 146); g.quadraticCurveTo(90 + s * 24, 136, 90, 152); g.fill(); g.strokeStyle = '#b8a98a'; g.lineWidth = 2; for (let y = 114; y < 138; y += 8) { g.beginPath(); g.moveTo(90 + s * 10, y); g.lineTo(90 + s * 38, y - 6); g.stroke(); } }
+};
+
+/** Fronts of the role cards and their back, on one picture (five cells). */
 function roleSheet() {
   const names = ['wolf', 'detective', 'doctor', 'villager', 'back'];
   const W = 180, H = 252;
@@ -159,7 +204,7 @@ function roleSheet() {
     g.strokeStyle = back ? '#c9a14a' : '#5a3a1c'; g.lineWidth = 7; g.strokeRect(6, 6, W - 12, H - 12);
     g.textAlign = 'center';
     if (back) { g.fillStyle = '#f5e6b3'; g.beginPath(); g.arc(W / 2, H / 2, 50, 0, 7); g.fill(); g.fillStyle = '#1d2140'; g.beginPath(); g.arc(W / 2 + 20, H / 2 - 9, 43, 0, 7); g.fill(); } else {
-      g.font = '86px "Segoe UI Emoji", "Apple Color Emoji", sans-serif'; g.fillStyle = '#222'; g.fillText(ROLES[n].icon, W / 2, 142);
+      ROLE_ART[n](g);
       g.fillStyle = n === 'wolf' ? '#9c1c1c' : '#2a1c10'; g.font = '700 29px Georgia, serif'; g.fillText(ROLES[n].name, W / 2, 212);
     }
     g.restore();

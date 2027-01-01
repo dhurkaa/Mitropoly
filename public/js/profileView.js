@@ -1,3 +1,4 @@
+import NAMES from '/shared/names.js';
 import PD from '/shared/progressData.js';
 import * as A from './audio.js';
 import { tone } from './sfx.js';
@@ -63,7 +64,7 @@ const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000))
 function recordHtml(v, stats, darts21) {
   const s = stats || {};
   const S = v.stat;
-  const cells = [['Poker hands won', S['pk.wins']], ['Biggest pot', s.biggestPot], ['Monopoly wins', S['mo.wins']], ['Okey rounds won', S['ok.wins']], ['Darts games won', S['da.wins']], ['Pool matches won', S['po.wins']], ["Liar's Table wins", S['li.wins']], ['Blackjack hands won', S['bj.wins']], ['Spy rounds won', S['sp.wins']], ['Werewolf wins', S['we.wins']], ['Best score, darts 21', darts21 && darts21[0]], ['Most marks, darts 21', darts21 && darts21[1]]].filter(([, n]) => n);
+  const cells = [['Poker hands won', S['pk.wins']], ['Biggest pot', s.biggestPot], [`${NAMES.tycoon} wins`, S['mo.wins']], ['Okey rounds won', S['ok.wins']], ['Darts games won', S['da.wins']], ['Pool matches won', S['po.wins']], [`${NAMES.liars} wins`, S['li.wins']], ['Blackjack hands won', S['bj.wins']], ['Spy rounds won', S['sp.wins']], ['Werewolf wins', S['we.wins']], ['Best score, darts 21', darts21 && darts21[0]], ['Most marks, darts 21', darts21 && darts21[1]]].filter(([, n]) => n);
   return `<section><h4>📊 Your numbers</h4>${cells.length ? `<div class="num-grid">${cells.map(([l, n]) => `<div><b>${num(n)}</b><span>${l}</span></div>`).join('')}</div>` : '<p class="muted small">Nothing yet. Sit down somewhere!</p>'}</section>
     <section><h4>⚔️ Rivals</h4>${v.nemesis ? `<p class="nem">💀 Your nemesis this month: <b>${esc(v.nemesis.name)}</b>, who beat you ${v.nemesis.n} times.</p>` : ''}${v.rivals.length ? `<ul class="riv-list">${v.rivals.map((r) => `<li><b>${esc(r.name)}</b><span class="riv-bar"><i style="width:${Math.round((r.w / Math.max(1, r.w + r.l)) * 100)}%"></i></span><span>you ${num(r.w)} – ${num(r.l)} them</span></li>`).join('')}</ul>` : '<p class="muted small">Games against friends are counted here.</p>'}</section>
     <section><h4>🕘 Recent games</h4>${v.recent.length ? `<ul class="rec-list">${v.recent.map((r) => `<li><b>${PD.GAMES[r.g] || r.g}</b><span>${r.n > 1 ? `${r.n} rounds, ${r.w} won` : r.w ? 'Won 🏆' : 'Played'}</span><span class="muted small">+${num(r.xp)} XP · ${ago(r.at)}</span></li>`).join('')}</ul>` : '<p class="muted small">None yet.</p>'}</section>`;

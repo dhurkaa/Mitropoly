@@ -1,5 +1,5 @@
 /** Easier to see: larger text, less movement, four suit colours. Kept in the browser; classes on <html>. */
-const KEY = 'mitropoly.access';
+const KEY = 'makpub.access';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* defaults */ }
 export const ACCESS = { big: 'Larger text', calm: 'Less movement (no sliding or flickering on the screens)', four: 'Four suit colours (♦ blue, ♣ green)' };

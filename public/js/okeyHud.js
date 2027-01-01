@@ -1,6 +1,6 @@
 import R from '/shared/okeyRules.js';
 import * as sfx from './sfx.js';
-import { TILE_COLORS } from './okeyTable.js';
+import { TILE_COLORS, TILE_MARKS, CUP_MARK } from './okeyTable.js';
 import { isMobile, haptic } from './device.js';
 import { openFull } from './mobileHud.js';
 import { isImmersive, fade } from './ui.js';
@@ -9,15 +9,16 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const $ = (sel, root = document) => root.querySelector(sel);
 const ROW = 15;
 const TURN_MS = 20000;
-const RACK_KEY = 'mitropoly.okeyRack';
-const MODE_LABEL = { classic: 'Classic · 20 points', maka: 'Okey Plus · for Maka' };
+const RACK_KEY = 'makpub.okeyRack';
+const MODE_LABEL = { classic: 'Classic · 20 points', maka: 'Okey 101 · for Maka' };
 
 /** A tile as HTML. */
 export function tileHtml(id, { cls = '', drag = false, okey = null } = {}) {
   if (id === null || id === undefined) return `<div class="ok-tile back ${cls}"></div>`;
   const t = R.tile(id);
   const wild = okey && R.isWild(id, okey);
-  const body = t.fake ? '<span class="star">★</span>' : `<b style="color:${TILE_COLORS[t.c]}">${t.n}</b><i style="background:${TILE_COLORS[t.c]}"></i>`;
+  const svg = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${path}"/></svg>`;
+  const body = t.fake ? `<span class="cup">${svg(CUP_MARK)}</span>` : `<b style="color:${TILE_COLORS[t.c]}">${t.n}</b><i style="color:${TILE_COLORS[t.c]}">${svg(TILE_MARKS[t.c])}</i>`;
   return `<div class="ok-tile ${wild ? 'wild' : ''} ${cls}" data-tile="${id}" ${drag ? 'data-drag="1"' : ''} title="${t.fake ? 'Fake okey (counts as the okey)' : `${R.COLORS[t.c]} ${t.n}${wild ? ' — OKEY (wild)' : ''}`}">${body}</div>`;
 }
 
@@ -324,7 +325,7 @@ export class OkeyHud {
       { label: 'A turn', html: '<ol><li><b>Draw:</b> tap the pile, or the tile your left neighbour just threw away.</li><li><b>Sort:</b> drag tiles (others slide aside), or tap a tile and then its new place. A gap ends a group.</li><li><b>Discard:</b> swipe a tile up, or tap it and then the discard spot.</li></ol><p>Turns go to the right. You have 20 seconds.</p>' },
       { label: 'Groups', html: `<p><b>Run:</b> the same colour in a row, at least 3. 12-13-1 works, 13-1-2 doesn't.</p>${t([2, 3, 4, 5])}<p><b>Set:</b> the same number in 3 or 4 different colours.</p>${t([6, 19, 32])}<p><b>The okey</b> is one above the face-up indicator, in the same colour. It stands for any tile. The ★ tiles count as the okey's own number.</p>` },
       { label: 'Finishing', html: '<p>With 15 tiles, make 14 of them fit into runs and sets, or into <b>seven pairs</b>. Drag the last one to the 🏁 in the middle.</p><p>Finishing by throwing away the okey itself, or with pairs, counts double; both together count four times.</p><p>Holding the indicator’s twin? Show it on your first turn.</p>' },
-      { label: 'Scoring', html: '<p><b>Classic:</b> everyone has 20 points. A finish costs the others 2 (okey or pairs 4, both 8). The first at 0 ends the game.</p><p><b>Okey Plus:</b> every round is played for Maka. The winner takes the bets; special finishes pay ×2 or ×4; showing the indicator earns 25% of the bet from each player.</p>' },
+      { label: 'Scoring', html: '<p><b>Classic:</b> everyone has 20 points. A finish costs the others 2 (okey or pairs 4, both 8). The first at 0 ends the game.</p><p><b>Okey 101:</b> every round is played for Maka. The winner takes the bets; special finishes pay ×2 or ×4; showing the indicator earns 25% of the bet from each player.</p>' },
     ]);
   }
 

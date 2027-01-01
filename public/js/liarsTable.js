@@ -1,30 +1,60 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Cyl, Rounded, TurnedSmooth, Ring3 } from './geo.js';
+import NAMES from '/shared/names.js';
+import { Cyl, Rounded, TurnedSmooth } from './geo.js';
 import * as TX from './textures.js';
 import { ClubTable, Chips, Label, Sign, TOP, cardQuat, makeCard, setFace, chair, roundTable, ring, turnGlow, wood } from './clubKit.js';
+import { LIAR_CARDS, drawLiarCard } from './liarCards.js';
 
 const R = 0.85;
-const CODE = { K: 'Ks', Q: 'Qh', A: 'As', J: 'JK' };
-export const RANK = { K: 'King', Q: 'Queen', A: 'Ace' };
+const code = (k) => `L${k}`;
+const LIQUID = { water: '#cfe9f5', chili: '#d1220f', empty: '#8c7a63' };
+/** Where the milk is: the counter in this corner (venue.js builds it, so they agree). */
+export const MILK = { x: 0, z: 4.55 };
 
-/** A chunky toy of a revolver, pointing along −z, grip down. It fires a flag. */
-function toyRevolver() {
-  const steel = [], grip = [], tip = [];
-  const put = (list, geo, x, y, z, rx = 0) => { const g = geo.index ? geo.toNonIndexed() : geo; g.rotateX(rx); g.translate(x, y, z); list.push(g); };
-  put(steel, Cyl(0.017, 0.019, 0.13, 16), 0, 0.03, -0.1, Math.PI / 2);
-  put(steel, Cyl(0.034, 0.034, 0.055, 18), 0, 0.024, -0.012, Math.PI / 2);
-  put(steel, Rounded(0.024, 0.05, 0.1, 2, 0.008), 0, 0.016, -0.005);
-  put(steel, Rounded(0.012, 0.03, 0.018, 2, 0.004), 0, 0.058, 0.05, 0.5);
-  put(steel, Ring3(0.018, 0.0035, 6, 16), 0, -0.014, 0.0, 0);
-  put(grip, Rounded(0.03, 0.095, 0.042, 3, 0.012), 0, -0.036, 0.058, -0.35);
-  put(tip, Cyl(0.021, 0.021, 0.016, 16), 0, 0.03, -0.162, Math.PI / 2);
-  const g = new THREE.Group();
-  [[steel, new THREE.MeshStandardMaterial({ color: '#8f97a6', roughness: 0.3, metalness: 0.75 })], [grip, new THREE.MeshStandardMaterial({ color: '#7a3b1d', roughness: 0.55 })], [tip, new THREE.MeshStandardMaterial({ color: '#ff6a00', roughness: 0.5 })]]
-    .forEach(([list, m]) => { list.forEach((x) => { Object.keys(x.attributes).forEach((k) => { if (!['position', 'normal', 'uv'].includes(k)) x.deleteAttribute(k); }); }); const o = new THREE.Mesh(mergeGeometries(list), m); o.castShadow = true; g.add(o); });
-  g.userData.dynamic = true;
-  return g;
+/** A tray with six little cups in front of every player: one mesh for the cups, one for what is in them. */
+class Trays {
+  constructor(parent, spots) { // spots: [{ pos, yaw }]
+    this.spots = spots;
+    const tray = new THREE.MeshStandardMaterial({ map: TX.darkWood([1, 1]), color: '#b98a5a', roughness: 0.5 });
+    this.trays = spots.map((s) => { const m = new THREE.Mesh(Rounded(0.27, 0.014, 0.08, 2, 0.006), tray); m.position.copy(s.pos); m.rotation.y = s.yaw; m.receiveShadow = true; m.userData.dynamic = true; parent.add(m); return m; });
+    const n = spots.length * 6;
+    const clay = new THREE.MeshStandardMaterial({ color: '#f3ede0', roughness: 0.35, side: THREE.DoubleSide });
+    this.cups = new THREE.InstancedMesh(TurnedSmooth([[0.0001, 0], [0.011, 0], [0.0125, 0.003], [0.0165, 0.026], [0.0172, 0.0285], [0.0158, 0.0285], [0.0115, 0.005], [0.0001, 0.004]], 18, 14), clay, n);
+    this.fill = new THREE.InstancedMesh(new THREE.CircleGeometry(0.0152, 18).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: 0.12 }), n);
+    [this.cups, this.fill].forEach((m) => { m.frustumCulled = false; m.userData.dynamic = true; parent.add(m); });
+    this.cups.castShadow = true;
+    this.state = spots.map(() => ({ drunk: 0, show: true, lift: null, chili: -1 }));
+    this.m = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.c = new THREE.Color();
+    this.draw();
+  }
+  /** Cup i of a tray, where it stands. */
+  at(k, i) { const s = this.spots[k]; return new THREE.Vector3((i - 2.5) * 0.0425, 0.007, 0).applyAxisAngle(UP, s.yaw).add(s.pos); }
+  /** lift: { i, pos, quat } while a cup is in somebody's hand. */
+  set(k, patch) { Object.assign(this.state[k], patch); this.draw(); }
+  draw() {
+    this.state.forEach((t, k) => {
+      this.trays[k].visible = t.show;
+      for (let i = 0; i < 6; i++) {
+        const held = t.lift && t.lift.i === i;
+        const drunk = i < t.drunk;
+        const pos = held ? t.lift.pos : this.at(k, i);
+        this.q.setFromAxisAngle(UP, this.spots[k].yaw);
+        if (held) this.q.copy(t.lift.quat); else if (drunk) { this.q.multiply(FLIP); pos.y += 0.0285; } // empty ones are put back upside down
+        this.cups.setMatrixAt(k * 6 + i, this.m.compose(pos, this.q, t.show ? ONE : NONE));
+        // Nobody can see which one is hot: they all look the same from outside, with a saucer of foam on top.
+        const top = pos.clone().add(new THREE.Vector3(0, 0.0235, 0).applyQuaternion(this.q));
+        this.fill.setMatrixAt(k * 6 + i, this.m.compose(top, this.q, t.show && !drunk ? ONE : NONE));
+        this.fill.setColorAt(k * 6 + i, this.c.set(held && t.chili === i ? LIQUID.chili : LIQUID.water));
+      }
+    });
+    [this.cups, this.fill].forEach((m) => { m.instanceMatrix.needsUpdate = true; });
+    this.fill.instanceColor.needsUpdate = true;
+  }
 }
+const UP = new THREE.Vector3(0, 1, 0);
+const FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
+const NONE = new THREE.Vector3(1e-4, 1e-4, 1e-4);
+const ONE = new THREE.Vector3(1, 1, 1);
 
 /** One geometry for every die: six pips on one picture, so all dice are a single draw call. */
 function diceMesh(count) {
@@ -51,8 +81,8 @@ function diceMesh(count) {
 const UP_OF = { 1: [0, 0, Math.PI / 2], 6: [0, 0, -Math.PI / 2], 2: [0, 0, 0], 5: [Math.PI, 0, 0], 3: [-Math.PI / 2, 0, 0], 4: [Math.PI / 2, 0, 0] };
 
 /**
- * Liar's Table: four chairs under a bare bulb, five cards each, and a toy revolver in front of
- * everyone. Our own game pieces: the revolver has an orange tip and shoots a flag that says BANG!
+ * Gënjeshtari: four chairs under a bare bulb, five cards each, and a tray of six little cups in front
+ * of everyone. Five hold water. Whoever drinks the chili breathes fire and runs for the milk.
  */
 export class LiarsTable extends ClubTable {
   constructor(scene, center) {
@@ -73,17 +103,12 @@ export class LiarsTable extends ClubTable {
     const mats = { wood: wood('#a57b52'), soft: null };
     this.seats.forEach((s) => { const c = chair('saloon', mats); c.position.set(s.x - this.center.x, 0, s.z - this.center.z); c.rotation.y = s.yaw; this.statics.add(c); });
 
-    this.guns = this.seats.map((s, k) => { const g = toyRevolver(); g.userData.seat = k; this.root.add(g); this.restGun(g, k); return g; });
-    this.pulls = this.seats.map((s, k) => { const l = new Label(this.root, 0.062); l.sprite.position.copy(this.spot(k, 0.56, -0.3, TOP + 0.075)); return l; });
+    this.trays = new Trays(this.root, this.seats.map((s, k) => ({ pos: this.spot(k, 0.545, -0.3, TOP + 0.008), yaw: s.yaw + 0.35 })));
+    this.sip = null; // { k, t0, ms, until }: the cup on its way to somebody's mouth
+    this.fires = []; // burning mouths and steaming ears
+    this.counts = this.seats.map((s, k) => { const l = new Label(this.root, 0.062); l.sprite.position.copy(this.spot(k, 0.56, -0.3, TOP + 0.075)); return l; });
 
-    // The flag, and what comes out with it.
-    this.flag = new Sign(0.24, 0.15, { px: 384, side: THREE.DoubleSide });
-    this.flag.set('bang', (g, W, H) => {
-      g.fillStyle = '#fff3d0'; g.fillRect(0, 0, W, H); g.strokeStyle = '#c4161c'; g.lineWidth = 16; g.strokeRect(8, 8, W - 16, H - 16);
-      g.fillStyle = '#c4161c'; g.textAlign = 'center'; g.font = '900 104px Impact, "Arial Black", sans-serif'; g.save(); g.translate(W / 2, H / 2); g.rotate(-0.06); g.fillText('BANG!', 0, 38); g.restore();
-    });
-    this.flag.mesh.visible = false;
-    this.root.add(this.flag.mesh);
+    // Paper bits for whoever wins.
     this.confetti = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.018, 0.028), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), 90);
     this.confetti.userData.dynamic = true;
     this.confetti.frustumCulled = false;
@@ -117,7 +142,6 @@ export class LiarsTable extends ClubTable {
     this.bidLabel.sprite.position.set(0, TOP + 0.3, 0);
   }
 
-  restGun(g, k) { g.position.copy(this.spot(k, 0.56, -0.3, TOP + 0.02)); g.rotation.set(0, this.seats[k].yaw + 0.5, Math.PI / 2, 'YXZ'); g.userData.held = false; }
   /** The n-th of `of` cards in front of a seat. */
   rowSpot(k, n, of) { return this.spot(k, 0.6, (n - (of - 1) / 2) * 0.062 + 0.02, TOP + 0.003 + n * 0.0018); }
   pileSpot(n) { return new THREE.Vector3((n - 1) * 0.05, TOP + 0.004 + this.under * 0.0016 + n * 0.002, (n % 2) * 0.012); }
@@ -181,7 +205,7 @@ export class LiarsTable extends ClubTable {
           const m = this.pile[n];
           if (!m) return;
           const delay = n * Math.min(420, ms / 5);
-          setTimeout(() => setFace(m, CODE[k]), delay + 60);
+          setTimeout(() => setFace(m, code(k)), delay + 60);
           this.tween(m, { to: new THREE.Vector3((n - (ev.cards.length - 1) / 2) * 0.14, TOP + 0.03, 0), rotTo: cardQuat(true, this.viewYaw()), dur: 420, delay, arc: 0.12 });
           snd('deal', mid, { delay: delay / 1000 });
         });
@@ -189,29 +213,56 @@ export class LiarsTable extends ClubTable {
         break;
       }
       case 'revealDice': this.showDice(ev.dice, true); snd('clatter', mid); setTimeout(() => { this.bidLabel.set(`${ev.actual} on the table: ${ev.lied ? 'a lie!' : 'the truth!'}`, ev.lied ? '#ff9a9a' : '#9ff5b8'); snd(ev.lied ? 'groan' : 'cheer', mid, { gain: 0.6 }); }, ms * 0.45); break;
-      case 'lift': this.bidLabel.set(''); this.glow.visible = false; this.hold(ev.seat, 60000); snd('gunCock', this.spot(ev.seat, 0.8, 0, 1.2)); break;
-      case 'heartbeat': this.hold(ev.seat, 60000); for (let i = 0; i < Math.floor(ms / 760); i++) snd('heartbeat', this.spot(ev.seat, 1, 0, 1.1), { delay: i * 0.76 * (1 - i * 0.04), gain: 0.7 + i * 0.12 }); this.tense = { t0: performance.now(), ms }; break;
-      case 'click': {
-        this.pulls[ev.seat].set(`${ev.pulls}/6`, ev.pulls > 3 ? '#ff9a9a' : '#ffe08a');
-        snd('gunClick', this.spot(ev.seat, 1, 0, 1.4));
-        this.letGo(ev.seat, 500);
-        if (who) setTimeout(() => { who.play('phew', 1.3); }, 350);
-        setTimeout(() => snd('cheer', mid, { gain: 0.35 }), 500);
+      case 'lift': this.bidLabel.set(''); this.glow.visible = false; this.pickUp(ev.seat, ev.cups, 60000); snd('cupUp', this.spot(ev.seat, 0.6)); break;
+      case 'heartbeat': { // the cup goes up… slowly
+        this.pickUp(ev.seat, ev.cups - 1, ms + 400);
+        this.sip.t0 = performance.now(); this.sip.ms = ms;
+        if (who) who.play('cupUp', ms / 1000 + 0.3);
+        for (let i = 0; i < Math.floor(ms / 760); i++) snd('heartbeat', this.spot(ev.seat, 1, 0, 1.1), { delay: i * 0.76 * (1 - i * 0.04), gain: 0.7 + i * 0.12 });
+        snd('gulp', this.spot(ev.seat, 1, 0, 1.4), { delay: ms / 1000 - 0.25 });
         break;
       }
-      case 'bang': {
-        const g = this.guns[ev.seat];
-        g.updateWorldMatrix(true, false);
-        const muzzle = this.root.worldToLocal(g.localToWorld(new THREE.Vector3(0, 0.03, -0.18)));
-        this.flagT = { t0: performance.now(), ms, at: muzzle };
-        this.flag.mesh.visible = true;
-        this.burst(muzzle);
-        snd('bang', muzzle);
-        this.letGo(ev.seat, 1100);
-        setTimeout(() => { if (who) who.play('faint', (ms - 350) / 1000); snd('thud', this.spot(ev.seat, 1.7, 0, 0.2)); }, 320);
-        setTimeout(() => this.onPuff(this.world(this.spot(ev.seat, 1.9, 0, 0.5))), ms * 0.72);
+      case 'water': {
+        this.putDown(ev.seat, ev.cups);
+        this.counts[ev.seat].set(`${ev.cups}/6`, ev.cups > 3 ? '#ff9a9a' : '#ffe08a');
+        if (who) who.play('phew', 1.5);
+        snd('cheer', mid, { gain: 0.35, delay: 0.3 });
+        break;
+      }
+      case 'chili': {
+        this.putDown(ev.seat, ev.cups, true);
+        if (who) { who.play('burning', ms / 1000 + 0.2); who.blush(1); }
+        this.fires.push({ k: ev.seat, t0: performance.now(), ms });
+        snd('sizzle', this.spot(ev.seat, 1, 0, 1.4));
+        snd('fire', this.spot(ev.seat, 1, 0, 1.4), { delay: 0.7 });
         this.rows[ev.seat].forEach((m) => m.removeFromParent()); this.rows[ev.seat] = [];
-        this.pulls[ev.seat].set('Out', '#ff9a9a');
+        this.counts[ev.seat].set('Out', '#ff9a9a');
+        break;
+      }
+      case 'milk': { // out of the chair, round the table, to the milk counter and back as a ghost
+        const s = this.seats[ev.seat];
+        const from = Math.atan2(s.x - this.center.x, s.z - this.center.z);
+        const t0 = performance.now();
+        const R1 = 2.05;
+        const goal = { x: this.center.x + MILK.x, z: this.center.z + MILK.z - 0.75 };
+        const run = ms * 0.42;
+        this.onErrand(ev.seat, {
+          until: t0 + ms * 0.9,
+          at: (now) => {
+            const u = Math.min(1, (now - t0) / run);
+            const a = from * (1 - Math.min(1, u / 0.6)); // the counter is straight ahead at angle 0
+            const r = R1 + Math.max(0, u - 0.6) / 0.4 * (Math.hypot(goal.x - this.center.x, goal.z - this.center.z) - R1);
+            const p = { x: this.center.x + Math.sin(a) * Math.min(r, 1.42 + u * 5), z: this.center.z + Math.cos(a) * Math.min(r, 1.42 + u * 5), speed: u < 1 ? 5.2 : 0 };
+            return p;
+          },
+          arrived: () => { const p = this.person(ev.seat); if (p) { p.play('sip', 1.3); p.blush(0.35); } },
+          arrives: t0 + run,
+        });
+        for (let i = 0; i < 7; i++) snd('step', this.spot(ev.seat, 2), { delay: i * run / 7000, gain: 0.5 });
+        snd('pour', new THREE.Vector3(MILK.x, 1.1, MILK.z), { delay: run / 1000 });
+        snd('gulp', new THREE.Vector3(MILK.x, 1.4, MILK.z - 0.7), { delay: run / 1000 + 0.5 });
+        setTimeout(() => this.onPuff(this.world(new THREE.Vector3(goal.x - this.center.x, 0.5, goal.z - this.center.z))), ms * 0.88);
+        setTimeout(() => { const p = this.person(ev.seat); if (p) p.blush(0); }, ms);
         break;
       }
       case 'win': if (who) who.play('cheer', 2.4); this.glow.visible = false; this.burst(this.spot(ev.seat, 1.1, 0, 1.5)); this.chips.move('pot', this.spot(ev.seat, 0.75), 900, true); snd('win', this.spot(ev.seat, 1, 0, 1.2)); if (ev.pot) snd('chips', mid, { count: 8 }); break;
@@ -221,14 +272,24 @@ export class LiarsTable extends ClubTable {
 
   viewYaw() { const k = this.mySeat(); return k >= 0 ? this.seats[k].yaw : 0; }
   settleRow(k) { this.rows[k].forEach((m, n) => { if (!this.moving(m)) this.tween(m, { to: this.rowSpot(k, n, this.rows[k].length), rotTo: cardQuat(false, this.seats[k].yaw), dur: 260, arc: 0 }); }); }
-  hold(k, ms) { const g = this.guns[k]; g.userData.held = true; g.userData.until = performance.now() + ms; const p = this.person(k); if (p && (!p.action || p.action.name !== 'revolver')) p.play('revolver', 40); }
-  letGo(k, ms) { this.guns[k].userData.until = performance.now() + ms; const p = this.person(k); if (p && p.action && p.action.name === 'revolver') p.action.t = p.action.dur - ms / 1000; }
+  /** Cup number i of their tray goes into their hand. */
+  pickUp(k, i, ms) {
+    if (!this.sip || this.sip.k !== k) this.sip = { k, i, t0: 0, ms: 0, from: performance.now() };
+    this.sip.until = performance.now() + ms;
+    const p = this.person(k);
+    if (p && (!p.action || !['holdCup', 'cupUp'].includes(p.action.name))) p.play('holdCup', 40);
+  }
+  putDown(k, drunk, chili = false) {
+    if (this.sip && this.sip.k === k) this.sip = null;
+    this.trays.set(k, { drunk, lift: null, chili: chili ? drunk - 1 : -1 });
+    this.onSound('glass', this.world(this.spot(k, 0.6)), { gain: 0.5 });
+  }
 
   setBoard(card, text) {
     this.board.set(`${card}|${text}`, (g, W, H) => {
       g.fillStyle = '#1a120c'; g.fillRect(0, 0, W, H); g.strokeStyle = '#b9853f'; g.lineWidth = 10; g.strokeRect(8, 8, W - 16, H - 16);
       g.textAlign = 'center';
-      if (card) { g.fillStyle = '#f7d774'; g.font = '700 34px Georgia, serif'; g.fillText('EVERYBODY PLAYS', W / 2, 60, W - 60); g.fillStyle = card === 'Q' ? '#ff6b6b' : '#fff'; g.font = '900 122px Georgia, serif'; g.fillText(card, W / 2 - 82, 200); g.font = '700 60px Georgia, serif'; g.fillStyle = '#fff'; g.fillText(`${RANK[card]}s`, W / 2 + 60, 184); } else { g.fillStyle = '#f7d774'; g.font = '700 50px Georgia, serif'; (text || "LIAR'S TABLE").split(' ').forEach((w, i, a) => g.fillText(w, W / 2, H / 2 + 18 + (i - (a.length - 1) / 2) * 62)); }
+      if (card) { g.fillStyle = '#f7d774'; g.font = '700 32px Fredoka, "Segoe UI", sans-serif'; g.fillText('EVERYBODY PLAYS', W / 2, 50, W - 60); g.save(); g.translate(44, 68); drawLiarCard(g, 138, 190, card, { plain: true }); g.restore(); g.fillStyle = '#fff'; g.font = '700 52px Fredoka, "Segoe UI", sans-serif'; g.textAlign = 'left'; g.fillText(LIAR_CARDS[card].name, 198, 184, W - 214); } else { g.fillStyle = '#f7d774'; g.font = `700 ${text ? 50 : 42}px Fredoka, "Segoe UI", sans-serif`; (text || NAMES.liars.toUpperCase()).split(' ').forEach((w, i, a) => g.fillText(w, W / 2, H / 2 + 18 + (i - (a.length - 1) / 2) * 62)); }
     });
   }
 
@@ -262,53 +323,61 @@ export class LiarsTable extends ClubTable {
       const n = p && g.mode === 'deck' && p.alive && s.phase !== 'over' ? p.cards : 0;
       const row = this.deal(k, n);
       row.forEach((m, i) => { const to = this.rowSpot(k, i, n); if (m.position.distanceTo(to) > 0.004 && !this.moving(m)) this.tween(m, { to, rotTo: cardQuat(false, this.seats[k].yaw), dur: 260, arc: 0 }); });
-      this.pulls[k].set(p ? (p.alive ? `${p.pulls}/6` : 'Out') : '', p && (!p.alive || p.pulls > 3) ? '#ff9a9a' : '#ffe08a');
+      this.counts[k].set(p ? (p.alive ? `${p.cups}/6` : 'Out') : '', p && (!p.alive || p.cups > 3) ? '#ff9a9a' : '#ffe08a');
+      if (!this.sip || this.sip.k !== k) this.trays.set(k, { drunk: p ? p.cups : 0, lift: null, chili: -1 });
       const dice = p && g.mode === 'dice' && p.alive && s.phase !== 'over';
       this.cups[k].visible = Boolean(dice);
-      if (!(s.phase === 'roulette' && g && g.shooter === k) && !this.guns[k].userData.held) this.restGun(this.guns[k], k);
-      this.guns[k].visible = !p || p.alive;
     });
     if (g && s.phase !== 'over') this.setBoard(g.mode === 'deck' ? g.table : null, g.mode === 'deck' ? null : "LIAR'S DICE"); else this.setBoard(null);
     // Your own dice, under your own cup.
     const k = this.mySeat();
     if (g && g.mode === 'dice' && s.phase === 'turn' && s.me && s.me.dice.length && k >= 0) this.showDice({ [k]: s.me.dice });
-    else if (!(g && g.mode === 'dice' && s.phase === 'roulette')) this.showDice(null);
+    else if (!(g && g.mode === 'dice' && s.phase === 'drink')) this.showDice(null);
     if (g && g.mode === 'dice' && s.phase === 'turn' && g.bid) this.bidLabel.set(`${g.bid.count} × ${'⚀⚁⚂⚃⚄⚅'[g.bid.face - 1]} ${g.bid.face}`, '#ffe08a'); else if (s.phase === 'turn' || s.phase === 'idle') this.bidLabel.set('');
     const last = g && g.mode === 'deck' && s.phase === 'turn' && g.last;
     if (last && !this.pile.length) for (let n = 0; n < last.count; n++) { const m = makeCard('??'); m.position.copy(this.pileSpot(n)); m.quaternion.copy(cardQuat(false, this.seats[last.seat].yaw + (n - 1) * 0.12)); this.root.add(m); this.pile.push(m); }
     if (!last && s.phase === 'turn' || s.phase === 'idle') this.sweepPile();
     this.glow.visible = Boolean(g && s.phase === 'turn' && g.turn >= 0);
     if (this.glow.visible) this.glow.position.copy(this.spot(g.turn, 0.6, 0, TOP + 0.002));
-    if (s.phase === 'roulette' && g) this.hold(g.shooter, 60000);
+    if (s.phase === 'drink' && g) this.pickUp(g.drinker, g.players.find((p) => p.seat === g.drinker).cups, 60000); else if (this.sip) this.sip = null;
     if (g && g.pot && !this.chips.has('pot')) this.chips.set('pot', g.pot, new THREE.Vector3(-0.3, TOP, -0.3), { columns: 2 });
     if (!g || !g.pot) if (!this.chips.stacks.get('pot')?.gone) this.chips.remove('pot');
   }
 
   onPuff() {}
+  /** (seat, { until, at(now) → { x, z, speed }, arrives, arrived }): somebody leaves their chair for a moment (world.js). */
+  onErrand() {}
+  /** (pos, kind): a puff of steam or a lick of fire (clubWorld.js). */
+  onHeat() {}
   ghosts() { const v = this.view; const g = v && v.game; return g && v.phase !== 'idle' ? g.players.filter((p) => !p.alive).map((p) => p.id) : []; }
   important(k) { return [this.world(new THREE.Vector3(0, TOP + 0.03, 0)), ...(k >= 0 ? [this.world(this.spot(k, 0.6))] : [])]; }
 
   update(now, dt) {
     super.update(now, dt);
-    // The revolver goes where the hand goes.
-    this.guns.forEach((g, k) => {
-      if (!g.userData.held) return;
-      const p = this.person(k);
-      if (!p || now > g.userData.until) { this.restGun(g, k); return; }
-      const hand = this.root.worldToLocal(p.handWorld('R'));
-      g.position.lerp(hand, 1 - Math.exp(-dt * 16));
-      const tremble = this.tense && now - this.tense.t0 < this.tense.ms ? Math.sin(now * 0.05) * 0.03 : 0;
-      g.rotation.set(Math.PI / 2 - 0.12 + tremble, this.seats[k].yaw, tremble, 'YXZ');
-    });
-    if (this.flagT) {
-      const t = (now - this.flagT.t0) / this.flagT.ms;
-      const pop = Math.min(1, t * 9);
-      const k = pop * (1 + Math.sin(Math.min(1, t * 5) * Math.PI) * 0.35);
-      this.flag.mesh.scale.setScalar(Math.max(0.001, k));
-      this.flag.mesh.position.copy(this.flagT.at).add(new THREE.Vector3(0, 0.12 * pop, 0));
-      this.flag.mesh.rotation.y = this.viewYaw() + Math.sin(now * 0.004) * 0.25;
-      if (t > 0.8) { this.flag.mesh.visible = false; this.flagT = null; }
+    // The cup goes where the hand goes, and up to the mouth while the heart beats.
+    if (this.sip) {
+      const S = this.sip;
+      const p = this.person(S.k);
+      if (!p || now > S.until) { this.trays.set(S.k, { lift: null }); this.sip = null; } else {
+        const from = this.trays.at(S.k, S.i);
+        const hand = this.root.worldToLocal(p.handWorld('R')).add(new THREE.Vector3(0, 0.02, 0));
+        const k = Math.min(1, (now - S.from) / 420);
+        const t = S.t0 ? (now - S.t0) / S.ms : 0;
+        const tip = THREE.MathUtils.smoothstep(t, 0.82, 0.98) * 1.35;
+        const shiver = Math.sin(now * 0.05) * 0.04 * (1 - tip);
+        const quat = (this.tmpQ3 || (this.tmpQ3 = new THREE.Quaternion())).setFromEuler(new THREE.Euler(tip + shiver, this.seats[S.k].yaw, shiver, 'YXZ'));
+        this.trays.set(S.k, { lift: { i: S.i, pos: from.lerp(hand, k * k * (3 - 2 * k)), quat } });
+      }
     }
+    // Steam out of both ears, then a proper cartoon flame.
+    this.fires = this.fires.filter((f) => {
+      const t = (now - f.t0) / f.ms;
+      const p = this.person(f.k);
+      if (t >= 1 || !p) return false;
+      f.n = (f.n || 0) + dt * 30;
+      while (f.n > 1) { f.n -= 1; this.onHeat(p, t < 0.28 ? 'steam' : t < 0.9 ? 'fire' : 'smoke'); }
+      return true;
+    });
     if (this.bits.length || this.confetti.count) {
       const m = this.tmpM || (this.tmpM = new THREE.Matrix4());
       const q = this.tmpQ2 || (this.tmpQ2 = new THREE.Quaternion());
@@ -332,4 +401,3 @@ export class LiarsTable extends ClubTable {
     if (this.glow.visible) { this.glow.material.opacity = 0.5 + Math.sin(now * 0.006) * 0.25; }
   }
 }
-const ONE = new THREE.Vector3(1, 1, 1);

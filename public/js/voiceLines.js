@@ -22,8 +22,8 @@ export const LINES = [
 ];
 export const MAX_SECONDS = 4;
 const MAX_UPLOAD = 256 * 1024;
-const STORE_KEY = 'mitropoly.voiceLines';
-const ANNOUNCER_KEY = 'mitropoly.announcer';
+const STORE_KEY = 'makpub.voiceLines';
+const ANNOUNCER_KEY = 'makpub.announcer';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ---------------- your own clips ----------------

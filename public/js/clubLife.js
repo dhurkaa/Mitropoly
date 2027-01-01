@@ -98,7 +98,7 @@ class Bouncer {
     this.velvet = new THREE.MeshStandardMaterial({ color: '#8c1230', roughness: 0.9 });
     this.rope = new THREE.Mesh(new THREE.BufferGeometry(), this.velvet); this.rope.castShadow = true; g.add(this.rope);
     this.open = 0; this.shown = -1;
-    this.avatar = new Avatar({ skin: '#c98f6b', hair: '#1b1512', top: '#14151a', pants: '#14151a', shoes: '#0b0b0d', hatColor: '#111111', hat: 'none', nose: 'potato', beard: 'stubble', mustache: 'handlebar', brows: 'unibrow', eyes: 'sleepy', ears: 'big', build: 'chubby', glasses: 'shades', token: 'hat', noseSize: 1.2, height: 1.18 }, { name: 'Bouncer', showName: false });
+    this.avatar = new Avatar({ skin: '#c98f6b', hair: '#1b1512', top: '#14151a', pants: '#14151a', shoes: '#0b0b0d', hatColor: '#111111', hat: 'none', nose: 'potato', beard: 'stubble', mustache: 'handlebar', brows: 'unibrow', eyes: 'sleepy', ears: 'big', build: 'chubby', glasses: 'shades', noseSize: 1.2, height: 1.18 }, { name: 'Bouncer', showName: false });
     this.avatar.group.position.set(2.05, 0, 13.25);
     this.avatar.group.rotation.y = Math.PI / 2 + 0.5;
     g.userData.dynamic = true;

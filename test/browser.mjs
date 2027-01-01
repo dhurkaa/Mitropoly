@@ -21,7 +21,7 @@ const CHROME = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Applica
 if (!CHROME) { console.log('SKIP: Chrome not found (set CHROME_PATH).'); process.exit(0); }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const tmp = mkdtempSync(join(tmpdir(), 'mitropoly-browser-'));
+const tmp = mkdtempSync(join(tmpdir(), 'makpub-browser-'));
 const PORT = 3400 + Math.floor(Math.random() * 400);
 const DEBUG_PORT = 9400 + Math.floor(Math.random() * 400);
 const BASE = `http://localhost:${PORT}`;
@@ -71,6 +71,7 @@ async function page(name, url) {
   await send('Runtime.enable', {}, sessionId);
   await send('Page.enable', {}, sessionId);
   await send('DOM.enable', {}, sessionId);
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('makpub.born', '1990-01')" }, sessionId); // (no question about the age)
   await send('Page.navigate', { url }, sessionId);
   await sleep(2500);
   const P = async (expression) => {
@@ -144,7 +145,7 @@ try {
   await click(A, 450, 300); await click(B, 450, 300); // a user gesture starts the audio
   const aId = await A('__app.session.clientId');
   const bId = await B('__app.session.clientId');
-  for (const P of [A, B]) await P(`localStorage.setItem('mitropoly.voiceLinesAsked', '1')`); // skip the first-time card in the test
+  for (const P of [A, B]) await P(`localStorage.setItem('makpub.voiceLinesAsked', '1')`); // skip the first-time card in the test
 
   // ---- drink at the bar
   await A(`(() => { const w = __app.world; w.me.x = 0.5; w.me.z = -7.8; w.me.yaw = 0; })()`);

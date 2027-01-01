@@ -17,33 +17,42 @@ const TW = 0.036;
 const TH = 0.05;
 const TD = 0.013;
 const ROW = 15;
-export const TILE_COLORS = ['#d99a00', '#1565c0', '#1d1d1d', '#c62828'];
+export const TILE_COLORS = ['#c98a00', '#1f6fb2', '#26262b', '#c0342b'];
+/**
+ * Our own mark under the number, one per colour, so nobody needs to tell the colours apart: a coffee bean,
+ * a drop of the Ibër, a miner's lamp flame and a pepper. SVG paths in a 24 x 24 box (the rack bar draws
+ * them too). The fake okey is a coffee cup.
+ */
+export const TILE_MARKS = [
+  'M5 19C1 13 5 4 13 3c-3 5 1 8-2 12-2 2-4 2-6 4ZM8 20c2-2 5-2 7-5 3-4 0-7 1-11 6 3 7 12 1 16-3 2-6 2-9 0Z',
+  'M12 2c5 7 8 10 8 14a8 7 0 0 1-16 0c0-4 3-7 8-14Z',
+  'M12 1l5 7 6 4-6 4-5 7-5-7-6-4 6-4Z',
+  'M14 6c6 0 7 5 4 9-4 5-9 7-16 7 6-3 6-7 7-11 1-3 2-5 5-5ZM13 5c0-2 1-3 4-4l1 2c-2 0-3 1-3 2Z',
+];
+export const CUP_MARK = 'M3 8h14v2h2a3.5 3.5 0 0 1 0 7h-2.400A6 5 0 0 1 11 21H9a6 6 0 0 1-6-6ZM17 12v3h2a1.500 1.500 0 0 0 0-3ZM6 6c-2-2 1-3 0-5h2c1 2-2 3 0 5ZM11 6c-2-2 1-3 0-5h2c1 2-2 3 0 5Z';
 const easeIO = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 const faceCache = new Map();
-/** Canvas for a tile face: coloured number + dot; fake okeys get a star. */
+/** Canvas for a tile face: the number over its mark; the fake okey is a cup. */
 export function tileFaceCanvas(id) {
   const t = R.tile(id);
   const c = document.createElement('canvas');
   c.width = 72; c.height = 100;
   const g = c.getContext('2d');
   g.fillStyle = '#f7f1e1'; g.fillRect(0, 0, 72, 100);
+  const mark = (path, x, y, size) => { g.save(); g.translate(x, y); g.scale(size / 24, size / 24); g.fill(new Path2D(path), 'evenodd'); g.restore(); };
+  g.strokeStyle = t.fake ? 'rgba(122,74,42,.5)' : `${TILE_COLORS[t.c]}55`; g.lineWidth = 3;
+  g.beginPath(); g.roundRect(5, 5, 62, 90, 9); g.stroke();
   if (t.fake) {
-    g.fillStyle = '#2e7d32';
-    star(g, 36, 46, 22, 10);
-    g.font = '700 14px Arial'; g.textAlign = 'center'; g.fillText('OKEY', 36, 88);
+    g.fillStyle = '#7a4a2a';
+    mark(CUP_MARK, 13, 26, 48);
   } else {
     g.fillStyle = TILE_COLORS[t.c];
-    g.font = '800 46px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = '700 46px Fredoka, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(String(t.n), 36, 40);
-    g.beginPath(); g.arc(36, 78, 7, 0, Math.PI * 2); g.fill();
+    mark(TILE_MARKS[t.c], 25, 65, 22);
   }
   return c;
-}
-function star(g, x, y, r1, r2) {
-  g.beginPath();
-  for (let i = 0; i < 10; i++) { const r = i % 2 ? r2 : r1; const a = -Math.PI / 2 + (i * Math.PI) / 5; g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
-  g.closePath(); g.fill();
 }
 function faceTex(id) {
   const key = id === null ? 'blank' : R.tile(id).fake ? 'fake' : `${R.tile(id).c}-${R.tile(id).n}`;

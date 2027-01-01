@@ -1,7 +1,8 @@
 'use strict';
 
-const path = require('path');
+const NAMES = require('./game/names');
 const fs = require('fs');
+const path = require('path');
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
@@ -10,9 +11,15 @@ const { CLUB, RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES }
 const { PlayerStore, publicStats } = require('./store');
 const { sendState } = require('./diff');
 const { compressed, serviceWorker } = require('./shell');
+const { sharedModule, sharedFiles } = require('./shared');
 const { limiter } = require('./rateLimit');
 const BOARDS = require('./game/boards');
 const { BoardStore, BoardError } = require('./boardStore');
+const { Safety } = require('./safety');
+const { blockedOnBoard } = require('./words');
+const { serverPacks, serverPack } = require('./friendsPack');
+const { thirdParty } = require('./licenses');
+const config = require('./config');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = path.join(__dirname, '..');
@@ -32,17 +39,7 @@ app.use((_req, res, next) => {
 // In development the game's own files are never cached, so an edit shows up on reload.
 const PROD = process.env.NODE_ENV === 'production';
 const AGE = PROD ? 3600 : 0;
-/**
- * Rule files shared with the browser (dart scoring, Okey hand checks): the same CommonJS file
- * the server runs, wrapped as an ES module. The server and the players can never disagree.
- */
-const SHARED = { 'dartsBoard.js': 'game/dartsBoard.js', 'okeyRules.js': 'game/okeyRules.js', 'roomSpots.js': 'game/roomSpots.js', 'poolPhysics.js': 'game/poolPhysics.js', 'progressData.js': 'game/progressData.js' };
-/**
- * Bundles of server files that require each other (CommonJS), served as one ES module with a
- * tiny require: the board editor checks boards with exactly the code the server uses.
- */
-const BUNDLES = { 'boards.js': { entry: './boards', files: { './board': 'game/board.js', './cards': 'game/cards.js', './boards': 'game/boards.js' } } };
-app.get('/sw.js', serviceWorker({ root: ROOT, shared: SHARED, bundles: BUNDLES }));
+app.get('/sw.js', serviceWorker({ root: ROOT, shared: sharedFiles() }));
 // Text files go out compressed (Three.js: 690 KB -> 150 KB); images and the rest as they are.
 app.use('/vendor/three/addons', compressed(path.join(ROOT, 'node_modules/three/examples/jsm'), 604800), express.static(path.join(ROOT, 'node_modules/three/examples/jsm'), { maxAge: '7d' }));
 app.use('/vendor/three', compressed(path.join(ROOT, 'node_modules/three/build'), 604800), express.static(path.join(ROOT, 'node_modules/three/build'), { maxAge: '7d' }));
@@ -60,43 +57,23 @@ function iceServers() {
   return servers;
 }
 
-const sharedCache = new Map();
 app.get('/shared/:file', (req, res) => {
-  const bundle = BUNDLES[req.params.file];
-  if (bundle) {
-    const key = `bundle:${req.params.file}`;
-    if (!sharedCache.has(key)) {
-      const defs = Object.entries(bundle.files).map(([name, rel]) => `${JSON.stringify(name)}: (module, exports, require) => {
-${fs.readFileSync(path.join(__dirname, rel), 'utf8')}
-}`).join(',\n');
-      sharedCache.set(key, `const __defs = {
-${defs}
-};
-const __mods = {};
-function require(name) {
-  if (!__mods[name]) { const module = { exports: {} }; __mods[name] = module; __defs[name](module, module.exports, require); }
-  return __mods[name].exports;
-}
-export default require(${JSON.stringify(bundle.entry)});
-`);
-    }
-    res.type('application/javascript').set('Cache-Control', 'no-cache').send(sharedCache.get(key));
-    return;
-  }
-  const rel = SHARED[req.params.file];
-  if (!rel) { res.status(404).end(); return; }
-  if (!sharedCache.has(rel)) {
-    const src = fs.readFileSync(path.join(__dirname, rel), 'utf8');
-    sharedCache.set(rel, `const module = { exports: {} };
-const exports = module.exports;
-${src}
-export default module.exports;
-`);
-  }
-  res.type('application/javascript').set('Cache-Control', 'no-cache').send(sharedCache.get(rel));
+  const src = sharedModule(req.params.file);
+  if (!src) { res.status(404).end(); return; }
+  res.type('application/javascript').set('Cache-Control', 'no-cache').send(src);
 });
 
-app.get('/api/config', (_req, res) => res.json({ iceServers: iceServers() }));
+app.get('/api/config', (_req, res) => res.json({ iceServers: iceServers(), contact: config.CONTACT_EMAIL }));
+/** For the Legal pages: what the game is made of, and the licences. */
+const docs = {};
+app.get('/legal/:doc', (req, res) => {
+  const make = { assets: () => fs.readFileSync(path.join(ROOT, 'ASSETS_LICENSES.md'), 'utf8'),
+    'third-party': () => { try { return fs.readFileSync(path.join(ROOT, 'THIRD_PARTY_LICENSES'), 'utf8'); } catch { return thirdParty(ROOT); } } };
+  const k = req.params.doc;
+  if (!Object.hasOwn(make, k)) { res.status(404).end(); return; }
+  if (!docs[k] || !PROD) docs[k] = make[k]();
+  res.type('text/plain').set('Cache-Control', 'no-cache').send(docs[k]);
+});
 /** A player's recorded poker voice line (the URL carries ?v=version, so it can be cached). */
 app.get('/api/voice/:code/:id/:line', (req, res) => {
   const room = rooms.get(req.params.code);
@@ -115,12 +92,13 @@ app.use((err, _req, res, _next) => {
 });
 
 const server = http.createServer(app);
-// 3 MB: a custom Monopoly board may carry up to 2 MB of pictures (every other event checks its own size).
+// 3 MB: a custom Mitro Tycoon board may carry up to 2 MB of pictures (every other event checks its own size).
 const io = new Server(server, { maxHttpBufferSize: 3 * 1024 * 1024, pingInterval: 10000, pingTimeout: 16000 });
 const store = new PlayerStore({ databaseUrl: process.env.DATABASE_URL, file: process.env.DATA_FILE });
-const rooms = new RoomManager(io, store);
+const safety = new Safety(store);
+const rooms = new RoomManager(io, store, safety);
 const weather = new Weather({ anybody: () => [...rooms.rooms.values()].some((r) => !r.isEmpty()), tell: (kind) => io.emit('weather', kind) });
-if (process.env.WEATHER !== 'off' && process.env.MITROPOLY_TEST_HOOKS !== '1') setInterval(() => weather.tick(), 5000).unref();
+if (process.env.WEATHER !== 'off' && process.env.MAKPUB_TEST_HOOKS !== '1') setInterval(() => weather.tick(), 5000).unref();
 const boards = new BoardStore(store);
 
 // ---------- Socket helpers ----------
@@ -195,16 +173,17 @@ function enterRoom(socket, room, payload) {
   socket.data.roomCode = room.code;
   socket.join(room.channel);
 
-  const images = [...room.players.values()].filter((o) => o.image).map((o) => ({ id: o.id, image: o.image, version: o.imageVersion }));
+  const images = [...room.players.values()].filter((o) => room.imageOf(o)).map((o) => ({ id: o.id, image: o.image, version: o.imageVersion }));
   socket.emit('images', images);
   socket.emit('chatHistory', room.chat);
   socket.emit('weather', weather.kind);
   socket.emit('sidebets', room.sideBets.view());
   if (room.fame.list.length) socket.emit('fame', room.fame.view());
   if (room.raid.wall.length) socket.emit('raid', { t: 'wall', wall: room.raid.wall });
-  if (p.image) socket.to(room.channel).emit('avatarImage', { id: p.id, image: p.image, version: p.imageVersion });
+  if (room.imageOf(p)) socket.to(room.channel).emit('avatarImage', { id: p.id, image: p.image, version: p.imageVersion });
+  setBlocks(p, payload.blocks);
   room.broadcastRoom();
-  sendState(socket, 'monopoly', room.monopoly ? room.monopoly.snapshot() : null);
+  sendState(socket, 'tycoon', room.tycoon ? room.tycoon.snapshot() : null);
   sendState(socket, 'poker', room.pokerView(clientId));
   sendState(socket, 'darts', room.darts.snapshot());
   sendState(socket, 'okey', room.okey.snapshot(clientId));
@@ -213,6 +192,19 @@ function enterRoom(socket, room, payload) {
   room.players.forEach((o) => { if (o.transform && o.id !== clientId) socket.emit('move', { id: o.id, ...o.transform }); });
 
   return { code: room.code, you: clientId, board: room.boardView() };
+}
+
+/** Who this player has blocked (their own list, kept in their browser): no calls between the two. */
+function setBlocks(p, list) { p.blocks = new Set((Array.isArray(list) ? list : []).filter((id) => ID_RE.test(id)).slice(0, 200)); }
+
+function kickOut(room, id) {
+  const target = room.players.get(id);
+  if (target.connected) {
+    io.to(target.socketId).emit('kicked');
+    const ts = io.sockets.sockets.get(target.socketId);
+    if (ts) { ts.leave(room.channel); ts.data.roomCode = null; }
+  }
+  room.remove(id);
 }
 
 /** Take a socket out of its lobby as if it had disconnected. */
@@ -266,9 +258,10 @@ io.on('connection', (socket) => {
     if (payload.image !== undefined) {
       const img = sanitizeImage(payload.image);
       if (img === undefined) throw new Error('Image must be a JPG/PNG under 200 KB');
+      if (img && payload.pictureRules !== true) throw new Error('Accept the rules for pictures first');
       player.image = img;
       player.imageVersion += 1;
-      io.to(room.channel).emit('avatarImage', { id: player.id, image: img, version: player.imageVersion });
+      room.sendImage(player);
     }
     room.broadcastRoom();
   }));
@@ -303,23 +296,23 @@ io.on('connection', (socket) => {
     room.broadcastOkey();
   }));
 
-  socket.on('startMonopoly', safe(() => {
+  socket.on('startTycoon', safe(() => {
     const { room, player } = ctx(socket);
-    room.startMonopoly(player.id);
+    room.startTycoon(player.id);
   }));
 
-  socket.on('resetMonopoly', safe(() => {
+  socket.on('resetTycoon', safe(() => {
     const { room, player } = ctx(socket);
-    room.resetMonopoly(player.id);
+    room.resetTycoon(player.id);
   }));
 
   socket.on('action', safe((payload = {}) => {
     const { room, player } = ctx(socket);
-    if (!room.monopoly) throw new Error('The game has not started');
+    if (!room.tycoon) throw new Error('The game has not started');
     room.notNow();
-    const res = room.monopoly.act(player.id, String(payload.type || ''), payload.data);
+    const res = room.tycoon.act(player.id, String(payload.type || ''), payload.data);
     if (!res.ok) throw new Error(res.error);
-    room.broadcastMonopoly();
+    room.broadcastTycoon();
   }));
 
   socket.on('poker', safe((payload = {}) => {
@@ -377,7 +370,7 @@ io.on('connection', (socket) => {
     room.okeyAct(player.id, type, payload.data || {});
   }));
 
-  // ---- Blackjack, Spy, Werewolf, Liar's Table (tableGame.js checks the action's name) ----
+  // ---- Blackjack, Spiuni, Werewolf, Gënjeshtari (tableGame.js checks the action's name) ----
   socket.on('club', safe((payload = {}) => {
     const { room, player } = ctx(socket);
     throttle(socket, 'club');
@@ -430,7 +423,82 @@ io.on('connection', (socket) => {
   socket.on('lobbies', safe((payload = {}) => {
     throttle(socket, 'profile');
     const codes = Array.isArray(payload && payload.codes) ? payload.codes.slice(0, 6).map(String) : [];
-    return { open: codes.map((c) => rooms.get(c)).filter(Boolean).map((r) => ({ code: r.code, name: r.settings.lobbyName, host: (r.players.get(r.hostId) || {}).name || '', players: [...r.players.values()].filter((p) => p.connected).length, playing: r.inMonopoly(payload.clientId) })) };
+    return { open: codes.map((c) => rooms.get(c)).filter(Boolean).map((r) => ({ code: r.code, name: r.settings.lobbyName, host: (r.players.get(r.hostId) || {}).name || '', players: [...r.players.values()].filter((p) => p.connected).length, playing: r.inTycoon(payload.clientId) })) };
+  }));
+
+  /** The public lobbies, for the menu. */
+  socket.on('openLobbies', safe(() => { throttle(socket, 'profile'); return { list: rooms.openLobbies() }; }));
+
+  // ---- keeping it decent: reports, blocking, deleting everything ----
+  /** { kind: 'character' | 'voice', id, reason } about a player here, or { kind: 'board', code, reason }. */
+  socket.on('report', safe(async (payload = {}) => {
+    throttle(socket, 'report');
+    const { kind, reason } = payload || {};
+    if (kind !== 'board') {
+      const { room, player } = ctx(socket);
+      return room.report(player.id, { id: String(payload.id || ''), kind, reason });
+    }
+    const by = await boardOwner(payload);
+    const r = await boards.get(payload.code);
+    if (!r) throw new Error('No board with that code');
+    if (r.owner === by) throw new Error('That is your own board');
+    await safety.report('board', r.code, by, { name: r.spec.name, reason, open: true });
+    return {};
+  }));
+  socket.on('blocks', safe((list) => {
+    const { player } = ctx(socket);
+    throttle(socket, 'profile');
+    setBlocks(player, list);
+  }));
+
+  /** Everything about a player: the record, their boards, the reports, and their place in any lobby. */
+  socket.on('deleteAccount', safe(async (payload = {}) => {
+    throttle(socket, 'lobby');
+    const { clientId, secret, sure } = payload || {};
+    if (sure !== 'DELETE') throw new Error('Type DELETE to confirm');
+    if (!ID_RE.test(clientId || '') || !ID_RE.test(secret || '')) throw new Error('Invalid client id');
+    await store.load(clientId, secret); // only with their own key (also somebody who was banned)
+    for (const r of rooms.rooms.values()) { const p = r.players.get(clientId); if (p && p.secret !== secret) throw new Error('That player ID belongs to someone else'); }
+    rooms.rooms.forEach((r) => {
+      const p = r.players.get(clientId);
+      const s = p && io.sockets.sockets.get(p.socketId);
+      if (s) { s.leave(r.channel); s.data.roomCode = null; if (s !== socket) s.emit('deleted'); }
+    });
+    await rooms.forget(clientId);
+    await safety.forget(clientId, await boards.removeAll(clientId));
+    socket.data.boardOwner = null;
+    return {};
+  }));
+
+  /**
+   * What was reported, for the creator of the game (see creator.js): { op: 'list' | 'clear' | 'board' | 'ban' }.
+   * 'board' takes a board down by its code, also without a report (a complaint by mail).
+   */
+  socket.on('reports', safe(async (payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'profile');
+    if (!room.isCreator(player.id)) throw new Error('Only the creator of the game can do that');
+    const { op, kind, target } = payload || {};
+    const id = String(target || '').trim();
+    if (op === 'clear') { await safety.clear(String(kind), id); if (kind === 'character') rooms.rooms.forEach((r) => r.unhide(id)); }
+    else if (op === 'board') { const r = await boards.takeDown(id); await safety.clear('board', r.code); }
+    else if (op === 'ban') {
+      if (!ID_RE.test(id) || id === player.id) throw new Error('Player not found');
+      await safety.ban(id, player.id, payload.name);
+      rooms.rooms.forEach((r) => { if (r.players.has(id)) kickOut(r, id); });
+      for (const k of ['character', 'voice']) await safety.clear(k, id);
+    } else if (op !== 'list') throw new Error('Unknown action');
+    return { list: safety.list() };
+  }));
+
+  /** The host's Friends Pack: { pack } from a file, { server: id } from this server, { off: true } takes it down. */
+  socket.on('friendsPack', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'pack');
+    const { pack, server: id, off, list } = payload || {};
+    if (list) return { packs: room.open ? [] : serverPacks() };
+    room.setPack(player.id, off ? null : id ? serverPack(String(id)) : pack || {});
+    return {};
   }));
 
   /** The daily wheel by the bar. */
@@ -518,7 +586,7 @@ io.on('connection', (socket) => {
     return { list: room.club.spy.custom };
   }));
 
-  // ---- custom Monopoly boards (the editor works from the main menu too, before any lobby) ----
+  // ---- custom Mitro Tycoon boards (the editor works from the main menu too, before any lobby) ----
   /**
    * Who is asking: their player ID, checked against its saved key (a brand-new ID gets a record,
    * so from now on its boards answer to that key only).
@@ -532,7 +600,8 @@ io.on('connection', (socket) => {
     }
     return clientId;
   };
-  const loadBoard = async (from) => {
+  /** me: who is asking, already checked. */
+  const loadBoard = async (from, me) => {
     if (from && from.template) {
       const spec = BOARDS.template(String(from.template));
       if (!spec) throw new Error('No such template');
@@ -540,7 +609,13 @@ io.on('connection', (socket) => {
     }
     const r = await boards.get(from && from.code);
     if (!r) throw new Error('No board with that code');
+    if (r.owner !== me && safety.hiddenBoard(r.code)) throw new Error('That board was reported by several players and is hidden');
     return { spec: BOARDS.clone(r.spec), source: r.code, owner: r.owner, code: r.code };
+  };
+  /** Somebody else's board, opened or copied with its code: only with names anybody may use (words.js). */
+  const shareable = (b, owner) => {
+    const bad = b.code && b.owner !== owner ? blockedOnBoard(b.spec) : [];
+    if (bad.length) throw new Error(`That board can't be shared: it says ${bad.slice(0, 3).map((w) => `“${w}”`).join(', ')}. It can still be played in a private lobby.`);
   };
   socket.on('boards', safe(async (payload = {}) => {
     throttle(socket, 'boards');
@@ -551,19 +626,23 @@ io.on('connection', (socket) => {
         return { mine: await boards.list(owner), templates: Object.entries(BOARDS.TEMPLATES).map(([id, t]) => ({ id, name: t.name })), limits: BOARDS.LIMITS, icons: BOARDS.ICONS };
       }
       if (op === 'get') {
-        const b = await loadBoard(payload);
+        const b = await loadBoard(payload, owner);
+        shareable(b, owner);
         return { spec: b.spec, code: b.code, mine: b.owner === owner, source: b.source };
       }
       if (op === 'save') {
         const { board, errors } = BOARDS.check(payload.spec);
         if (errors.length) return { saved: false, errors };
-        if (payload.code) { await boards.update(String(payload.code).toUpperCase(), owner, board); return { saved: true, code: String(payload.code).toUpperCase(), spec: board }; }
-        return { saved: true, code: await boards.create(owner, board), spec: board };
+        // Kept as it is, but the editor says what stops it from being shared.
+        const blocked = blockedOnBoard(board);
+        if (payload.code) { await boards.update(String(payload.code).toUpperCase(), owner, board); return { saved: true, code: String(payload.code).toUpperCase(), spec: board, blocked }; }
+        return { saved: true, code: await boards.create(owner, board), spec: board, blocked };
       }
       if (op === 'delete') { await boards.remove(String(payload.code || '').toUpperCase(), owner); return {}; }
       if (op === 'copy') {
         // Duplicate one of yours, import someone's by share code, or start from a template.
-        const b = await loadBoard(payload);
+        const b = await loadBoard(payload, owner);
+        shareable(b, owner);
         const spec = b.spec;
         if (payload.rename !== false) spec.name = BOARDS.cleanText(`${b.code && b.owner !== owner ? '' : 'Copy of '}${spec.name}`, BOARDS.LIMITS.name).slice(0, BOARDS.LIMITS.name);
         const { board, errors } = BOARDS.check(spec);
@@ -577,11 +656,11 @@ io.on('connection', (socket) => {
     }
   }));
 
-  /** Put a board on this lobby's Monopoly table (template or share code), before the game starts. */
+  /** Put a board on this lobby's Mitro Tycoon table (template or share code), before the game starts. */
   socket.on('tableBoard', safe(async (payload = {}) => {
     const { room, player } = ctx(socket);
     throttle(socket, 'boards');
-    const b = await loadBoard(payload);
+    const b = await loadBoard(payload, player.id);
     room.setTableBoard(player.id, b.source, b.spec);
   }));
 
@@ -590,9 +669,9 @@ io.on('connection', (socket) => {
     room.setHouseRules(player.id, payload);
   }));
 
-  // Test hooks for the browser test (test/browser-games.mjs): a known Okey hand, a rigged Monopoly roll.
-  // Only when the server is started with MITROPOLY_TEST_HOOKS=1.
-  if (process.env.MITROPOLY_TEST_HOOKS === '1') {
+  // Test hooks for the browser test (test/browser-games.mjs): a known Okey hand, a rigged Mitro Tycoon roll.
+  // Only when the server is started with MAKPUB_TEST_HOOKS=1.
+  if (process.env.MAKPUB_TEST_HOOKS === '1') {
     socket.on('test:okeyHand', safe(({ hand } = {}) => {
       const { room, player } = ctx(socket);
       const r = room.okey.round;
@@ -611,20 +690,20 @@ io.on('connection', (socket) => {
       room.broadcastOkey();
     }));
     socket.on('test:raid', safe(({ real } = {}) => { const { room } = ctx(socket); room.raid.start(Boolean(real)); }));
-    // Which pull is the loud one, by seat (0: the first).
-    socket.on('test:liarsBullets', safe(({ bullets } = {}) => {
+    // Which cup is the chili, by seat (0: the first).
+    socket.on('test:chiliCups', safe(({ hot } = {}) => {
       const { room } = ctx(socket);
-      room.club.liars.game.players.forEach((p) => { if (bullets[p.seat] !== undefined) p.bullet = bullets[p.seat]; });
+      room.club.liars.game.players.forEach((p) => { if (hot[p.seat] !== undefined) p.hot = hot[p.seat]; });
     }));
-    socket.on('test:monopolyRoll', safe(({ space, owner, dice } = {}) => {
+    socket.on('test:tycoonRoll', safe(({ space, owner, dice } = {}) => {
       const { room } = ctx(socket);
-      const g = room.monopoly;
+      const g = room.tycoon;
       g.props[space].owner = owner;
       const vals = dice.map((v) => (v - 1) / 6 + 0.01);
       let k = 0;
       const rng = g.rng;
       g.rng = () => (k < vals.length ? vals[k++] : rng());
-      room.broadcastMonopoly();
+      room.broadcastTycoon();
     }));
   }
 
@@ -666,6 +745,8 @@ io.on('connection', (socket) => {
     const { room, player } = ctx(socket);
     // true / false, or { on, tableOnly } ("Voice: my table only")
     player.voice = Boolean(on && typeof on === 'object' ? on.on : on);
+    const block = player.voice && room.voiceBlock(player);
+    if (block) { player.voice = false; throw new Error(block); }
     player.voiceTable = Boolean(player.voice && on.tableOnly);
     room.broadcastRoom();
   }));
@@ -675,7 +756,8 @@ io.on('connection', (socket) => {
     const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
     if (!room || !msg || typeof msg !== 'object' || !allow(socket.data, 'rtc')) return;
     const target = room.players.get(msg.to);
-    if (!target || !target.connected) return;
+    const from = room.players.get(socket.data.clientId);
+    if (!target || !target.connected || !from || !room.mayTalk(from, target)) return;
     let size = 0;
     try { size = JSON.stringify(msg.data === undefined ? null : msg.data).length; } catch { return; }
     if (size > MAX_RTC_CHARS) return;
@@ -686,14 +768,9 @@ io.on('connection', (socket) => {
     const { room, player } = ctx(socket);
     if (player.id !== room.hostId) throw new Error('Only the host can remove players');
     if (id === player.id) throw new Error('You cannot remove yourself');
-    const target = room.players.get(id);
-    if (!target) throw new Error('Player not found');
-    if (target.connected) {
-      io.to(target.socketId).emit('kicked');
-      const ts = io.sockets.sockets.get(target.socketId);
-      if (ts) { ts.leave(room.channel); ts.data.roomCode = null; }
-    }
-    room.remove(id);
+    if (!room.players.has(id)) throw new Error('Player not found');
+    if (room.open) room.out.add(id); // among strangers: out means out. Friends may come back with the code.
+    kickOut(room, id);
   }));
 
   socket.on('leave', safe(() => {
@@ -711,9 +788,9 @@ io.on('connection', (socket) => {
   });
 });
 
-store.init().then(() => boards.init()).then(() => {
+store.init().then(() => boards.init()).then(() => safety.init()).then(() => {
   ready = true;
-  server.listen(PORT, () => console.log(`MAK PUB running on http://localhost:${PORT}`));
+  server.listen(PORT, () => console.log(`${NAMES.game} running on http://localhost:${PORT}`));
 });
 
 // Render (and Ctrl+C) stop the server with a signal: save every seated poker stack first.

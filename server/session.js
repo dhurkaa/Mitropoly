@@ -77,6 +77,14 @@ class SessionBoard {
   /** Keep a seated player's live stack in step (e.g. after a disconnect). */
   setChips(id, chips) { const r = this.rows.get(id); if (r) r.chips = chips; }
 
+  /** Somebody deleted their account: the numbers stay (the profits add up), the name goes. */
+  forget(id) {
+    const r = this.rows.get(id);
+    if (!r) return;
+    this.rows.delete(id);
+    this.rows.set(`gone-${r.joined}`, { ...r, id: `gone-${r.joined}`, name: 'Somebody', seated: false });
+  }
+
   /**
    * Rows for display, biggest winner first.
    * live: { chipsOf(id) -> number|null (seated stack), potOf(id) -> chips they have in the current pot }

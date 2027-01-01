@@ -440,17 +440,19 @@ const SOUNDS = {
 
   // ---- the Liar's Table and the Back Room ----
   heartbeat(c, d, t) { tone(c, d, t, { f: 62, f2: 42, dur: 0.13, gain: 0.55 }); tone(c, d, t + 0.2, { f: 54, f2: 38, dur: 0.16, gain: 0.4 }); return 0.4; },
-  gunCock(c, d, t) { [0, 0.13].forEach((k, i) => { hiss(c, d, t + k, { type: 'highpass', f: 2600, dur: 0.02, gain: 0.16 }); tone(c, d, t + k, { type: 'square', f: i ? 520 : 380, dur: 0.02, gain: 0.05 }); }); return 0.2; },
-  gunClick(c, d, t) { hiss(c, d, t, { type: 'highpass', f: 3200, dur: 0.018, gain: 0.3 }); tone(c, d, t, { type: 'square', f: 900, f2: 500, dur: 0.02, gain: 0.08 }); return 0.05; },
-  /** A cork and a party popper, not a gunshot. */
-  bang(c, d, t) { tone(c, d, t, { f: 420, f2: 70, dur: 0.12, gain: 0.5 }); hiss(c, d, t, { type: 'lowpass', f: 3000, f2: 500, dur: 0.16, gain: 0.4 }); for (let i = 0; i < 9; i++) tone(c, d, t + 0.1 + i * 0.05 + Math.random() * 0.03, { type: 'triangle', f: 1200 + Math.random() * 1500, dur: 0.05, gain: 0.03 }); return 0.7; },
+  /** A small clay cup lifted off its tray. */
+  cupUp(c, d, t) { [0, 0.05].forEach((k, i) => tone(c, d, t + k, { type: 'triangle', f: i ? 2100 : 1500, f2: i ? 1900 : 1300, dur: 0.06, gain: 0.08 })); return 0.15; },
+  /** A kettle that has had enough: steam out of both ears. */
+  sizzle(c, d, t) { hiss(c, d, t, { type: 'highpass', f: 2400, f2: 5200, attack: 0.12, dur: 0.7, gain: 0.16 }); tone(c, d, t + 0.1, { type: 'sine', f: 900, f2: 2300, attack: 0.25, dur: 0.6, gain: 0.07 }); return 0.9; },
+  /** A cartoon flame: whoosh, flutter, crackle. */
+  fire(c, d, t) { hiss(c, d, t, { type: 'lowpass', f: 500, f2: 1700, attack: 0.08, dur: 1.5, gain: 0.34 }); for (let i = 0; i < 14; i++) { const k = 0.1 + i * 0.1; hiss(c, d, t + k, { type: 'bandpass', f: 700 + Math.random() * 900, q: 1.4, dur: 0.07, gain: 0.14 }); } return 1.6; },
   thud(c, d, t) { tone(c, d, t + 0.45, { f: 95, f2: 45, dur: 0.2, gain: 0.5 }); hiss(c, d, t + 0.45, { type: 'lowpass', f: 500, dur: 0.12, gain: 0.25 }); return 0.8; },
   howl(c, d, t) { tone(c, d, t, { type: 'triangle', f: 330, f2: 620, attack: 0.25, dur: 0.6, gain: 0.07 }); return tone(c, d, t + 0.75, { type: 'triangle', f: 620, f2: 360, attack: 0.08, dur: 1.5, gain: 0.07 }) + 0.75; },
   rooster(c, d, t) { [[700, 0.12], [940, 0.12], [1180, 0.3], [820, 0.45]].reduce((k, [f, dur]) => { tone(c, d, t + k, { type: 'sawtooth', f, f2: f * 0.94, dur, gain: 0.03 }); return k + dur + 0.03; }, 0); return 1.2; },
   paper(c, d, t) { hiss(c, d, t, { type: 'bandpass', f: 3200, f2: 1800, q: 0.7, attack: 0.03, dur: 0.12, gain: 0.12 }); hiss(c, d, t + 0.13, { type: 'highpass', f: 2600, attack: 0.02, dur: 0.08, gain: 0.08 }); return 0.3; },
 
   // ---- the club ----
-  fanfare(c, d, t) { [[0, 392], [0.14, 392], [0.28, 392], [0.42, 523], [0.72, 466], [0.9, 523], [1.05, 659]].forEach(([k, f], i) => [1, 1.5].forEach((m) => tone(c, d, t + k, { type: 'sawtooth', f: f * m, attack: 0.02, dur: i === 6 ? 0.9 : i === 3 ? 0.3 : 0.14, gain: 0.03 }))); return 2; },
+  fanfare(c, d, t) { [[0, 392], [0.2, 494], [0.4, 587], [0.6, 440], [0.72, 523], [0.84, 659], [1.05, 784]].forEach(([k, f], i) => [1, 1.5].forEach((m) => tone(c, d, t + k, { type: 'sawtooth', f: f * m, attack: 0.02, dur: i === 6 ? 0.9 : i === 3 ? 0.3 : 0.14, gain: 0.03 }))); return 2; },
   purr(c, d, t) { for (let i = 0; i < 22; i++) hiss(c, d, t + i * 0.042, { type: 'lowpass', f: 190 + Math.sin(i * 0.3) * 50, dur: 0.03, gain: 0.3 }); return 0.95; },
   meow(c, d, t) { tone(c, d, t, { type: 'sawtooth', f: 520, f2: 820, attack: 0.06, dur: 0.2, gain: 0.03 }); return tone(c, d, t + 0.17, { type: 'sawtooth', f: 820, f2: 430, attack: 0.03, dur: 0.38, gain: 0.03 }) + 0.17; },
   bell(c, d, t) { [0, 0.28, 0.56].forEach((k) => [880, 2217, 3520].forEach((f, i) => tone(c, d, t + k, { f, dur: 0.9 / (i + 1), gain: 0.12 / (i + 1) }))); return 1.5; },

@@ -1,3 +1,4 @@
+import NAMES from '/shared/names.js';
 import { scoreTableHtml } from './chalkboard.js';
 import { TABLES, CLUB, whereText } from './tableList.js';
 import { placeLine } from './clubMenus.js';
@@ -35,7 +36,7 @@ export class Overview {
       <i class="swatch-mini" style="background:${esc(p.avatar.top)}"></i><span>${esc(p.name)}${p.id === room.hostId ? ' 👑' : ''}${p.voice ? ' 🎙️' : ''}</span>
       <b>${p.table ? whereText(p.table) : '🚶'}</b></div>`).join('')}</section>`);
     if (G) {
-      cards.push(`<section><h4>🎲 Monopoly</h4>${G.players.map((p) => {
+      cards.push(`<section><h4>🎲 ${NAMES.tycoon}</h4>${G.players.map((p) => {
         const props = G.props.filter((x) => x && x.owner === p.id).length;
         return `<div class="ov-row ${p.bankrupt ? 'off' : ''} ${p.id === me ? 'me' : ''} ${G.current === p.id && G.phase !== 'over' ? 'turn' : ''}"><i class="dot" style="background:${p.color}"></i><span>${esc(p.name)} <small>${p.bankrupt ? 'bankrupt' : `🏠 ${props}${p.inJail ? ' · in jail' : ''}`}</small></span><b>${p.bankrupt ? '—' : `${money(p.cash)} ${esc(board.currency)}`}</b></div>`;
       }).join('')}</section>`);

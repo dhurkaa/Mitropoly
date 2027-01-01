@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { Cyl, Ball, Turned, Box } from './geo.js';
+import { Cyl, Ball, Ring3, Turned, Box } from './geo.js';
+import { sweets } from './sweets.js';
 
 /**
  * Cigarettes (cosmetic): the cigarette, lighter, pack and ashtray models, and a light smoke
  * particle system (sprites, depth-tested, no lights). Positions are driven by world.js.
+ * With sweets.on (sweets.js) the same things are lollipops, their sticks and a bag of them.
  */
 
 export const SMOKE_SECONDS = 180;
@@ -16,6 +18,27 @@ const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, rough
 const paperMat = mat('#f4f1ea', { roughness: 0.9 });
 const filterMat = mat('#d9822b', { roughness: 0.85 });
 const ashMat = mat('#8b8680', { roughness: 1 });
+
+const SWEET_COLORS = ['#e5484d', '#f2a33a', '#8fce3c', '#4fb4e8', '#c86bdc'];
+let sweetSeq = 0;
+/** A lollipop on its stick, along +z like the cigarette. set(0..1): eaten; mouth(0..1): the sweet end to the lips. */
+function createLollipop() {
+  const g = new THREE.Group();
+  const turn = new THREE.Group(); // (turns around the middle of the stick)
+  turn.position.z = 0.034;
+  const stick = new THREE.Mesh(Cyl(0.0028, 0.0028, 0.068, 8), paperMat);
+  stick.rotation.x = Math.PI / 2;
+  const color = SWEET_COLORS[sweetSeq++ % SWEET_COLORS.length];
+  const candy = new THREE.Mesh(Ball(0.019, 18, 12), mat(color, { roughness: 0.15, emissive: color, emissiveIntensity: 0.12 }));
+  candy.position.z = 0.04;
+  const band = new THREE.Mesh(Ring3(0.0188, 0.0016, 6, 20), mat('#fff6e6', { roughness: 0.3 }));
+  band.position.z = 0.04;
+  band.rotation.y = 0.5;
+  stick.castShadow = candy.castShadow = true;
+  turn.add(stick, candy, band);
+  g.add(turn);
+  return { group: g, set: (f) => { const k = 1 - f * 0.6; candy.scale.setScalar(k); band.scale.setScalar(k); }, mouth: (k) => { turn.rotation.x = Math.PI * THREE.MathUtils.smoothstep(k, 0.25, 0.9); } };
+}
 
 /** A cigarette lying along +z (filter at z = 0, tip towards +z). setBurn(0..1), setGlow(0..1). */
 export function createCigarette() {
@@ -37,7 +60,10 @@ export function createCigarette() {
   const glowMat = new THREE.SpriteMaterial({ map: glowTexture(), color: '#ff7a2a', transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
   const glow = new THREE.Sprite(glowMat);
   glow.scale.setScalar(0.03);
-  g.add(filter, paper, ash, ember, glow);
+  const smoky = new THREE.Group();
+  smoky.add(filter, paper, ash, ember, glow);
+  const lolly = createLollipop();
+  g.add(smoky, lolly.group);
   [filter, paper].forEach((m) => { m.castShadow = true; });
   const tip = new THREE.Vector3();
   let burnt = 0;
@@ -47,6 +73,9 @@ export function createCigarette() {
     /** 0 = fresh, 1 = burnt down to the filter. */
     setBurn(f, ashGrow = 0) {
       burnt = THREE.MathUtils.clamp(f, 0, 1);
+      smoky.visible = !sweets.on;
+      lolly.group.visible = sweets.on;
+      lolly.set(burnt);
       ashLen = Math.min(0.022, ashGrow);
       const len = (CIG_LEN - FILTER) * (1 - burnt * 0.92);
       paper.scale.z = Math.max(0.001, len - ashLen);
@@ -56,6 +85,8 @@ export function createCigarette() {
       ember.position.z = FILTER + len;
       glow.position.z = FILTER + len + 0.002;
     },
+    /** 1: at the lips. */
+    setMouth(k) { lolly.mouth(k); },
     /** How hot the tip is: 0 = unlit, 0.3 = smouldering, 1 = during a drag. */
     setGlow(v) {
       ember.visible = v > 0.01;
@@ -74,9 +105,17 @@ export function createCigarette() {
   return api;
 }
 
-/** A cigarette butt: the filter and a short, bent, burnt stub. */
+/** A cigarette butt: the filter and a short, bent, burnt stub. Or the stick of a lollipop. */
 export function createButt({ bent = 0.5 } = {}) {
   const g = new THREE.Group();
+  if (sweets.on) {
+    const stick = new THREE.Mesh(Cyl(0.0028, 0.0028, 0.055, 8), paperMat);
+    stick.rotation.x = Math.PI / 2;
+    stick.position.z = 0.0275;
+    stick.castShadow = true;
+    g.add(stick);
+    return g;
+  }
   const filter = new THREE.Mesh(Cyl(CIG_R, CIG_R, FILTER, 8), filterMat);
   filter.rotation.x = Math.PI / 2;
   filter.position.z = FILTER / 2;
@@ -127,7 +166,7 @@ export function createPack() {
     g.fillStyle = '#f6f2e8'; g.fillRect(0, 0, 64, 96);
     g.fillStyle = '#b71c1c'; g.fillRect(0, 0, 64, 40);
     g.fillStyle = '#fff'; g.font = '700 15px Georgia, serif'; g.textAlign = 'center'; g.fillText('MAKA', 32, 26);
-    g.fillStyle = '#b71c1c'; g.font = '600 9px Georgia, serif'; g.fillText('FILTERS', 32, 62); g.fillText('20', 32, 78);
+    g.fillStyle = '#b71c1c'; g.font = '600 9px Georgia, serif'; g.fillText(sweets.on ? 'LOLLIES' : 'FILTERS', 32, 62); g.fillText('20', 32, 78);
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
@@ -147,13 +186,16 @@ export function createAshtray({ color = '#8fb3c4' } = {}) {
   const ash = new THREE.Mesh(new THREE.CircleGeometry(0.045, 16), mat('#6d6964', { roughness: 1 }));
   ash.rotation.x = -Math.PI / 2;
   ash.position.y = 0.0135;
-  g.add(glass, ash);
-  // A couple of old butts.
+  const smoky = new THREE.Group(); // ash and a couple of old butts: not with lollipops
+  smoky.visible = !sweets.on;
+  g.userData.smoky = smoky;
+  smoky.add(ash);
+  g.add(glass, smoky);
   for (let i = 0; i < 2; i++) {
     const b = new THREE.Mesh(Cyl(CIG_R, CIG_R, 0.026, 8), filterMat);
     b.rotation.set(Math.PI / 2, 0, 0.4 + i * 2.1);
     b.position.set(Math.cos(i * 2.4) * 0.025, 0.017, Math.sin(i * 2.4) * 0.025);
-    g.add(b);
+    smoky.add(b);
   }
   return g;
 }

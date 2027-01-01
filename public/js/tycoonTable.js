@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { TurnedSmooth, Box, Rounded, Cushion } from './geo.js';
-import { createToken } from './avatar.js';
+import { createToken, createBuilding, noteStack, NOTES, paintCard, deckBack } from './pieces.js';
 import { mergeStatic } from './perf.js';
 import * as TX from './textures.js';
 import PD from '/shared/progressData.js';
 import { enhance, surface } from './materials.js';
 import { simulateThrow } from './dicePhysics.js';
 import {
-  paintBoard, loadBoardImages, BOARD_SIZE, tokenSpot, houseSpots, ownerSpot, spaceCenter, worldToSpace, spaceRect, TEX, CORNER, CELL,
+  paintBoard, loadBoardImages, BOARD_SIZE, tokenSpot, houseSpots, ownerSpot, spaceCenter, worldToSpace, spaceRect, canvasToWorld, DECK_SPOTS, TEX, CORNER, CELL,
 } from './boardLayout.js';
 
 export const TABLE_TOP = 0.78;
@@ -25,21 +25,6 @@ const FACE_UP = {
   3: new THREE.Euler(0, 0, Math.PI / 2), 4: new THREE.Euler(0, 0, -Math.PI / 2),
 };
 
-/** Bill denominations and colours for the cash piles in front of each seat. */
-const BILLS = [[500, '#ffb74d'], [100, '#fff176'], [50, '#90caf9'], [20, '#a5d6a7'], [10, '#f8bbd0'], [5, '#ce93d8'], [1, '#f5f5f5']];
-
-function wrapText(g, text, maxW) {
-  const words = String(text || '').split(/\s+/);
-  const lines = [];
-  let line = '';
-  words.forEach((w) => {
-    const next = line ? `${line} ${w}` : w;
-    if (g.measureText(next).width > maxW && line) { lines.push(line); line = w; } else line = next;
-  });
-  if (line) lines.push(line);
-  return lines;
-}
-
 function dieFace(n, a = '#fafafa', b = '#c62828') {
   return TX.canvasTex(128, 128, (g) => {
     g.fillStyle = a; g.fillRect(0, 0, 128, 128);
@@ -49,7 +34,7 @@ function dieFace(n, a = '#fafafa', b = '#c62828') {
   });
 }
 
-export class MonopolyTable {
+export class TycoonTable {
   /** Board texture size; phones with little memory use 1024 (world.js). */
   static boardPixels = 2048;
 
@@ -77,20 +62,17 @@ export class MonopolyTable {
       return { x: center.x + x, z: center.z + z, yaw: Math.atan2(-dx, -dz) };
     });
 
+    this.notes = NOTES.map((n) => ({ ...n, ...noteStack(n) }));
     this.buildTable(renderer);
     this.buildChairs();
     this.buildDice();
     this.buildCash();
-    this.cards3d = []; // Chance / Community Chest cards drawn in the air
+    this.cards3d = []; // Fati and Kasa cards drawn in the air
   }
 
   // ---------------- cash in front of each seat ----------------
-  /** Bill piles on the rim in front of every seat: they grow and shrink with the player's cash. */
+  /** Piles of notes on the rim in front of every seat: they grow and shrink with the player's cash. */
   buildCash() {
-    const geo = new THREE.BoxGeometry(0.15, 1, 0.075);
-    geo.translate(0, 0.5, 0);
-    this.billGeo = geo;
-    this.billMats = BILLS.map(([, c]) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }));
     this.cash = this.seats.map((seat) => {
       const g = new THREE.Group();
       const lx = seat.x - this.center.x;
@@ -98,9 +80,10 @@ export class MonopolyTable {
       if (Math.abs(lz) > Math.abs(lx)) g.position.set(lx, TABLE_TOP, Math.sign(lz) * 2.43);
       else g.position.set(Math.sign(lx) * 2.43, TABLE_TOP, lz);
       g.rotation.y = seat.yaw;
-      const piles = BILLS.map((b, i) => {
-        const m = new THREE.Mesh(geo, this.billMats[i]);
-        m.position.set((i - (BILLS.length - 1) / 2) * 0.11, 0, (i % 2) * 0.02);
+      const piles = this.notes.map((n, i) => {
+        const m = new THREE.Mesh(n.geo, n.mat);
+        // The four biggest at the back, the small change in front.
+        m.position.set(i < 4 ? (i - 1.5) * 0.18 : (i - 5) * 0.16, 0, i < 4 ? -0.045 : 0.045);
         m.rotation.y = (i % 3 - 1) * 0.06;
         m.scale.y = 0.0001;
         m.visible = false;
@@ -121,7 +104,7 @@ export class MonopolyTable {
       const e = bySeat.get(seat);
       c.g.visible = Boolean(e);
       let rest = e ? Math.max(0, Math.floor(e.cash)) : 0;
-      BILLS.forEach(([v], i) => {
+      NOTES.forEach(({ v }, i) => {
         const n = Math.floor(rest / v);
         rest -= n * v;
         c.piles[i].target = n ? 0.004 + Math.min(40, n) * 0.0021 : 0;
@@ -142,40 +125,13 @@ export class MonopolyTable {
     });
   }
 
-  // ---------------- Chance / Community Chest in 3D ----------------
+  // ---------------- the Fati and Kasa cards in 3D ----------------
   /** The card rises from the board, flips over above it facing you, hangs there, then sinks away. */
   showCard3D({ deck, text, who }) {
-    const chance = deck === 'chance';
     const W = 0.95, H = 0.6;
-    const face = TX.canvasTex(640, 404, (g, w, h) => {
-      const grad = g.createLinearGradient(0, 0, w, h);
-      grad.addColorStop(0, chance ? '#ffd08a' : '#c4ecff');
-      grad.addColorStop(1, chance ? '#ff9f1c' : '#4fc3f7');
-      g.fillStyle = grad;
-      g.beginPath(); g.roundRect(0, 0, w, h, 34); g.fill();
-      g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 6;
-      g.beginPath(); g.roundRect(14, 14, w - 28, h - 28, 26); g.stroke();
-      g.fillStyle = '#1a1a1a';
-      g.textAlign = 'center';
-      g.font = '700 44px Fredoka, "Segoe UI", sans-serif';
-      g.fillText(chance ? '? CHANCE ?' : 'COMMUNITY CHEST', w / 2, 76);
-      g.font = '500 26px Inter, "Segoe UI", sans-serif';
-      g.fillStyle = 'rgba(0,0,0,0.6)';
-      if (who) g.fillText(`${who} drew:`, w / 2, 120);
-      g.fillStyle = '#111';
-      g.font = '600 36px Inter, "Segoe UI", sans-serif';
-      const lines = wrapText(g, text, w - 90);
-      const y0 = 150 + Math.max(0, (h - 190 - lines.length * 46) / 2);
-      lines.slice(0, 5).forEach((l, i) => g.fillText(l, w / 2, y0 + 30 + i * 46));
-    });
-    const back = TX.canvasTex(320, 202, (g, w, h) => {
-      g.fillStyle = chance ? '#ff9f1c' : '#29b6f6';
-      g.beginPath(); g.roundRect(0, 0, w, h, 18); g.fill();
-      g.fillStyle = 'rgba(255,255,255,0.9)';
-      g.font = '700 110px Fredoka, sans-serif';
-      g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText(chance ? '?' : '$', w / 2, h / 2 + 6);
-    });
+    const name = ((this.board.decks || {})[deck]) || (deck === 'fati' ? 'FATI' : 'KASA E LAGJES');
+    const face = TX.canvasTex(640, 404, (g, w, h) => paintCard(g, w, h, { deck, name, text, who }));
+    const back = TX.canvasTex(440, 278, (g, w, h) => deckBack(g, w, h, deck, name));
     const group = new THREE.Group();
     const mk = (map, flip) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map, transparent: true, toneMapped: false }));
@@ -185,8 +141,9 @@ export class MonopolyTable {
     };
     const f = mk(face, false);
     const b = mk(back, true);
-    // Lying on the board where the decks are painted (Chance one side, Chest the other).
-    const start = new THREE.Vector3(chance ? 0.8 : -0.8, this.boardY + 0.02, chance ? 0.8 : -0.8);
+    // It comes off its own pile on the board.
+    const pile = canvasToWorld(DECK_SPOTS[deck === 'fati' ? 'fati' : 'kasa'].x, DECK_SPOTS.fati.y);
+    const start = new THREE.Vector3(pile.x, this.boardY + 0.02, pile.z);
     group.position.copy(start);
     group.scale.setScalar(0.4);
     this.root.add(group);
@@ -256,7 +213,7 @@ export class MonopolyTable {
     });
 
     this.boardCanvas = document.createElement('canvas');
-    const boardTex = new THREE.CanvasTexture(TX.capCanvas(paintBoard(this.boardCanvas, this.board), MonopolyTable.boardPixels));
+    const boardTex = new THREE.CanvasTexture(TX.capCanvas(paintBoard(this.boardCanvas, this.board), TycoonTable.boardPixels));
     boardTex.colorSpace = THREE.SRGBColorSpace;
     boardTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
     this.boardMesh = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_SIZE, BOARD_SIZE), new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.75, envMapIntensity: 0.4 }));
@@ -277,12 +234,13 @@ export class MonopolyTable {
     this.highlight.visible = false;
     r.add(this.highlight);
 
-    // Money trays + card decks on the table rim for flavour
-    const bills = ['#f8f8f8', '#f8bbd0', '#fff59d', '#a5d6a7', '#90caf9', '#ffcc80', '#ce93d8'];
-    bills.forEach((c, i) => {
-      const stack = new THREE.Mesh(Box(0.16, 0.015 + i * 0.002, 0.08), new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 }));
-      stack.position.set(-0.6 + i * 0.2, TABLE_TOP + 0.01, TABLE_HALF - 0.12);
-      st.add(stack);
+    // The bank: a pile of every note on the rim
+    this.notes.forEach((n, i) => {
+      const pile = new THREE.Mesh(n.geo, n.mat);
+      pile.scale.y = 0.014 + i * 0.003;
+      pile.position.set(-0.6 + i * 0.2, TABLE_TOP + 0.002, TABLE_HALF - 0.12);
+      pile.castShadow = true;
+      st.add(pile);
     });
   }
 
@@ -355,7 +313,7 @@ export class MonopolyTable {
     const images = await loadBoardImages(board);
     if (seq !== this.boardSeq) return; // a newer board arrived meanwhile
     // On phones the picture is scaled down (and the big canvas emptied), so hand the texture the new one.
-    this.boardMesh.material.map.image = TX.capCanvas(paintBoard(this.boardCanvas, board, images), MonopolyTable.boardPixels);
+    this.boardMesh.material.map.image = TX.capCanvas(paintBoard(this.boardCanvas, board, images), TycoonTable.boardPixels);
     this.boardMesh.material.map.needsUpdate = true;
   }
 
@@ -466,7 +424,7 @@ export class MonopolyTable {
       let tok = this.tokens.get(gp.id);
       if (!tok) {
         const av = getAvatar(gp.id);
-        const obj = createToken(av ? av.cfg.token : 'car', gp.color);
+        const obj = createToken(av ? av.cfg.token : '', gp.color);
         obj.scale.setScalar(1.15);
         this.objects.add(obj);
         tok = { obj, queue: [], anim: null };
@@ -519,12 +477,9 @@ export class MonopolyTable {
     if (key === this.propKey) return;
     this.propKey = key;
     const keep = new Set([...this.tokens.values()].map((t) => t.obj));
-    [...this.objects.children].forEach((o) => { if (!keep.has(o)) { this.objects.remove(o); o.traverse((c) => c.geometry && c.geometry.dispose()); } });
+    [...this.objects.children].forEach((o) => { if (!keep.has(o)) { this.objects.remove(o); o.traverse((c) => c.geometry && !c.userData.shared && c.geometry.dispose()); } });
     const cellW = (CELL / TEX) * BOARD_SIZE;
     const cellH = (CORNER / TEX) * BOARD_SIZE;
-    const houseMat = new THREE.MeshStandardMaterial({ color: '#2e7d32', roughness: 0.4 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: '#1b5e20', roughness: 0.4 });
-    const hotelMat = new THREE.MeshStandardMaterial({ color: '#c62828', roughness: 0.4 });
     state.props.forEach((p, i) => {
       if (!p || !p.owner) return;
       const o = ownerSpot(i);
@@ -543,20 +498,7 @@ export class MonopolyTable {
       }
       if (p.houses > 0) {
         houseSpots(i, p.houses).forEach((h) => {
-          const g = new THREE.Group();
-          if (p.houses === 5) {
-            const hotel = new THREE.Mesh(Rounded(0.15, 0.07, 0.07, 2, 0.008), hotelMat);
-            hotel.position.y = 0.035;
-            g.add(hotel);
-          } else {
-            const body = new THREE.Mesh(Box(0.055, 0.045, 0.055), houseMat);
-            body.position.y = 0.0225;
-            const roof = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.035, 4), roofMat);
-            roof.position.y = 0.062;
-            roof.rotation.y = Math.PI / 4;
-            g.add(body, roof);
-          }
-          g.traverse((c) => { c.castShadow = true; });
+          const g = createBuilding(p.houses === 5);
           g.position.set(h.x, this.boardY, h.z);
           g.rotation.y = -(spaceRect(i).side * Math.PI) / 2;
           this.objects.add(g);

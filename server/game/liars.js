@@ -1,29 +1,31 @@
 'use strict';
 
 /**
- * Liar's Table, 2–4 players. Bluff with cards or dice; whoever is caught out (or accuses an honest
- * player) pulls the trigger of a cartoon revolver. Six chambers, one "BANG!" flag, and the chambers
- * are not mixed again between rounds, so every pull is more dangerous. Last one sitting wins.
+ * Gënjeshtari (The Liar), 2–4 players. Bluff with cards or dice; whoever is caught out (or accuses an
+ * honest player) drinks the next of their six little cups. Five hold water, one holds chili sauce. A
+ * player's tray stays as it is between rounds, so every drink is riskier. Last one sitting wins.
  *
- *   deck – 20 cards: 6 kings, 6 queens, 6 aces, 2 jokers (wild). Five cards each; every play is
+ *   deck – 24 cards: 7 burek, 7 kafe, 7 qebapa, 3 xhoker (wild). Five cards each; every play is
  *          1–3 cards face down, claimed to be the table card.
  *   dice – five dice each under a cup; bids on how many dice of a face are on the whole table
  *          (ones are wild), each higher than the last.
  */
 
+const NAMES = require('./names');
 const { TableGame, fail } = require('./tableGame');
 
 const SEATS = 4;
 const TURN_MS = 30000;
 const AWAY_TURN_MS = 4000;
-const PULL_MS = 8000; // to pull the trigger yourself; then it happens anyway
+const DRINK_MS = 8000; // to pick the cup up yourself; then it happens anyway
 const OVER_MS = 9000;
-const CHAMBERS = 6;
-const KINDS = ['K', 'Q', 'A'];
-/** What card number 0–19 is. */
-const kindOf = (c) => (c < 6 ? 'K' : c < 12 ? 'Q' : c < 18 ? 'A' : 'J');
-const honest = (c, table) => kindOf(c) === table || kindOf(c) === 'J';
-const NAMES = { K: 'King', Q: 'Queen', A: 'Ace' };
+const CUPS = 6;
+const CARDS = 24;
+const KINDS = ['B', 'K', 'Q'];
+/** What card number 0–23 is. */
+const kindOf = (c) => (c < 7 ? 'B' : c < 14 ? 'K' : c < 21 ? 'Q' : 'X');
+const honest = (c, table) => kindOf(c) === table || kindOf(c) === 'X';
+const CARD = { B: 'Burek', K: 'Kafe', Q: 'Qebapa' };
 
 class LiarsTable extends TableGame {
   constructor(o = {}) {
@@ -41,21 +43,21 @@ class LiarsTable extends TableGame {
       play: (id, d) => this.playCards(id, d.cards),
       bid: (id, d) => this.bid(id, d.count, d.face),
       liar: (id) => this.callLiar(id),
-      pull: (id) => this.pull(id),
+      drink: (id) => this.drink(id),
     };
   }
 
-  running() { return this.phase === 'turn' || this.phase === 'roulette'; }
+  running() { return this.phase === 'turn' || this.phase === 'drink'; }
   player(id) { return this.game ? this.game.players.find((p) => p.id === id) : null; }
   inGame(id) { const p = this.player(id); return Boolean(this.running() && p && p.alive); }
   alive() { return this.game.players.filter((p) => p.alive); }
 
   start(id, mode) {
-    if (this.seatOf(id) < 0) fail("Sit at the Liar's Table first");
+    if (this.seatOf(id) < 0) fail(`Sit at the ${NAMES.liars} first`);
     if (this.running()) fail('A game is running');
     this.needReady();
     const seats = this.occupied();
-    if (seats.length < 2) fail("Liar's Table needs at least 2 players");
+    if (seats.length < 2) fail(`${NAMES.liars} needs at least 2 players`);
     const paid = [];
     try {
       if (this.buyIn) seats.forEach((s) => { this.bank.take(this.seats[s].id, this.buyIn); paid.push(this.seats[s].id); });
@@ -67,12 +69,12 @@ class LiarsTable extends TableGame {
       mode: mode === 'dice' ? 'dice' : 'deck',
       players: seats.map((s) => ({
         seat: s, id: this.seats[s].id, name: this.seats[s].name, alive: true, hand: [], dice: [],
-        pulls: 0, bullet: Math.floor(this.rng() * CHAMBERS), // which pull is the loud one: never leaves the server
+        cups: 0, hot: Math.floor(this.rng() * CUPS), // which cup is the chili: never leaves the server
       })),
       pot: this.buyIn * seats.length,
-      table: null, turn: -1, last: null, bid: null, round: 0, shooter: null, reveal: null, winner: null,
+      table: null, turn: -1, last: null, bid: null, round: 0, drinker: null, reveal: null, winner: null,
     };
-    this.addLog(`New game of ${mode === 'dice' ? "Liar's Dice" : "Liar's Deck"}${this.buyIn ? ` for ${this.game.pot} Maka` : ''}.`);
+    this.addLog(`New game of ${mode === 'dice' ? "Liar's Dice" : NAMES.liars}${this.buyIn ? ` for ${this.game.pot} Maka` : ''}.`);
     this.newRound(this.pick(this.game.players));
   }
 
@@ -82,14 +84,14 @@ class LiarsTable extends TableGame {
     g.last = null;
     g.bid = null;
     g.reveal = null;
-    g.shooter = null;
+    g.drinker = null;
     const live = this.alive();
     if (g.mode === 'deck') {
-      const deck = this.shuffle(Array.from({ length: 20 }, (_, i) => i));
+      const deck = this.shuffle(Array.from({ length: CARDS }, (_, i) => i));
       g.players.forEach((p) => { p.hand = p.alive ? deck.splice(0, 5) : []; });
       g.table = this.pick(KINDS);
       this.step(1800, { t: 'deal', seats: live.map((p) => p.seat) });
-      this.step(1500, { t: 'tableCard', card: g.table, say: `${NAMES[g.table]}'s table` });
+      this.step(1500, { t: 'tableCard', card: g.table, say: `Everybody plays ${CARD[g.table]}` });
     } else {
       g.players.forEach((p) => { p.dice = p.alive ? Array.from({ length: 5 }, () => 1 + Math.floor(this.rng() * 6)) : []; });
       this.step(1800, { t: 'shake', seats: live.map((p) => p.seat), say: 'Shake the dice' });
@@ -132,7 +134,7 @@ class LiarsTable extends TableGame {
     if (!list.every((c) => p.hand.includes(c))) fail("You don't have those cards");
     p.hand = p.hand.filter((c) => !list.includes(c));
     g.last = { seat: p.seat, count: list.length, cards: list };
-    this.step(900, { t: 'play', seat: p.seat, count: list.length, say: `${['One', 'Two', 'Three'][list.length - 1]} ${NAMES[g.table]}${list.length > 1 ? 's' : ''}` });
+    this.step(900, { t: 'play', seat: p.seat, count: list.length, say: `${['One', 'Two', 'Three'][list.length - 1]} ${CARD[g.table]}` });
     // Players who are out of cards are skipped; if nobody else has any, the next one has to call.
     const order = this.after(p.seat);
     this.setTurn(order.find((q) => q.hand.length) || order[0]);
@@ -181,36 +183,37 @@ class LiarsTable extends TableGame {
     }
     const loser = lied ? accused : p;
     this.addLog(lied ? `${p.name} caught ${accused.name} lying.` : `${accused.name} told the truth. ${p.name} was wrong.`);
-    this.toRoulette(loser);
+    this.toCup(loser);
   }
 
-  toRoulette(p) {
-    this.game.shooter = p.seat;
+  toCup(p) {
+    this.game.drinker = p.seat;
     this.game.turn = -1;
-    this.phase = 'roulette';
-    this.step(1400, { t: 'lift', seat: p.seat, pulls: p.pulls, say: `${p.name}, your turn with the revolver` });
-    this.deadline = this.readyAt + (this.away(p.id) ? 500 : PULL_MS);
+    this.phase = 'drink';
+    this.step(1200, { t: 'lift', seat: p.seat, cups: p.cups, say: `${p.name}, pick up your next cup` });
+    this.deadline = this.readyAt + (this.away(p.id) ? 500 : DRINK_MS);
   }
 
-  pull(id) {
+  drink(id) {
     const p = this.player(id);
-    if (this.phase !== 'roulette' || !p || this.game.shooter !== p.seat) fail("It's not your turn with the revolver");
+    if (this.phase !== 'drink' || !p || this.game.drinker !== p.seat) fail("It's not your turn to drink");
     this.needReady();
-    this.doPull(p);
+    this.doDrink(p);
   }
 
-  doPull(p) {
+  doDrink(p) {
     this.deadline = 0;
-    const bang = p.pulls >= p.bullet;
-    p.pulls += 1;
-    this.step(2600, { t: 'heartbeat', seat: p.seat, pulls: p.pulls - 1 });
-    if (bang) {
-      this.step(3000, { t: 'bang', seat: p.seat, say: 'Bang!' });
-      this.addLog(`BANG! ${p.name} is out.`);
+    const chili = p.cups >= p.hot;
+    p.cups += 1;
+    this.step(2600, { t: 'heartbeat', seat: p.seat, cups: p.cups });
+    if (chili) {
+      this.step(2400, { t: 'chili', seat: p.seat, cups: p.cups, say: 'Chili!' });
+      this.step(3200, { t: 'milk', seat: p.seat });
+      this.addLog(`CHILI! ${p.name} runs for the milk and is out.`);
       this.out(p);
     } else {
-      this.step(1800, { t: 'click', seat: p.seat, pulls: p.pulls });
-      this.addLog(`Click. ${p.name} survives (${p.pulls}/6).`);
+      this.step(1800, { t: 'water', seat: p.seat, cups: p.cups });
+      this.addLog(`Only water. ${p.name} is still in (${p.cups}/6).`);
     }
     if (this.finished()) return;
     this.newRound(p.alive ? p : this.after(p.seat)[0]);
@@ -234,7 +237,7 @@ class LiarsTable extends TableGame {
       this.step(2500, { t: 'win', seat: w.seat, pot: g.pot, say: `${w.name} wins!` });
       this.addLog(`${w.name} is the last one sitting${g.pot ? ` and takes ${g.pot} Maka` : ''}.`);
     }
-    if (this.onOver) this.onOver({ winner: g.winner, pot: g.pot, players: g.players.map((p) => ({ id: p.id, name: p.name, survived: p.alive ? p.pulls : p.pulls - 1 })) });
+    if (this.onOver) this.onOver({ winner: g.winner, pot: g.pot, players: g.players.map((p) => ({ id: p.id, name: p.name, water: p.alive ? p.cups : Math.max(0, p.cups - 1) })) });
     g.pot = 0;
     this.deadline = this.readyAt + OVER_MS;
     return true;
@@ -245,12 +248,12 @@ class LiarsTable extends TableGame {
     if (!p || !p.alive || !this.running()) return;
     const g = this.game;
     const had = g.turn === p.seat;
-    const shot = g.shooter === p.seat;
+    const drinking = g.drinker === p.seat;
     this.out(p);
     this.step(0, { t: 'gone', seat: p.seat });
     if (this.finished()) return;
     // The play they left behind can't be checked against them any more: deal again.
-    if (had || shot || (g.last && g.last.seat === p.seat) || (g.bid && g.bid.seat === p.seat)) this.newRound(this.after(p.seat)[0]);
+    if (had || drinking || (g.last && g.last.seat === p.seat) || (g.bid && g.bid.seat === p.seat)) this.newRound(this.after(p.seat)[0]);
   }
 
   refund() {
@@ -280,7 +283,7 @@ class LiarsTable extends TableGame {
         else this.playCards(p.id, [p.hand.find((c) => honest(c, g.table)) ?? p.hand[0]]); // out of time: one card, an honest one if there is one
       } else if (g.bid) this.doCall(p);
       else this.bid(p.id, 1, 2);
-    } else if (this.phase === 'roulette') this.doPull(g.players.find((q) => q.seat === g.shooter));
+    } else if (this.phase === 'drink') this.doDrink(g.players.find((q) => q.seat === g.drinker));
     else if (this.phase === 'over') { this.phase = 'idle'; this.game = null; } else return false;
     return true;
   }
@@ -293,8 +296,8 @@ class LiarsTable extends TableGame {
       buyIn: this.buyIn,
       remaining: this.left(this.deadline),
       game: g && {
-        mode: g.mode, round: g.round, table: g.table, turn: g.turn, pot: g.pot, shooter: g.shooter, winner: g.winner,
-        players: g.players.map((p) => ({ seat: p.seat, id: p.id, name: p.name, alive: p.alive, cards: p.hand.length, dice: p.dice.length, pulls: p.pulls })),
+        mode: g.mode, round: g.round, table: g.table, turn: g.turn, pot: g.pot, drinker: g.drinker, winner: g.winner,
+        players: g.players.map((p) => ({ seat: p.seat, id: p.id, name: p.name, alive: p.alive, cards: p.hand.length, dice: p.dice.length, cups: p.cups })),
         last: g.last && { seat: g.last.seat, count: g.last.count }, // what they really were: only in `reveal`
         bid: g.bid,
         reveal: g.reveal,
@@ -311,4 +314,4 @@ class LiarsTable extends TableGame {
   }
 }
 
-module.exports = { LiarsTable, LIARS_SEATS: SEATS, kindOf, honest };
+module.exports = { LiarsTable, LIARS_SEATS: SEATS, CARDS, CUPS, kindOf, honest };

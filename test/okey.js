@@ -177,7 +177,7 @@ const pairGroups = Array.from({ length: 7 }, (_, i) => PAIRS.slice(i * 2, i * 2 
   ok(m.act('a', 'discard', { tile: T(B, 3) }));
   assert(!m.act('b', 'show').ok);
 }
-// Okey Plus: the winner takes the pot; losers pay extra for special finishes.
+// Okey 101: the winner takes the pot; losers pay extra for special finishes.
 {
   const bk = bank({ a: 1000, b: 1000, c: 1000, d: 1000 });
   const { g } = rigged({ mode: 'maka', bet: 100, hand: [...HAND, T(RED, 5)], ind: okeyRed9, bk });
@@ -262,8 +262,11 @@ const pairGroups = Array.from({ length: 7 }, (_, i) => PAIRS.slice(i * 2, i * 2 
   });
   assert(!sent.some((m) => m.to === room.channel && m.ev === 'okey'), 'never broadcast to the whole lobby');
 
-  // ---------------- bots: thousands of rounds ----------------
-  let seed = 7;
+  // ---------------- bots: 3000 rounds, in 5 parts of 600 that don't depend on each other ----------------
+  // (`node test/okey.js 2`: only the second part; all.js runs them side by side.)
+  const one = Number(process.argv[2]);
+  for (const part of one ? [one] : [1, 2, 3, 4, 5]) {
+  let seed = 7 * 9973 ** (part - 1) % 2147483647;
   const rng = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
   let rounds = 0;
   let wins = 0;
@@ -281,7 +284,7 @@ const pairGroups = Array.from({ length: 7 }, (_, i) => PAIRS.slice(i * 2, i * 2 
     g.start('p0', { mode: maka ? 'maka' : 'classic', bet: [25, 50, 100][game % 3] });
     const money = total();
     let guard = 0;
-    while (g.phase !== 'over' && guard++ < 4000 && rounds < 3000) {
+    while (g.phase !== 'over' && guard++ < 4000 && rounds < 600) {
       if (g.phase === 'between') {
         t += 10000; g.tick();
         if (maka && g.game.roundNo >= 6) break;
@@ -320,9 +323,10 @@ const pairGroups = Array.from({ length: 7 }, (_, i) => PAIRS.slice(i * 2, i * 2 
       if (g.phase === 'between' && r.result && r.result.winner === null) { rounds += 1; empties += 1; }
     }
     if (maka) assert.strictEqual(Object.values(bk.bal).reduce((a, b) => a + b, 0) + (g.round ? g.round.pot : 0), money, 'Maka conserved at the end');
-    if (rounds >= 3000) break;
+    if (rounds >= 600) break;
   }
-  assert(wins > 100, `bots should finish sometimes (${wins})`);
-  console.log(`OK: Okey rules, scoring, private racks and ${rounds} bot rounds (${wins} won: ${JSON.stringify(kinds)}, ${empties} ran out of tiles); tiles and Maka conserved.`);
+  assert(rounds >= 600 && wins > 20, `bots should finish sometimes (${wins} of ${rounds})`);
+  console.log(`OK: Okey rules, scoring, private racks and ${rounds} bot rounds, part ${part} (${wins} won: ${JSON.stringify(kinds)}, ${empties} ran out of tiles); tiles and Maka conserved.`);
+  }
   process.exit(0);
 })().catch((err) => { console.error(err); process.exit(1); });

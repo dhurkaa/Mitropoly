@@ -31,13 +31,13 @@ export async function start(title) {
   if (!CHROME) { console.log('SKIP: Chrome not found (set CHROME_PATH).'); process.exit(0); }
   const SHOTS = process.env.SHOTS || '';
   if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-  const tmp = mkdtempSync(join(tmpdir(), 'mitropoly-phone-'));
+  const tmp = mkdtempSync(join(tmpdir(), 'makpub-phone-'));
   const PORT = 7100 + Math.floor(Math.random() * 1800); // (Chrome refuses some ports below 7000)
   const DEBUG_PORT = 10000 + Math.floor(Math.random() * 3000);
   const T = { base: `http://localhost:${PORT}`, problems: [], failed: 0, count: 0, pages: [], shots: Boolean(SHOTS), log: '' };
   T.ok = (cond, what, detail = '') => { T.count += 1; if (cond) console.log(`  ✓ ${what}`); else { T.failed += 1; console.log(`  ✗ ${what} ${detail}`); } return Boolean(cond); };
 
-  const server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_FILE: join(tmp, 'players.json'), DATABASE_URL: '', MITROPOLY_TEST_HOOKS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_FILE: join(tmp, 'players.json'), DATABASE_URL: '', MAKPUB_TEST_HOOKS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stdout.on('data', (d) => { T.log += d; });
   server.stderr.on('data', (d) => { T.log += d; });
   for (let i = 0; i < 80 && !T.log.includes('running on'); i++) await sleep(100);
@@ -88,7 +88,7 @@ export async function start(title) {
       await S('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       await P.turn(upright);
     }
-    await S('Page.addScriptToEvaluateOnNewDocument', { source: `window.__buzz = []; navigator.vibrate = (p) => { __buzz.push(p); return true; }; localStorage.setItem('mitropoly.voiceLinesAsked', '1'); ${before}` });
+    await S('Page.addScriptToEvaluateOnNewDocument', { source: `window.__buzz = []; navigator.vibrate = (p) => { __buzz.push(p); return true; }; localStorage.setItem('makpub.voiceLinesAsked', '1'); if (!localStorage.getItem('makpub.born')) localStorage.setItem('makpub.born', '1990-01'); ${before}` });
     await S('Page.navigate', { url: T.base + path });
     await P.until(`typeof __app === 'object'`, 30000);
     return P;

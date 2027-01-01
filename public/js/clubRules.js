@@ -1,6 +1,9 @@
+import NAMES from '/shared/names.js';
+import { liarCardUrl } from './liarCards.js';
 /** Rules sheets of the newer tables: one tab per topic, with small pictures. Used by Help and the 📜 button. */
 const card = (r, s = '♠', cls = '') => `<span class="rc ${s === '♥' || s === '♦' ? 'red' : ''} ${cls}">${r}<i>${s}</i></span>`;
 const back = '<span class="rc back"></span>';
+const food = (k) => `<img class="rc-pic" src="${liarCardUrl(k)}" alt="">`;
 const row = (pic, text) => `<div class="rs-row"><div class="rs-pic">${pic}</div><div>${text}</div></div>`;
 const big = (e) => `<span class="rs-emoji">${e}</span>`;
 
@@ -26,37 +29,37 @@ export const CLUB_RULES = {
     ],
   },
   liars: {
-    title: "🔫 Liar's Table",
+    title: `🌶️ ${NAMES.liars}`,
     tabs: [
-      { label: "Liar's Deck", html: `
-        ${row(card('Q', '♥') + card('Q', '♥') + card('🃏', ''), 'The sign says which card <b>everybody plays</b> this round: Kings, Queens or Aces. Jokers count as any of them. The deck has 6 of each and 2 jokers.')}
-        ${row(back + back, 'On your turn, put down <b>1 to 3 cards, face down</b>. You always claim they are the card on the sign. True or not.')}
-        ${row(big('🫵'), 'The next player plays on, or calls <b>LIAR!</b> The last cards are turned over. If one of them was wrong, the liar goes to the revolver. If they were all right, the caller does.')}
+      { label: 'The cards', html: `
+        ${row(food('B') + food('K') + food('Q') + food('X'), '24 cards: 7 <b>Burek</b>, 7 <b>Kafe</b>, 7 <b>Qebapa</b> and 3 <b>Xhoker</b>, the goat, who passes for any of them. Everybody gets five, and the lamp shows what <b>everybody plays</b> this round.')}
+        ${row(back + back, 'On your turn, put down <b>1 to 3 cards, face down</b>. You always claim they are what the lamp says. True or not.')}
+        ${row(big('🫵'), 'The next player plays on, or shouts <b>GËNJESHTAR!</b> (liar!). The last cards are turned over. If one of them was wrong, the liar drinks. If they were all right, the one who shouted does.')}
         ${row(big('🈳'), 'If you have no cards left you are skipped. If the player after a play has none, they must call.')}` },
       { label: "Liar's Dice", html: `
         ${row(big('🎲'), 'Everybody has <b>5 dice under a cup</b>. Hold <kbd>Space</kbd> to look at yours.')}
-        ${row('<b class="rs-num">5 × ⚃</b>', 'Bid how many dice of one number lie on the <b>whole table</b>. The next bid must be higher: more dice, or the same number of dice and a higher face.')}
+        ${row('<b class="rs-num">5 × ⚃</b>', 'Say how many dice of one number lie on the <b>whole table</b>. The next player has to go higher: more dice, or the same number of dice and a higher face.')}
         ${row('<span class="rs-emoji">⚀</span>', '<b>Ones are wild</b>: they count as every number.')}
-        ${row(big('🫵'), 'Call <b>LIAR!</b> and all cups come up. Fewer than the bid: the bidder goes to the revolver. Enough: the caller does.')}` },
-      { label: 'The revolver', html: `
-        ${row(big('🔫'), 'A toy, with an orange tip. Six chambers, one of them loaded with… a flag.')}
-        ${row('<b class="rs-num">2/6</b>', 'It is never spun again, so <b>every pull is more likely</b> to be the one. The numbers show how many each player has survived.')}
-        ${row(big('💥'), '<b>BANG!</b> and you faint off your chair: you are a ghost until the game is over. The last one sitting wins, and takes the pot if there was a buy-in.')}` },
+        ${row(big('🫵'), 'Shout <b>GËNJESHTAR!</b> and every cup comes up. Fewer than was said: the one who said it drinks. Enough: the one who shouted does.')}` },
+      { label: 'The chili cups', html: `
+        ${row(big('🌶️'), 'Everybody has a tray with <b>six little cups</b>. Five hold water. One holds the hottest chili sauce in town, and nobody knows which.')}
+        ${row('<b class="rs-num">2/6</b>', 'Your tray stays as it is for the whole game, so <b>every cup is more likely</b> to be the one. The numbers show how many each player has emptied.')}
+        ${row(big('🥛'), 'Water: wipe your forehead and play on. <b>Chili</b>: you breathe fire, run for the milk and only watch until the game is over. The last one sitting wins, and takes the pot if there was a buy-in.')}` },
     ],
   },
   spy: {
-    title: '🕵️ Spy',
+    title: `🕵️ ${NAMES.spy}`,
     tabs: [
       { label: 'The round', html: `
-        ${row(big('📁'), 'Everybody gets a folder with the same <b>secret place</b> and their own role there. One of you gets “You are the SPY” instead. Hold <kbd>Space</kbd> to look.')}
-        ${row(big('💬'), 'The player in the light <b>asks anyone a question, out loud</b>. Whoever answers asks next, but not the one who just asked them. Pick who you ask with the buttons.')}
-        ${row(big('🗺️'), 'All possible places are on the <b>list of places</b>. Tap one to cross it out, just for you.')}` },
+        ${row(big('📁'), 'Every folder names the same <b>secret place</b> and gives you a job there. Every folder but one: that player is the <b>spy</b> and has to work out where you all are. Hold <kbd>Space</kbd> to look.')}
+        ${row(big('💬'), 'Whoever is in the light <b>asks somebody a question, out loud</b>, and taps who it was for. That player answers and asks the next one, but not straight back. Know enough to be believed, say little enough to give nothing away.')}
+        ${row(big('🗺️'), 'All the places it could be are on the <b>list</b>. Tap one to cross it out, just for you.')}` },
       { label: 'Finding the spy', html: `
-        ${row(big('☝️'), 'Once a round you may <b>accuse</b> somebody. Everybody else votes. The accused shows their folder only if <b>all</b> say yes.')}
-        ${row(big('⏱️'), 'When time is up there is one last vote: the most votes is accused.')}
-        ${row(big('🎯'), 'The spy can stop the round at any moment and <b>name the place</b>.')}` },
+        ${row(big('☝️'), 'You may <b>accuse</b> somebody once a round. The clock stops and the others vote: only if <b>all</b> of them agree does the folder get opened.')}
+        ${row(big('⏱️'), 'When the time is up everybody points at somebody. Most fingers: that folder is opened. A tie: the spy walks out.')}
+        ${row(big('🎯'), 'The spy may stop the round at any moment (not during a vote) and <b>name the place</b>.')}` },
       { label: 'Points', html: `
-        <table class="rs-table"><tr><td>The spy wins</td><td><b>2</b></td></tr><tr><td>… by naming the place before anybody was accused</td><td><b>4</b></td></tr><tr><td>… because an innocent player was convicted</td><td><b>4</b></td></tr><tr><td>The others win</td><td><b>1</b> each</td></tr><tr><td>… and you started the vote that caught the spy</td><td><b>+1</b></td></tr></table>` },
+        <table class="rs-table"><tr><td>The spy names the place</td><td><b>3</b></td></tr><tr><td>Somebody innocent is convicted: for the spy</td><td><b>2</b></td></tr><tr><td>Nobody is convicted: for the spy</td><td><b>1</b></td></tr><tr><td>The spy is caught: for everybody else</td><td><b>2</b> each</td></tr><tr><td>… and for the one who accused them</td><td><b>+1</b></td></tr><tr><td>The spy names the wrong place: for everybody else</td><td><b>1</b> each</td></tr></table>` },
     ],
   },
   werewolf: {

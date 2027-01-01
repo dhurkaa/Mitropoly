@@ -4,7 +4,7 @@ import { isMobile, isPhone, isIOS, isInstalled, touchDevice } from './device.js'
  * What makes the web page behave like an app on a phone: the service worker, "Add to Home
  * Screen", fullscreen + landscape, "turn your phone", "tap to start", keeping the screen awake.
  */
-const HINT_KEY = 'mitropoly.installHint';
+const HINT_KEY = 'makpub.installHint';
 const $ = (s) => document.querySelector(s);
 
 // ---------------- service worker ----------------

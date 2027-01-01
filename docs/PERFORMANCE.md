@@ -58,7 +58,7 @@ piece per joint (it was 30 meshes) and door signs are 512 px on phones. Look at 
 
 ## 16 players, every table (2026-12-09)
 Conditions: RX 6600, Chromium/ANGLE D3D11, 1440×810, 15 bots added in-page (8 at poker, 4 at Okey,
-2 at Monopoly, 1 walking) + 1 player. Whole-frame counts (shadow and bloom passes included), average
+2 at Mitro Tycoon, 1 walking) + 1 player. Whole-frame counts (shadow and bloom passes included), average
 of 6 frames; "max" is a shadow-refresh frame. Same harness as `test/browser-perf.mjs`.
 
 | Level | overview | bar | Okey | darts | lounge | room centre | over the poker table |

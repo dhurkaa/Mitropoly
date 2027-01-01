@@ -4,3 +4,6 @@ node_modules/
 data/
 .env
 .playwright-mcp/
+dist/
+# Real names and our own board: on this computer only, the repository is public.
+friends-pack/

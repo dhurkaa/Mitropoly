@@ -30,6 +30,13 @@ the secret is the only credential. All client input is untrusted.
 - **Creator password** (`server/creator.js`): compared on the server as an scrypt hash in constant time; ten wrong ones for the whole server together, then one a minute. A player who gave it gets a mark in their saved progress (an HMAC of their ID), so it is useless on another record and after the password changes; it is never sent to a browser. It only works through `record()`, so knowing the creator's ID is not enough.
 - **Weather:** the server asks api.open-meteo.com every 15 minutes while somebody is in a lobby. Only Mitrovica's coordinates are sent. `WEATHER=off` stops it.
 
+## The public release (2027-01-01)
+- **Reports and bans** (`server/safety.js`): one report per player and target, rate-limited, forgotten after 90 days; three different players hide a character's pictures or a board. Somebody with several browsers can still reach three: the creator can clear it.
+- **Pictures** are only accepted from players who agreed to the rules, and only shown in their lobby. Nothing looks at them automatically.
+- **Public lobbies** refuse blocked words and Friends Packs; whoever was sent out cannot come back in. A ban is on a player ID, so a new browser gets around it.
+- **deleteAccount** checks the key, also for banned players, and removes the record, boards, reports, pictures on the walls and the names in others' records.
+- **Voice** goes directly between players, so they can find out each other's IP address. The Privacy Policy says so.
+
 ## Open (from the server audit, 2026-12-08; verify before fixing — H2–L4 were traced by a sub-audit, not re-verified line by line)
 | ID | Finding | Suggested fix |
 |---|---|---|
@@ -52,5 +59,5 @@ idempotency key; interrupted operations are settled from pending entries at boot
 fictional: no purchase, no cash-out, no paid random rewards, nothing pay-to-win.
 
 ## Privacy
-No accounts, no email. Voice is peer-to-peer WebRTC and never recorded; recorded voice lines are
+No accounts, no email. The player can delete everything (Legal → Privacy Policy). Voice is peer-to-peer WebRTC and never recorded; recorded voice lines are
 explicit uploads kept in memory per lobby. Shirt images are sent to everyone in the lobby.

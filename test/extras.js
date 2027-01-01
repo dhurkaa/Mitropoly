@@ -1,5 +1,5 @@
 'use strict';
-/* Rebuy cooldown, darts scoring and server-side throws, cigarettes (buying, giving, smoking), Okey Plus wallets. */
+/* Rebuy cooldown, darts scoring and server-side throws, cigarettes (buying, giving, smoking), Okey 101 wallets. */
 const assert = require('assert');
 const D = require('../server/game/dartsBoard');
 const { DartsGame } = require('../server/game/darts');
@@ -377,91 +377,91 @@ const HOUR = 60 * MIN;
     const mgr = new RoomManager(io, store);
     const c = { t: 9e12 };
     const lobby = makeRoom(mgr, { cigPrice: 50 }, c);
-    const pal = join(lobby, 'pallm_00001', 'Pallm');
-    const ham = join(lobby, 'hama_000001', 'Hama');
-    await lobby.loadWallet(pal.id);
-    await lobby.loadWallet(ham.id);
-    store.update(pal.id, { chips: 1000, packs: 1, cigarettes: 0 });
-    store.update(ham.id, { cigarettes: 0, packs: 0 });
-    const left = () => lobby.cigarettesOf(pal.id);
+    const besnik = join(lobby, 'besnik00001', 'Besnik');
+    const arta = join(lobby, 'arta_000001', 'Arta');
+    await lobby.loadWallet(besnik.id);
+    await lobby.loadWallet(arta.id);
+    store.update(besnik.id, { chips: 1000, packs: 1, cigarettes: 0 });
+    store.update(arta.id, { cigarettes: 0, packs: 0 });
+    const left = () => lobby.cigarettesOf(besnik.id);
     assert.strictEqual(left(), 20, 'a pack holds 20');
     // Out of cigarettes: the message points at the machine.
-    assert.throws(() => lobby.smoke(ham.id, 'light'), /^Error: Out of cigarettes – buy a pack at the machine \(50 Maka\)$/);
+    assert.throws(() => lobby.smoke(arta.id, 'light'), /^Error: Out of cigarettes – buy a pack at the machine \(50 Maka\)$/);
     // Each one lit comes out of your own pack: 20 → 19 → …
-    pal.transform = { x: 0, y: 0, z: 3 };
-    lobby.smoke(pal.id, 'light');
+    besnik.transform = { x: 0, y: 0, z: 3 };
+    lobby.smoke(besnik.id, 'light');
     assert.strictEqual(left(), 19);
     // Giving one: out of the giver's pack, into the receiver's.
-    ham.transform = { x: 1, y: 0, z: 3 };
+    arta.transform = { x: 1, y: 0, z: 3 };
     c.t += 5000;
-    const offer = lobby.offerGift(pal.id, { to: ham.id, kind: 'cig' }).offer;
-    lobby.answerGift(ham.id, { offer, accept: true });
-    assert.deepStrictEqual([left(), lobby.cigarettesOf(ham.id)], [18, 1], 'the gift comes out of the giver\'s pack');
+    const offer = lobby.offerGift(besnik.id, { to: arta.id, kind: 'cig' }).offer;
+    lobby.answerGift(arta.id, { offer, accept: true });
+    assert.deepStrictEqual([left(), lobby.cigarettesOf(arta.id)], [18, 1], 'the gift comes out of the giver\'s pack');
     // C C: the choice. Standing away from any ashtray, "put it out" stubs it underfoot.
-    lobby.smoke(pal.id, 'finish');
+    lobby.smoke(besnik.id, 'finish');
     const fin = sent.filter((m) => m.ev === 'smokeFx' && m.data.op === 'finish').pop();
-    assert(fin && fin.data.id === pal.id && fin.data.seconds === 6, 'everyone hears about the 6-second choice');
-    lobby.smoke(pal.id, 'puff');
-    assert(!sent.some((m) => m.ev === 'smokeFx' && m.data.op === 'puff' && m.data.id === pal.id), 'no more drags while choosing');
-    lobby.smoke(pal.id, 'out');
+    assert(fin && fin.data.id === besnik.id && fin.data.seconds === 6, 'everyone hears about the 6-second choice');
+    lobby.smoke(besnik.id, 'puff');
+    assert(!sent.some((m) => m.ev === 'smokeFx' && m.data.op === 'puff' && m.data.id === besnik.id), 'no more drags while choosing');
+    lobby.smoke(besnik.id, 'out');
     const out = sent.filter((m) => m.ev === 'smokeFx' && m.data.op === 'out').pop();
     assert(out.data.tray === -1 && out.data.pos, 'not near an ashtray: stubbed out underfoot');
     // Next to the bar's ashtray: ground into it, and the ashtray fills up.
     const bar = require('../server/game/roomSpots').ASHTRAYS[6];
-    pal.transform = { x: bar.x + 0.5, y: 0, z: bar.z + 0.6 };
+    besnik.transform = { x: bar.x + 0.5, y: 0, z: bar.z + 0.6 };
     c.t += 2000;
-    lobby.smoke(pal.id, 'light');
-    lobby.smoke(pal.id, 'finish');
-    lobby.smoke(pal.id, 'out');
+    lobby.smoke(besnik.id, 'light');
+    lobby.smoke(besnik.id, 'finish');
+    lobby.smoke(besnik.id, 'out');
     assert.strictEqual(sent.filter((m) => m.ev === 'smokeFx' && m.data.op === 'out').pop().data.tray, 6, 'next to an ashtray: into it');
     assert.strictEqual(lobby.trays[6], 1);
     // Seated: always the table's ashtray.
-    await lobby.sit(pal.id, 'poker', 0);
-    pal.transform = { x: 6.2, y: 0, z: 0.5 + 2.05 };
-    lobby.smoke(pal.id, 'light');
-    lobby.smoke(pal.id, 'finish');
-    lobby.smoke(pal.id, 'out');
+    await lobby.sit(besnik.id, 'poker', 0);
+    besnik.transform = { x: 6.2, y: 0, z: 0.5 + 2.05 };
+    lobby.smoke(besnik.id, 'light');
+    lobby.smoke(besnik.id, 'finish');
+    lobby.smoke(besnik.id, 'out');
     const seatedOut = sent.filter((m) => m.ev === 'smokeFx' && m.data.op === 'out').pop().data;
     assert([2, 3].includes(seatedOut.tray), 'seated at poker: into the poker table\'s ashtray');
-    lobby.stand(pal.id);
+    lobby.stand(besnik.id);
     // Flick: the server picks the outcome; a chat line announces it; there's a cooldown.
-    pal.transform = { x: 0, y: 0, z: 3 };
-    ham.transform = { x: 1.5, y: 0, z: 3 };
-    ham.drink = { type: 'beer', sips: 8 };
+    besnik.transform = { x: 0, y: 0, z: 3 };
+    arta.transform = { x: 1.5, y: 0, z: 3 };
+    arta.drink = { type: 'beer', sips: 8 };
     const seen = new Set();
     for (let i = 0; i < 80 && seen.size < 7; i++) {
       c.t += 21000;
-      if (left() < 2) store.update(pal.id, { packs: 1 });
-      lobby.smoke(pal.id, 'light');
-      lobby.smoke(pal.id, 'finish');
-      const res = lobby.smoke(pal.id, 'flick');
+      if (left() < 2) store.update(besnik.id, { packs: 1 });
+      lobby.smoke(besnik.id, 'light');
+      lobby.smoke(besnik.id, 'finish');
+      const res = lobby.smoke(besnik.id, 'flick');
       seen.add(res.outcome);
       const fx = sent.filter((m) => m.ev === 'flickFx').pop().data;
       assert.strictEqual(fx.outcome, res.outcome);
       const line = sent.filter((m) => m.ev === 'chat').pop().data;
-      assert(line.sys && line.text.startsWith('😎 Pallm flicked a cigarette…'), line.text);
-      if (fx.outcome === 'head') assert(fx.target === ham.id && /bounced off Hama's head!/.test(line.text));
-      if (fx.outcome === 'drink') { assert(/Hama's beer!/.test(line.text)); assert(lobby.publicPlayers().find((p) => p.id === ham.id).drink.cloudy, 'their drink goes cloudy'); }
+      assert(line.sys && line.text.startsWith('😎 Besnik flicked a cigarette…'), line.text);
+      if (fx.outcome === 'head') assert(fx.target === arta.id && /bounced off Arta's head!/.test(line.text));
+      if (fx.outcome === 'drink') { assert(/Arta's beer!/.test(line.text)); assert(lobby.publicPlayers().find((p) => p.id === arta.id).drink.cloudy, 'their drink goes cloudy'); }
       if (fx.outcome === 'ashtray') assert(Number.isInteger(fx.tray) && /Nothing but net!/.test(line.text));
       if (fx.outcome === 'dartboard') assert(Math.hypot(fx.board.x, fx.board.y) <= 0.3 && (fx.bull ? /BULLSEYE\?!/ : /dartboard/).test(line.text));
       if (fx.outcome === 'wall') assert(fx.via && fx.end && fx.end.y < 0.05);
     }
     assert.strictEqual(seen.size, 7, `every outcome comes up (${[...seen].join(', ')})`);
-    lobby.smoke(pal.id, 'light');
-    lobby.smoke(pal.id, 'finish');
-    assert.throws(() => lobby.smoke(pal.id, 'flick'), /flick again in \d+ s/, 'a short cooldown between flicks');
-    lobby.smoke(pal.id, 'out');
+    lobby.smoke(besnik.id, 'light');
+    lobby.smoke(besnik.id, 'finish');
+    assert.throws(() => lobby.smoke(besnik.id, 'flick'), /flick again in \d+ s/, 'a short cooldown between flicks');
+    lobby.smoke(besnik.id, 'out');
     assert(!lobby.darts.game, 'a butt in the dartboard never counts in a darts game');
     // The last one out of a pack: the empty pack is crumpled and thrown away.
-    store.update(pal.id, { cigarettes: 1, packs: 0 });
+    store.update(besnik.id, { cigarettes: 1, packs: 0 });
     const before = sent.filter((m) => m.ev === 'packFx').length;
     c.t += 2000;
-    lobby.smoke(pal.id, 'light');
+    lobby.smoke(besnik.id, 'light');
     assert.strictEqual(left(), 0);
     assert.strictEqual(sent.filter((m) => m.ev === 'packFx').length, before + 1, 'empty pack: crumpled and tossed');
-    lobby.smoke(pal.id, 'finish');
-    lobby.smoke(pal.id, 'out');
-    assert.throws(() => lobby.smoke(pal.id, 'light'), /Out of cigarettes/, '0 left: buy a new pack');
+    lobby.smoke(besnik.id, 'finish');
+    lobby.smoke(besnik.id, 'out');
+    assert.throws(() => lobby.smoke(besnik.id, 'light'), /Out of cigarettes/, '0 left: buy a new pack');
     // Ashtray counts go out with the room data (late joiners see full ashtrays).
     const roomMsg = sent.filter((m) => m.ev === 'room').pop().data;
     assert.deepStrictEqual(roomMsg.trays, lobby.trays);
@@ -469,7 +469,7 @@ const HOUR = 60 * MIN;
     // The count is saved with the player.
     await store.flush();
     const reread = await makeStore(file);
-    assert.strictEqual((await reread.load(ham.id, 'secret-of-hama_000001')).cigarettes, 1);
+    assert.strictEqual((await reread.load(arta.id, 'secret-of-arta_000001')).cigarettes, 1);
   }
 
   // ======================= darts entry fees through the wallet =======================
@@ -493,7 +493,7 @@ const HOUR = 60 * MIN;
     assert(r.dart && Number.isFinite(r.dart.x) && r.dart.where, 'the server answers with where it landed');
   }
 
-  // ======================= Okey Plus uses the wallet =======================
+  // ======================= Okey 101 uses the wallet =======================
   {
     const c = { t: 7e12 };
     const lobby = makeRoom(manager, {}, c);
@@ -532,7 +532,7 @@ const HOUR = 60 * MIN;
     await lobby.dartsAct(d.id, 'create', { mode: '501' });
     const dBefore = lobby.walletOf(d.id);
     await manager.saveAll();
-    assert.deepStrictEqual(ids.map((id) => lobby.walletOf(id)), [1000, 1000], 'Okey Plus bets come back if the server stops mid-round');
+    assert.deepStrictEqual(ids.map((id) => lobby.walletOf(id)), [1000, 1000], 'Okey 101 bets come back if the server stops mid-round');
     assert.strictEqual(lobby.walletOf(d.id), dBefore + 50, 'so does a darts entry fee');
   }
 

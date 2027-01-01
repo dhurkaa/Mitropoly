@@ -1,10 +1,10 @@
-# MAK PUB (formerly MITROPOLY)
+# MakPub
 
-A 3D first-person clubhouse for friends, in the browser: Monopoly-style board game, Texas Hold'em,
+A 3D first-person clubhouse for friends, in the browser: Mitro Tycoon-style board game, Texas Hold'em,
 Okey and darts in one room, with caricature characters, proximity voice and a persistent fictional
-currency (Maka). Renamed MAK PUB on 2026-12-09; the default Monopoly board keeps the name
-MITROPOLY, and localStorage keys / the `mitropoly-player:` key-hash salt are unchanged on purpose
-(renaming them would lose everyone's wallet). Codename for the 2.0 work: **Ascension**
+currency (Maka). All names are in `server/game/names.js`: the game is **MakPub**, the board game **Mitro Tycoon**.
+Wallets and boards saved under the old name are moved over by `server/legacy.js` and a script in `index.html`:
+never remove those, or people lose their Maka. Codename for the 2.0 work: **Ascension**
 (merged). The **club expansion** (branch `club-expansion`) was merged into `main` on 2027-01-01.
 
 > This file is the project's own. A `CLAUDE.md` one folder up (TuneVerdict, an unrelated thesis
@@ -21,17 +21,34 @@ The owner's 13-section request (`docs/CLUB_SPEC.md`) is built and playable, apar
 "Not built". It was merged into `main` and pushed on 2027-01-01, at the owner's request (`main` is what gets
 deployed: new work goes on a branch, and merging stays the owner's decision).
 
-### Status by section of the request
+### The public release (2027-01-01)
+The game was made safe to publish: our own names, board, prices, cards, art, tiles, tunes and brands, and the
+screens that a public game needs. What matters when you work on it:
+- **Words:** names of other games and real brands stay out of everything, comments included. `server/blocked-words.txt`
+  is the list (also used for public lobbies and shared boards); `npm run build:public` and `test/build.js` check it.
+- **Assets:** every file in `public/` that isn't code goes into `ASSETS_LICENSES.md` in the same commit, or the build fails.
+- **Friends Pack:** the real names and the old board are in `friends-pack/`, **on the owner's PC only**. The repository is
+  public, so the folder is in `.gitignore`: never commit it or write those names anywhere else. Packs load only in
+  private lobbies.
+- **Gambling note, age question, rules for pictures, reports, blocking, deleting an account:** `safety.js` (server and
+  browser), `legal.js`, `sweets.js`. When something new is stored about a player, `deleteAccount` must remove it and the
+  Privacy Policy must name it.
+- `dist/public` is what gets uploaded to a store; `store/itch.md` is the text for the page.
+- Still to do by the owner: set `CONTACT_EMAIL` on the server, have the legal texts read by somebody who knows the law,
+  take new screenshots, and get a weather plan (`OPEN_METEO_KEY`) or `WEATHER=off` before earning money with it.
+- Not in the game, so nothing to make safe: Discord posts, karaoke, playable arm wrestling, characters from a picture.
+
+### Status by section of the earlier request
 | # | Section | Status |
 |---|---|---|
 | 1 | Bigger venue | Built: areas, map (M), optional small map, TVs, wheel, bouncer and VIP Lounge, cell, evidence locker, Wall of Jail, Wall of Fame. Okey and Darts still stand in the Main Hall, not the Games Room |
 | 2–4 | Live dealers, poker dealer, Blackjack | Built |
-| 5–7 | Spy, Werewolf, Liar's Table | Built, with a screen for the host's own Spy locations |
+| 5–7 | Spiuni, Werewolf, Gënjeshtari | Built, with a screen for the host's own places |
 | 8 | Pool | Built: 8-ball, server physics |
 | 9 | Shared rules for tables | Built, with chalkboards |
 | 10 | Main menu | Built, except the options the server has no support for (see below) |
 | 11 | Progression and events | Mostly built: levels, achievements, challenges, wheel, locker, cat, happy hour, power cuts, raids, photo mode, bounties, side bets, tipsy/asleep, real sky and weather |
-| 12 | Tests | Built: 23 node suites, browser and phone groups for every new table and the club's life |
+| 12 | Tests | Built: 26 node suites, browser and phone groups for every new table and the club's life |
 | 13 | Interior redesign and themes | Built: six interiors and seasonal decor |
 
 ### Not built
@@ -70,7 +87,7 @@ deployed: new work goes on a branch, and merging stays the owner's decision).
 
 ### The owner's decisions and wishes
 - Commit, push or deploy only when asked; branch first if on `main`. No force-push.
-- The name stays MAK PUB. Characters from a picture were removed because the 3D service costs money;
+- The name stays MakPub. Characters from a picture were removed because the 3D service costs money;
   the code is on the branch `characters-from-a-picture`. Don't bring it back or add paid services.
 - Maka is never bought or cashed out with real money.
 - **Pool:** drag back sets the power, release shoots (`poolStroke.js`). The push forward and the power-bar setting
@@ -86,9 +103,10 @@ deployed: new work goes on a branch, and merging stays the owner's decision).
 ```
 npm ci                 # install (lockfile)
 npm start              # http://localhost:3000   (npm run dev = restart on change)
-npm test               # 23 node suites: rules, bot games, poker, persistence, okey, darts, security, blackjack, pool, progress, raids, venue…
+npm test               # 26 node suites: rules, bot games, poker, persistence, okey, darts, security, blackjack, pool, progress, raids, venue…
+npm run build:public   # dist/public: the copy for a store; stops on a banned word, a real name or an asset without a licence
 npm run test:phone     # the game by touch on an emulated phone and iPad; ANGLE=d3d11 uses the graphics card
-npm run test:browser   # 8 headless-Chrome suites incl. Okey view and the 16-player benchmark (slow: software GL)
+npm run test:browser   # 9 headless-Chrome suites incl. Okey view and the 16-player benchmark (slow: software GL)
 ```
 Env: see `.env.example`. With no `DATABASE_URL` wallets are saved in `data/players.json`.
 `npm ci` may report Prisma's install scripts as blocked (npm 12 `allowScripts`); the JSON store
@@ -97,11 +115,11 @@ works without Prisma. For PostgreSQL run `npx prisma generate` once.
 ## Architecture in one screen
 - `server/index.js` Express + Socket.IO: events, rate limits, identity admission, WebRTC relay.
 - `server/rooms.js` lobbies, seats, wallet, cigarettes, gifts, hooks into the games.
-- `server/game/*` pure rules engines (Monopoly `engine.js`, `poker.js`, `okey.js`, `darts.js`, and the
+- `server/game/*` pure rules engines (Mitro Tycoon `engine.js`, `poker.js`, `okey.js`, `darts.js`, and the
   new tables on top of `tableGame.js`).
   Three files are served to the browser as ES modules via `/shared/:file`.
 - `server/store.js` player records: PostgreSQL (Prisma) or a JSON file; write-behind cache.
-- `server/game/boards.js` custom Monopoly boards (also served to the browser as `/shared/boards.js`);
+- `server/game/boards.js` custom Mitro Tycoon boards (also served to the browser as `/shared/boards.js`);
   `server/boardStore.js` saves them. The engine reads names/prices/rents/cards from `game.B`.
 - `public/js/world.js` renderer, input, cameras, players. `room.js` the clubhouse.
   `atmosphere.js` captured reflections / contact shadows / dust. `postfx.js` the frame pipeline (floor

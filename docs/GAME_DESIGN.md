@@ -13,7 +13,7 @@ a fireplace, bad posters of the regulars, and voices that get quieter when you w
 5. **It runs on your cousin's laptop.** No install, no account, playable on Potato.
 
 ## What exists (see README for rules)
-Monopoly-style board game (2–8, auctions, trades, rent mercy), Texas Hold'em (2–8, side pots,
+Mitro Tycoon-style board game (2–8, auctions, trades, rent mercy), Texas Hold'em (2–8, side pots,
 saved bankroll, peeking, voice lines, chalk scoreboard), Okey (2–4, classic or for Maka),
 darts (1–8: 301/501, Cricket, Cricket-Style 21, Around the Clock), bar with six drinks,
 cigarettes with a seven-outcome flick, six emotes, proximity voice, three room moods.
@@ -29,5 +29,5 @@ cigarettes with a seven-outcome flick, six emotes, proximity voice, three room m
 - Progression is cosmetic and earned by playing: clothes, hats, emotes, tokens, card backs, dart
   flights, titles. No grind walls, no random paid rewards.
 - Branding: the property game should move to original naming and artwork before any commercial
-  release ("Monopoly" is a trademark; the mechanics are fine, the name and board identity are not
+  release ("Mitro Tycoon" is a trademark; the mechanics are fine, the name and board identity are not
   ours). Owner decision pending — see DECISIONS.md.

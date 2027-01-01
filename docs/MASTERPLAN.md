@@ -1,4 +1,4 @@
-# Masterplan — MITROPOLY Ascension
+# Masterplan — MITRO TYCOON Ascension
 
 Goal: a browser clubhouse friends want to spend evenings in. Quality over quantity; the existing
 personality (Maka, caricatures, posters, inside jokes) is the product, not decoration.
@@ -8,7 +8,7 @@ personality (Maka, caricatures, posters, inside jokes) is the product, not decor
 | 0 Foundation | clone, audit, baselines, docs, CI | **done** (2026-12-08) |
 | 1 Graphics | room atmosphere, materials, lighting, furniture, menu, HUD | **started**: atmosphere pass + presets shipped; furniture models, menu, HUD restyle open |
 | 2 Animation & immersion | locomotion, expressions, first-person hands, cameras, audio | not started |
-| 3 Perfect the four games | Monopoly, Poker, Okey, Darts feel and UI | not started |
+| 3 Perfect the four games | Mitro Tycoon, Poker, Okey, Darts feel and UI | not started |
 | 4 Multiplayer & security | identity, wallet ledger, reconnection, abuse | **started**: critical wallet hole + rate limits fixed; see SECURITY.md for the open list |
 | 5 Social | activities, creator, profiles, achievements, moderation | not started |
 | 6 Expansion | one new game (eight-ball billiards preferred) | not started |

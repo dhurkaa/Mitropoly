@@ -1,6 +1,6 @@
 'use strict';
 /*
- * Custom Monopoly boards: validation, saving / editing / copying / deleting (owner only), share
+ * Custom Mitro Tycoon boards: validation, saving / editing / copying / deleting (owner only), share
  * codes, a JSON round trip, a game played on a custom board, and a board locked into a running game.
  */
 const assert = require('assert');
@@ -17,30 +17,30 @@ const png = (bytes) => `data:image/png;base64,${Buffer.alloc(bytes, 7).toString(
 
 (async () => {
   // ======================= templates =======================
-  ['mitropoly', 'classic', 'blank'].forEach((t) => assert.deepStrictEqual(errorsOf(BOARDS.template(t)), [], `${t} is valid`));
-  assert.strictEqual(BOARDS.template('mitropoly').spaces[39].name, 'Mercedes C220');
+  ['tycoon', 'village', 'blank'].forEach((t) => assert.deepStrictEqual(errorsOf(BOARDS.template(t)), [], `${t} is valid`));
+  assert.strictEqual(BOARDS.template('tycoon').spaces[39].name, 'Kulla e Sahatit');
   assert.strictEqual(BOARDS.template('blank').spaces[1].name, 'Street 1');
 
   // ======================= validation =======================
   {
     const b = BOARDS.blank();
     b.spaces[1].name = '   ';
-    b.spaces[3].name = 'Street 3'; // duplicate of space 6 ("Street 3")
-    b.spaces[6].rent = [10, 50, 40, 300, 400, 500]; // falls after 1 house
-    b.spaces[8].price = -5;
-    b.spaces[9].price = 12.5;
-    b.groups.red.houseCost = 100000;
-    b.spaces[4].amount = 'lots';
-    b.chance[7].amount = -1;
+    b.spaces[2].name = 'Street 3'; // duplicate of space 4 ("Street 3")
+    b.spaces[4].rent = [10, 50, 40, 300, 400, 500]; // falls after 1 house
+    b.spaces[5].price = -5;
+    b.spaces[7].price = 12.5;
+    b.groups.lime.houseCost = 100000;
+    b.spaces[8].amount = 'lots';
+    b.fati[7].amount = -1;
     const e = errorsOf(b);
     assert(has(e, 'spaces.1.name', /empty/), 'empty name refused');
-    assert(has(e, 'spaces.6.name', /twice/) || has(e, 'spaces.3.name', /twice/), 'duplicate property names refused');
-    assert(has(e, 'spaces.6.rent', /go up/), 'falling rents refused');
-    assert(has(e, 'spaces.8.price', /negative|less than/), 'negative prices refused');
-    assert(has(e, 'spaces.9.price', /whole number/), 'non-integer values refused');
-    assert(has(e, 'groups.red.houseCost', /more than 99,999/), 'values over 99,999 refused');
-    assert(has(e, 'spaces.4.amount', /whole number/), 'a tax must be a number');
-    assert(has(e, 'chance.7.amount', /negative/), 'card amounts too');
+    assert(has(e, 'spaces.4.name', /twice/) || has(e, 'spaces.2.name', /twice/), 'duplicate property names refused');
+    assert(has(e, 'spaces.4.rent', /go up/), 'falling rents refused');
+    assert(has(e, 'spaces.5.price', /negative|less than/), 'negative prices refused');
+    assert(has(e, 'spaces.7.price', /whole number/), 'non-integer values refused');
+    assert(has(e, 'groups.lime.houseCost', /more than 99,999/), 'values over 99,999 refused');
+    assert(has(e, 'spaces.8.amount', /whole number/), 'a tax must be a number');
+    assert(has(e, 'fati.7.amount', /negative/), 'card amounts too');
   }
   {
     const b = BOARDS.blank();
@@ -64,20 +64,31 @@ const png = (bytes) => `data:image/png;base64,${Buffer.alloc(bytes, 7).toString(
     assert.deepStrictEqual(errorsOf(b), [], 'pictures within the limits are fine');
   }
 
+  // ======================= boards from before the layout changed =======================
+  {
+    const old = { v: 1, name: 'Old', title: 'OLD', currency: 'Lek', groups: { brown: { color: '#123456', houseCost: 51 }, darkblue: { color: '#654321', houseCost: 201 } }, spaces: Array.from({ length: 40 }, (_, i) => ({ name: `Old ${i}` })) };
+    Object.assign(old.spaces[1], { price: 61, rent: [2, 10, 30, 90, 160, 250], photo: png(1000) }); Object.assign(old.spaces[39], { price: 401 }); old.spaces[38].amount = 77; old.spaces[5].price = 201;
+    const { board, errors } = BOARDS.check(old);
+    assert.deepStrictEqual(errors, [], 'an old board still loads');
+    assert.deepStrictEqual([board.v, board.spaces[1].name, board.spaces[1].price, board.spaces[1].rent[5], board.spaces[1].photo === old.spaces[1].photo], [2, 'Old 1', 61, 250, true], 'the first street stays the first street');
+    assert.deepStrictEqual([board.spaces[2].name, board.spaces[39].price, board.spaces[35].amount, board.spaces[6].name, board.spaces[6].price], ['Old 3', 401, 77, 'Old 5', 201], 'streets, stations and taxes move to their new places');
+    assert.deepStrictEqual([board.groups.copper.color, board.groups.night.houseCost, board.spaces[0].name], ['#123456', 201, 'PAYDAY'], 'colours are kept, the corners are the new ones');
+  }
+
   // ======================= a game on a custom board =======================
   {
     const b = BOARDS.blank();
     b.currency = 'Lek';
     b.goSalary = 333;
     b.spaces[1] = { ...b.spaces[1], name: 'Rruga e Kalasë', price: 77, rent: [9, 45, 135, 400, 625, 900] };
-    b.spaces[4].name = 'Tatimi';
-    b.spaces[4].amount = 123;
+    b.spaces[8].name = 'Tatimi';
+    b.spaces[8].amount = 123;
     b.spaces[0].name = 'START';
-    b.chance[1].text = 'Shko te {GO} dhe merr {salary}.';
-    b.chest[1].amount = 444; // "Bank error in your favour"
+    b.fati[1].text = 'Shko te {payday} dhe merr {salary}.';
+    b.kasa[1].amount = 444; // the fund was counted twice
     const board = BOARDS.compile(BOARDS.check(b).board);
-    assert.strictEqual(board.CHANCE[1].text, 'Shko te START dhe merr 333 Lek.', 'card placeholders use the board');
-    assert.strictEqual(board.CHEST[1].text, 'Bank error in your favour. Collect 444 Lek.');
+    assert.strictEqual(board.FATI[1].text, 'Shko te START dhe merr 333 Lek.', 'card placeholders use the board');
+    assert(/Collect 444 Lek\.$/.test(board.KASA[1].text), board.KASA[1].text);
     let roll = [];
     const g = new Game([{ id: 'a', name: 'A', seat: 0 }, { id: 'b', name: 'B', seat: 1 }], { board, rng: () => (roll.length ? roll.shift() : 0.5) });
     g.turn = 0;
@@ -88,7 +99,7 @@ const png = (bytes) => `data:image/png;base64,${Buffer.alloc(bytes, 7).toString(
     g.landOn(a);
     assert.strictEqual(g.phase, 'buy');
     assert(g.act('a', 'buy').ok);
-    assert.strictEqual(a.cash, 1500 - 77, 'the price comes from the board');
+    assert.strictEqual(a.cash, 2000 - 77, 'the price comes from the board');
     assert(/Rruga e Kalasë for 77 Lek/.test(g.log.map((l) => l.text).join('\n')), 'names and currency in the log');
     // B lands on it: base rent 9.
     g.phase = 'roll'; g.turn = 1;
@@ -96,21 +107,21 @@ const png = (bytes) => `data:image/png;base64,${Buffer.alloc(bytes, 7).toString(
     g.landOn(b2);
     assert.strictEqual(g.rent.amount, 9, 'rent from the board');
     g.settleRent(false);
-    assert.strictEqual(b2.cash, 1500 - 9);
+    assert.strictEqual(b2.cash, 2000 - 9);
     // The tax space charges the board's amount.
     g.phase = 'roll';
-    g.moveTo(b2, 4);
+    g.moveTo(b2, 8);
     g.landOn(b2);
-    assert.strictEqual(b2.cash, 1500 - 9 - 123, 'tax from the board');
-    // Passing GO pays the board's salary.
+    assert.strictEqual(b2.cash, 2000 - 9 - 123, 'tax from the board');
+    // Passing payday pays the board's salary.
     g.moveTo(b2, 39);
     g.moveBy(b2, 2);
-    assert.strictEqual(b2.cash, 1500 - 9 - 123 + 333, 'GO salary from the board');
+    assert.strictEqual(b2.cash, 2000 - 9 - 123 + 333, 'the salary from the board');
     // Cards: the board's amounts.
-    const deck = g.decks.chest;
+    const deck = g.decks.kasa;
     deck.unshift(deck.splice(deck.indexOf(1), 1)[0]);
     const before = b2.cash;
-    g.drawCard(b2, 'chest');
+    g.drawCard(b2, 'kasa');
     assert.strictEqual(b2.cash, before + 444, 'card amounts from the board');
     assert.strictEqual(g.money(5), '5 Lek');
   }
@@ -154,30 +165,30 @@ const png = (bytes) => `data:image/png;base64,${Buffer.alloc(bytes, 7).toString(
     const room = makeRoom(manager, { boardPicker: 'host' });
     join(room, 'host_00001', 'Host');
     join(room, 'guest_0001', 'Guest');
-    await room.sit('host_00001', 'monopoly', 0);
-    await room.sit('guest_0001', 'monopoly', 1);
+    await room.sit('host_00001', 'tycoon', 0);
+    await room.sit('guest_0001', 'tycoon', 1);
     const spec = BOARDS.clone((await again.get(copy)).spec);
     assert.throws(() => room.setTableBoard('guest_0001', copy, spec), /Only the host/, 'host only');
     room.setTableBoard('host_00001', copy, spec);
     assert.strictEqual(room.boardView().name, 'Mine now', 'the table shows the chosen board');
     room.settings.boardPicker = 'seated';
-    room.setTableBoard('guest_0001', 'template:classic', BOARDS.classic());
+    room.setTableBoard('guest_0001', 'template:village', BOARDS.village());
     assert.strictEqual(room.boardView().by, 'Guest', 'anyone seated may change it; the last change wins');
-    assert.strictEqual(room.boardView().spaces[1].name, 'Old Mill Lane');
-    room.startMonopoly('host_00001');
-    assert.strictEqual(room.monopoly.B.SPACES[1].name, 'Old Mill Lane', 'the game plays on the chosen board');
+    assert.strictEqual(room.boardView().spaces[1].name, 'Pebble Lane');
+    room.startTycoon('host_00001');
+    assert.strictEqual(room.tycoon.B.SPACES[1].name, 'Pebble Lane', 'the game plays on the chosen board');
     assert.throws(() => room.setTableBoard('guest_0001', copy, spec), /locked/, 'locked while the game runs');
     // Editing the board in the store changes nothing in the running game.
     room.board.spec.spaces[1].name = 'Changed later';
-    assert.strictEqual(room.monopoly.B.SPACES[1].name, 'Old Mill Lane');
-    assert.strictEqual(room.boardView().spaces[1].name, 'Old Mill Lane', 'reconnecting players get the game\'s board');
+    assert.strictEqual(room.tycoon.B.SPACES[1].name, 'Pebble Lane');
+    assert.strictEqual(room.boardView().spaces[1].name, 'Pebble Lane', 'reconnecting players get the game\'s board');
     assert.strictEqual(room.boardView().locked, true);
     // An invalid board can't start a game.
-    room.monopoly = null;
+    room.tycoon = null;
     room.board.spec.spaces[1].name = '';
-    assert.throws(() => room.startMonopoly('host_00001'), /can't be played/, 'checked again at the start');
+    assert.throws(() => room.startTycoon('host_00001'), /can't be played/, 'checked again at the start');
   }
   await again.close();
   await store.close();
-  console.log('OK: custom boards (templates, validation: names, duplicates, rents, values, pictures; a game uses the board\'s names, prices, rents, taxes, GO salary, cards and currency; save, edit, copy, delete, owner only, 20 per player, share codes, JSON round trip; table board: host / seated, locked into a running game).');
+  console.log('OK: custom boards (templates, validation: names, duplicates, rents, values, pictures; a game uses the board\'s names, prices, rents, taxes, salary, cards and currency; old boards on the new layout; save, edit, copy, delete, owner only, 20 per player, share codes, JSON round trip; table board: host / seated, locked into a running game).');
 })().catch((e) => { console.error(e); process.exit(1); });

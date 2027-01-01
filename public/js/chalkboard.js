@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { castName } from './posters.js';
 
 /**
  * The poker session scoreboard, hand-written in chalk on the slate in room.js.
@@ -333,7 +334,7 @@ export class Chalkboard {
     }
     // Ghost scribbles from earlier nights.
     g.font = `48px ${CHALK_FONT}`;
-    ['IOU 50', '7 ♣', 'Hama owes me', '+120', 'x2', 'Pallm ☆', '1-0'].forEach((t) => {
+    ['IOU 50', '7 ♣', `${castName('wanted')} owes me`, '+120', 'x2', '2 burek ☆', '1-0'].forEach((t) => {
       g.save();
       g.globalAlpha = 0.04 + rnd() * 0.03;
       g.fillStyle = '#f0f0e8';

@@ -1,5 +1,8 @@
 'use strict';
-/* Random-bot simulation: plays many games and checks engine invariants. */
+/*
+ * Random-bot simulation: plays many games and checks engine invariants. `node test/simulate.js 2` plays
+ * only part 2 (test/all.js runs the parts side by side); without a number, all of them one after another.
+ */
 const assert = require('assert');
 const { Game } = require('../server/game/engine');
 const B = require('../server/game/board');
@@ -10,18 +13,18 @@ const now = () => clock;
 function invariants(g) {
   const s = g.snapshot();
   let houses = 0;
-  let hotels = 0;
+  let villas = 0;
   s.props.forEach((p, i) => {
     if (!p) return;
     if (p.owner) assert(g.player(p.owner) && !g.player(p.owner).bankrupt, `prop ${i} owned by bankrupt/unknown`);
-    if (p.houses === 5) hotels++; else houses += p.houses;
+    if (p.houses === 5) villas++; else houses += p.houses;
     if (p.houses) assert(!p.mortgaged, 'mortgaged with houses');
   });
   assert.strictEqual(houses + s.housesLeft, B.MAX_HOUSES, 'house count');
-  assert.strictEqual(hotels + s.hotelsLeft, B.MAX_HOTELS, 'hotel count');
+  assert.strictEqual(villas + s.villasLeft, B.MAX_VILLAS, 'villa count');
   s.players.forEach((p) => assert(p.cash >= 0 && Number.isInteger(p.cash), `cash ${p.name}=${p.cash}`));
-  const goojfHeld = s.players.reduce((n, p) => n + p.goojf.length, 0);
-  assert.strictEqual(g.decks.chance.length + g.decks.chest.length + goojfHeld, 32, 'deck sizes');
+  const passesHeld = s.players.reduce((n, p) => n + p.passes.length, 0);
+  assert.strictEqual(g.decks.fati.length + g.decks.kasa.length + passesHeld, 36, 'deck sizes');
 }
 
 function botStep(g, rng) {
@@ -77,7 +80,7 @@ function botStep(g, rng) {
     if (m !== undefined) g.act(p.id, 'unmortgage', { space: m });
   }
   if (s.phase === 'roll') {
-    if (p.inJail && p.goojf.length && rng() < 0.5) g.act(p.id, 'useCard');
+    if (p.inJail && p.passes.length && rng() < 0.5) g.act(p.id, 'useCard');
     else if (p.inJail && rng() < 0.3) g.act(p.id, 'payJail');
     const res = g.act(p.id, 'roll');
     assert(res.ok, `roll failed: ${res.error}`);
@@ -95,7 +98,7 @@ const rng = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147
 
 const BOARDS = require('../server/game/boards');
 
-/** A random but valid custom board: other names, prices, rents, taxes, GO salary, card amounts. */
+/** A random but valid custom board: other names, prices, rents, taxes, salary, card amounts. */
 function randomBoard(r) {
   const b = BOARDS.blank();
   const int = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1));
@@ -111,15 +114,17 @@ function randomBoard(r) {
   BOARDS.TAXES.forEach((i) => { b.spaces[i].amount = int(0, 400); });
   b.stationRent = [int(5, 40)]; for (let k = 1; k < 4; k++) b.stationRent.push(b.stationRent[k - 1] + int(1, 120));
   b.utilityMult = [int(1, 6)]; b.utilityMult.push(b.utilityMult[0] + int(1, 8));
-  ['chance', 'chest'].forEach((d) => b[d].forEach((c) => { if (c.amount !== undefined) c.amount = int(0, 300); if (c.house !== undefined) { c.house = int(0, 80); c.hotel = int(0, 200); } }));
+  ['fati', 'kasa'].forEach((d) => b[d].forEach((c) => { if (c.amount !== undefined) c.amount = int(0, 300); if (c.house !== undefined) { c.house = int(0, 80); c.villa = int(0, 200); } }));
   const { board, errors } = BOARDS.check(b);
   assert.deepStrictEqual(errors, [], 'the random board is valid');
   return BOARDS.compile(board);
 }
 
-function play(games, board) {
-  let done = 0;
-  for (let n = 0; n < games; n++) {
+/** Plays the games from..to of a board; each has its own seed, so the parts always play the same ones. */
+function play(from, to, board) {
+  const sum = { games: to - from, done: 0, turns: 0 };
+  for (let n = from; n < to; n++) {
+    seed = 1 + n * 7919;
     const count = 2 + (n % 7);
     const g = new Game(Array.from({ length: count }, (_, i) => ({ id: `p${i}`, name: `P${i}`, seat: i })), { rng, now, board });
     let steps = 0;
@@ -127,14 +132,25 @@ function play(games, board) {
       invariants(g);
       steps++;
     }
-    if (g.phase === 'over') done++;
+    if (g.phase === 'over') { sum.done++; sum.turns += steps; }
   }
-  return done;
+  return sum;
 }
 
-const GAMES = 400;
-const finished = play(GAMES, undefined); // the built-in MITROPOLY board
-console.log(`OK: ${GAMES} games, ${finished} finished with a winner, invariants held.`);
-const classic = play(120, BOARDS.compile(BOARDS.classic()));
-const custom = [0, 1, 2].reduce((n) => n + play(40, randomBoard(rng)), 0);
-console.log(`OK: the same on the Classic board (120 games, ${classic} won) and on 3 random custom boards (120 games, ${custom} won).`);
+const custom = (k) => { seed = 100 + k; return randomBoard(rng); };
+const PARTS = [
+  // 400 games on the built-in board…
+  ...[0, 1, 2, 3].map((k) => () => ['the built-in board', play(k * 100, k * 100 + 100)]),
+  // …and 240 on others.
+  () => ['the village', play(0, 120, BOARDS.compile(BOARDS.village()))],
+  () => ['3 random custom boards', [0, 1, 2].map((k) => play(k * 40, k * 40 + 40, custom(k))).reduce((a, b) => ({ games: a.games + b.games, done: a.done + b.done, turns: a.turns + b.turns }))],
+];
+module.exports = { PARTS: PARTS.length };
+if (require.main === module) {
+  const one = process.argv[2];
+  (one ? [PARTS[one - 1]] : PARTS).forEach((part) => {
+    const [name, r] = part();
+    assert(r.done > r.games * 0.3, `${name}: too few games end (${r.done} of ${r.games})`);
+    console.log(`OK: ${r.games} games on ${name}, ${r.done} finished with a winner (${Math.round(r.turns / r.done)} moves on average), invariants held.`);
+  });
+}

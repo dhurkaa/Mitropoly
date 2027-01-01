@@ -2,7 +2,7 @@
  * The whole game with touch only, on emulated phones and an iPad, with a desktop player in the same
  * lobby. Every group is independent (its own server and browser), so they can run side by side:
  *
- *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | pool | cue | map | life | raid | fun | creator
+ *   node test/mobile.mjs menus | walk | tycoon | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | pool | cue | map | life | raid | fun | creator
  *
  * Without a group, all of them run, two at a time. SHOTS=<folder> saves screenshots.
  */
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { start, sleep } from './phone.mjs';
 import * as play from './clubPlay.mjs';
 
-const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'cue', 'map', 'life', 'raid', 'fun', 'creator'];
+const GROUPS = ['menus', 'walk', 'tycoon', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'cue', 'map', 'life', 'raid', 'fun', 'creator'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -33,6 +33,8 @@ if (!group) {
 
 if (!GROUPS.includes(group)) throw new Error(`no such group: ${group}`);
 const PASSWORD = 'mpk test 42';
+/** The spaces of Mitro Tycoon that nobody can own: corners, cards and taxes. */
+const NOT_SOLD = [0, 3, 8, 9, 10, 15, 20, 25, 30, 32, 35, 37];
 if (group === 'creator') process.env.CREATOR_PASSWORD = PASSWORD; // (the server gets it from here)
 const T = await start(`Phone test, ${group}`);
 const { ok } = T;
@@ -98,7 +100,7 @@ async function cue(A, ways) {
   const go = async ([x, y], [bx, by], d, n, end) => {
     const was = await aim(); const to = (k) => [x + bx * d * k, y + by * d * k];
     await A.touch('touchStart', [[x, y]]); for (let i = 1; i <= n; i++) { await sleep(16); await A.touch('touchMove', [to(i / n)]); }
-    await frames(); const r = { shown: await meter(), held: was === await aim() };
+    await sleep(250); await frames(); const r = { shown: await meter(), held: was === await aim() };
     if (end) await end(to); else await A.touch('touchEnd', []);
     await frames(); r.shots = JSON.parse(await A('JSON.stringify(__shots.splice(0))')); return r;
   };
@@ -333,13 +335,13 @@ await T.run(async () => {
   }
 
   // ======================================================================
-  if (group === 'monopoly') {
+  if (group === 'tycoon') {
     const A = await T.page('Ana', 'android');
     const code = await T.host(A);
     const B = await T.page('Bo', 'desktop');
     await T.join(B, code);
     const aId = await id(A), bId = await id(B);
-    await A.emit('sit', { table: 'monopoly', seat: 0 }); await B.emit('sit', { table: 'monopoly', seat: 4 });
+    await A.emit('sit', { table: 'tycoon', seat: 0 }); await B.emit('sit', { table: 'tycoon', seat: 4 });
     await A.until(`${shown('#action-bar button')}`, 6000, 'the start button'); await screenCheck(A, 'before the game', { needs: ['#action-bar button', '#m-menu', '#m-mic'] }); await A.shot('mono-before');
     await A.tap('#action-bar .btn.primary'); await A.until('Boolean(__app.hud.game)', 6000); ok(true, 'the host starts the game from the pill');
     const act = (a) => `#action-bar [data-a=${a}]`;
@@ -351,20 +353,20 @@ await T.run(async () => {
       }
     };
     await bosTurn();
-    const myRoll = async (space, owner, dice) => { await A.emit('test:monopolyRoll', { space, owner, dice }); await A.until(shown(act('roll')), 9000, 'Roll'); await A.tap(act('roll')); };
+    const myRoll = async (space, owner, dice) => { await A.emit('test:tycoonRoll', { space, owner, dice }); await A.until(shown(act('roll')), 9000, 'Roll'); await A.tap(act('roll')); };
     await A.until(shown(act('roll')), 9000); await screenCheck(A, 'your turn', { needs: [act('roll'), '#m-menu', '#m-mic'] }); await A.shot('mono-roll');
     ok(await A(`document.querySelector('${act('roll')}').getBoundingClientRect().height >= 48 && document.querySelector('#action-bar').getBoundingClientRect().top > innerHeight * 0.6`), 'one pill with big buttons at the bottom');
     await A(`__buzz.length = 0`);
-    await A.emit('test:monopolyRoll', { space: 1, owner: null, dice: [1, 2] });
+    await A.emit('test:tycoonRoll', { space: 1, owner: null, dice: [1, 3] });
     const from = await A(`__app.hud.game.players.find((p) => p.id === '${aId}').position ?? __app.hud.game.players.find((p) => p.id === '${aId}').pos`);
     await A.tap(act('roll'));
     ok(await A.until('__buzz.length > 0', 9000).catch(() => false), 'the phone buzzes when the dice land');
     if (from === 0) {
       await A.until(shown(act('buy')), 15000, 'Buy'); await sleep(400); await screenCheck(A, 'buy or auction', { needs: [act('buy')], free: [] }); await A.shot('mono-buy');
       ok(/Buy.*\d+/.test(await text(A, act('buy'))), `the pill says what it costs ("${await text(A, act('buy'))}")`);
-      await A.tap(act('buy')); await A.until(`__app.hud.game.props[3].owner === '${aId}'`, 6000); ok(true, 'Buy works');
+      await A.tap(act('buy')); await A.until(`__app.hud.game.props[4].owner === '${aId}'`, 6000); ok(true, 'Buy works');
     }
-    await A.emit('test:monopolyRoll', { space: 1, owner: aId, dice: [1, 2] }); await A.emit('test:monopolyRoll', { space: 6, owner: bId, dice: [1, 2] }); await A.emit('test:monopolyRoll', { space: 8, owner: bId, dice: [1, 2] });
+    for (const [space, owner] of [[5, aId], [7, aId], [6, bId], [13, bId]]) await A.emit('test:tycoonRoll', { space, owner, dice: [1, 3] }); // (Ana has all of teal)
     await A.until(shown(act('endTurn')), 12000, 'End turn');
     // Hold a space for its card; double-tap for the view from above.
     await A.until('performance.now() > __app.world.autoViewUntil', 12000); await sleep(900);
@@ -382,7 +384,7 @@ await T.run(async () => {
     // Properties: build.
     await A.tap(act('manage')); await A.until(shown('.m-row'), 5000); await screenCheck(A, 'your properties', { needs: ['.m-row', act('endTurn')], free: [[0.5, 0.25]] }); await A.shot('mono-manage');
     ok(await A(`document.querySelector('#modal .modal-box').getBoundingClientRect().height <= innerHeight * 0.51`), 'the sheet takes at most half the screen');
-    await A.tap('.m-row [data-m=build]:not([disabled]), .m-row button:not([disabled])'); ok(await A.until(`__app.hud.game.props[1].houses + __app.hud.game.props[3].houses === 1`, 5000).catch(() => false), 'building a house from the card');
+    await A.tap('.m-row [data-m=build]:not([disabled]), .m-row button:not([disabled])'); ok(await A.until(`[4, 5, 7].reduce((n, i) => n + __app.hud.game.props[i].houses, 0) === 1`, 5000).catch(() => false), 'building a house from the card');
     await A(`__app.hud.closeModal()`); await sleep(300);
     // Trade: cards and the number pad.
     await A.tap(act('trade')); await A.until(shown('.t-grid, .t-pick, #modal .btn'), 5000); await sleep(300);
@@ -394,7 +396,7 @@ await T.run(async () => {
     for (const d of ['1', '2', '0']) await A.tap(`#keypad [data-d="${d}"]`); await A.tap('#keypad [data-k=ok]'); await sleep(150);
     ok(await A(`document.querySelector('.t-col .field input').value === '120'`), 'cash is typed on the number pad', await A(`document.querySelector('.t-col .field input').value`));
     await A.tap('#modal .modal-btns .btn.primary'); await B.until(shown('#trade-offers button'), 6000, 'offer on the desktop'); ok(true, 'the desktop player gets the offer');
-    await B(`[...document.querySelectorAll('#trade-offers button')].find((b) => /accept/i.test(b.innerText)).click()`); ok(await A.until(`__app.hud.game.props[8].owner === '${aId}' || __app.hud.game.props[6].owner === '${aId}'`, 6000).catch(() => false), 'and accepts it');
+    await B(`[...document.querySelectorAll('#trade-offers button')].find((b) => /accept/i.test(b.innerText)).click()`); ok(await A.until(`__app.hud.game.props[13].owner === '${aId}' || __app.hud.game.props[6].owner === '${aId}'`, 6000).catch(() => false), 'and accepts it');
     // Bo offers one: the phone shows it at the top.
     await B.emit('action', { type: 'proposeTrade', data: { to: aId, offer: { cash: 10, props: [], cards: 0 }, request: { cash: 5, props: [], cards: 0 } } }); await sleep(500);
     if (await A(shown('#trade-offers button'))) { await screenCheck(A, 'a trade offer', { needs: ['#trade-offers button', act('endTurn')], free: [] }); await A.shot('mono-offer'); }
@@ -404,8 +406,8 @@ await T.run(async () => {
     await A.tap(act('endTurn')); await sleep(300);
     const bp = await A(`(() => { const p = __app.hud.game.players.find((p) => p.id === '${bId}'); return p.position ?? p.pos; })()`);
     if (await A(`__app.hud.game.current === '${bId}'`)) {
-      let target = [[1, 2], [2, 3], [1, 3], [2, 4], [1, 4], [3, 4], [4, 5]].find(([a, b]) => { const i = (bp + a + b) % 40; return [1, 3, 5, 6, 8, 9, 11, 12, 13, 14, 15, 16, 18, 19, 21, 23, 24, 25, 26, 27, 28, 29, 31, 32, 34, 35, 37, 39].includes(i) && ![1, 3, 6, 8].includes(i); });
-      target = target || [1, 2]; await B.emit('test:monopolyRoll', { space: (bp + target[0] + target[1]) % 40, owner: null, dice: target }); await B.emit('action', { type: 'roll' });
+      let target = [[1, 2], [2, 3], [1, 3], [2, 4], [1, 4], [3, 4], [4, 5], [5, 6], [3, 5]].find(([a, b]) => { const i = (bp + a + b) % 40; return !NOT_SOLD.includes(i) && ![4, 5, 6, 7, 13].includes(i); });
+      target = target || [1, 2]; await B.emit('test:tycoonRoll', { space: (bp + target[0] + target[1]) % 40, owner: null, dice: target }); await B.emit('action', { type: 'roll' });
       await B.until(`__app.hud.game.phase === 'buy'`, 9000, 'Bo lands on it'); await B.emit('action', { type: 'auction' });
       await A.until(shown('#auction-panel button'), 9000, 'auction'); await sleep(500); await screenCheck(A, 'auction', { needs: ['#auction-panel button', '#auc-pad'], free: [[0.5, 0.3]] }); await A.shot('mono-auction');
       await A.tap('#auc-pad'); await A.until(shown('#keypad'), 3000); for (const d of ['9', '0']) await A.tap(`#keypad [data-d="${d}"]`); await A.shot('mono-auction-pad'); await A.tap('#keypad [data-k=ok]');
@@ -417,8 +419,8 @@ await T.run(async () => {
         for (const t of ['roll', 'auction', 'pass', 'endTurn']) { await A.emit('action', { type: t }); if (t === 'pass') await B.emit('action', { type: 'pass' }); }
         await sleep(250);
       }
-      const bq = await A(`(() => { const p = __app.hud.game.players.find((p) => p.id === '${bId}'); return p.position ?? p.pos; })()`); const to = [[1, 2], [2, 3], [1, 3], [2, 4], [3, 4], [1, 5], [4, 5]].find(([a, b]) => ![0, 2, 4, 7, 10, 12, 17, 20, 22, 28, 30, 33, 36, 38].includes((bq + a + b) % 40));
-      await B.emit('test:monopolyRoll', { space: (bq + to[0] + to[1]) % 40, owner: aId, dice: to }); await B.emit('action', { type: 'roll' });
+      const bq = await A(`(() => { const p = __app.hud.game.players.find((p) => p.id === '${bId}'); return p.position ?? p.pos; })()`); const to = [[1, 2], [2, 3], [1, 3], [2, 4], [3, 4], [1, 5], [4, 5]].find(([a, b]) => !NOT_SOLD.includes((bq + a + b) % 40));
+      await B.emit('test:tycoonRoll', { space: (bq + to[0] + to[1]) % 40, owner: aId, dice: to }); await B.emit('action', { type: 'roll' });
       await A.until(shown(act('waiveRent')), 15000, 'rent decision'); await sleep(300); await screenCheck(A, 'rent decision', { needs: [act('collectRent'), act('waiveRent')], free: [] }); await A.shot('mono-rent');
       await A.tap(act('collectRent')); ok(await A.until(`__app.hud.game.phase !== 'rent'`, 5000).catch(() => false), 'collecting rent with one tap');
     }
@@ -515,7 +517,8 @@ await T.run(async () => {
       throw new Error('no free hand'); })()`);
     const loose = hand[14]; const rig = await A.emit('test:okeyHand', { hand }); if (!rig.ok) throw new Error(`rig: ${rig.error}`); await sleep(300); await A.tap('[data-ok=runs]'); await sleep(300);
     const at = await A(`__app.okey.find(${loose})`); await A.drag(slot(at[0], at[1]), '.ok-zone.finish'); await A.until(shown('.ok-win'), 5000, 'the confirm popup'); ok(await A(`document.querySelectorAll('.ok-win > div').length >= 4`), 'dragging the last tile to the middle asks first and shows the winning groups'); await screenCheck(A, 'finish?', { needs: ['#c-yes'], free: [], top: '#modal' }); await A.shot('okey-finish');
-    await A.tap('#c-yes'); ok(await B.until(`__app.okeyState.round.result && __app.okeyState.round.result.winner !== null`, 6000).catch(() => false), 'and finishes the round'); await sleep(500); await A.shot('okey-result');
+    await sleep(500); // (a tap at the very moment the popup opens, right after the drag, makes no click in Chrome)
+    await A.tap('#c-yes'); ok(await B.until(`__app.okeyState.round.result && __app.okeyState.round.result.winner !== null`, 6000).catch(() => false), 'and finishes the round', await A(`JSON.stringify([__app.okeyState.round.result, __app.okeyState.round.turn, __app.okeyState.round.phase, (document.querySelector('#toasts, #toast')||{}).innerText, Boolean(document.querySelector('#c-yes'))])`)); await sleep(500); await A.shot('okey-result');
   }
 
   // ======================================================================
@@ -591,6 +594,12 @@ await T.run(async () => {
     await A('location.reload()'); await sleep(1500); await A.until(`typeof __app === 'object' && Boolean(__app.code && __app.room)`, 40000).catch(() => {});
     if (!(await A('Boolean(__app.code)'))) await T.join(A, code); else await T.enter(A);
     await A.until('__app.wallet && __app.wallet.refill === 10000', 10000, 'still the creator'); ok(true, 'after a reload it is still on');
+    // What was reported, and saying that nothing is wrong.
+    const sent = await B.emit('report', { kind: 'voice', id: await id(A), reason: 'sings too loud' }); ok(sent.ok, 'a friend reports somebody', sent.error);
+    ok(!(await B.emit('reports', { op: 'list' })).ok, 'only the creator sees what was reported');
+    await menu(A, 'settings'); await A.until(shown('#set-reports'), 5000, 'the button'); await A.tap('#set-reports'); await A.until(shown('.report-row'), 5000, 'the list');
+    ok(/sings too loud/.test(await text(A, '#reports-list')), 'the creator reads it'); await screenCheck(A, 'reports', { needs: ['.report-row [data-do=ban]', '.report-row [data-do=clear]'], free: [], top: '#float-panel' }); await A.shot('creator-reports');
+    await A.tap('.report-row [data-do=clear]'); ok(await A.until(`/Nobody has reported/.test(document.querySelector('#reports-list').innerText)`, 5000).then(() => true, () => false), '"Nothing wrong" clears it'); await A.tap('#float-panel [data-close]');
     // A computer: typing m, p and k must not open the map, the camera or the microphone. Enter sends it.
     await B(`document.querySelector('#btn-settings').click()`); await B.until(shown('#set-creator input'), 5000); await B(`document.querySelector('#set-creator input').focus()`);
     for (const ch of PASSWORD) await B.S('Input.dispatchKeyEvent', { type: 'keyDown', text: ch, key: ch, code: /[a-z]/.test(ch) ? `Key${ch.toUpperCase()}` : '' }).then(() => B.S('Input.dispatchKeyEvent', { type: 'keyUp', key: ch }));
@@ -613,7 +622,7 @@ await T.run(async () => {
     await A.emit('sit', { table: 'poker', seat: 0 }); await B.emit('sit', { table: 'poker', seat: 4 }); await A.until(`Boolean(__app.poker.state && __app.poker.state.hand)`, 15000); for (let i = 0; i < 60 && !(await A(shown('.p-strip [data-p=fold]'))); i++) { const r = await B.emit('poker', { type: 'check' }); if (!r.ok) await B.emit('poker', { type: 'call' }); await sleep(250); }
     await sleep(500); await screenCheck(A, 'iPad: poker', { needs: ['.p-strip [data-p=fold]', '.p-cards'] }); await A.shot('ipad-poker'); await A.tap('.p-strip [data-p=pad]'); await sleep(300); await screenCheck(A, 'iPad: raise pad', { needs: ['#keypad [data-k=ok]', '.p-strip [data-p=fold]'] }); await A.shot('ipad-pad');
     for (const P of [A, B]) await P.emit('stand', null); await sleep(300); await A.emit('sit', { table: 'okey', seat: 0 }); await B.emit('sit', { table: 'okey', seat: 1 }); await A.emit('okey', { type: 'start', data: { mode: 'classic', bet: 25 } }); await A.until(shown('.ok-rack'), 6000); await sleep(600); await screenCheck(A, 'iPad: Okey', { needs: ['.ok-rack .ok-tile', '.ok-zone.pile', '[data-ok=runs]'], free: [[0.5, 0.35]] }); await A.shot('ipad-okey');
-    for (const P of [A, B]) await P.emit('stand', null); await sleep(300); await A.emit('sit', { table: 'monopoly', seat: 0 }); await B.emit('sit', { table: 'monopoly', seat: 4 }); await A.emit('startMonopoly', null); await A.until('Boolean(__app.hud.game)', 6000); await sleep(900); await screenCheck(A, 'iPad: Monopoly', { needs: ['#action-bar', '#m-menu'] }); await A.shot('ipad-mono'); void aId;
+    for (const P of [A, B]) await P.emit('stand', null); await sleep(300); await A.emit('sit', { table: 'tycoon', seat: 0 }); await B.emit('sit', { table: 'tycoon', seat: 4 }); await A.emit('startTycoon', null); await A.until('Boolean(__app.hud.game)', 6000); await sleep(900); await screenCheck(A, 'iPad: Mitro Tycoon', { needs: ['#action-bar', '#m-menu'] }); await A.shot('ipad-mono'); void aId;
     await A.turn(true); await sleep(400); ok(!(await A(shown('#rotate'))), 'a tablet may also be held upright'); await A.shot('ipad-upright');
   }
 });

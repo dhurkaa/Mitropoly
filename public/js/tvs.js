@@ -1,7 +1,9 @@
+import NAMES from '/shared/names.js';
 import * as THREE from 'three';
 import { Box, Rounded, Cyl } from './geo.js';
 import { colorOf } from './poolTable.js';
 import * as sfx from './sfx.js';
+import { castName } from './posters.js';
 
 /**
  * Two televisions above the bar: the dartboard on the left one, the pool table on the right, live
@@ -14,7 +16,7 @@ const odds = (o) => (o[0] === o[1] ? 'evens' : o.join('/'));
 const SEG = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
 const ADS = [
   ['THE WHEEL BY THE BAR', 'One free spin, every day'], ['HAPPY HOUR', 'The bell rings, XP counts double'], ['SMILE!', 'Press P for photo mode'],
-  ['THE CAT SAYS', 'Pet me.'], ['NOT RESPONSIBLE', 'for Maka lost to Hama Makin'], ['TONIGHT’S SPECIAL', 'Rakia. Like every night.'],
+  ['THE CAT SAYS', 'Pet me.'], ['NOT RESPONSIBLE', () => `for Maka lost to ${castName('wanted')}`], ['TONIGHT’S SPECIAL', 'Rakia. Like every night.'],
 ];
 
 class Tv {
@@ -45,7 +47,7 @@ class Tv {
     const g = this.g;
     g.fillStyle = '#0a2a1c'; g.fillRect(0, H - 46, W, 46);
     g.textBaseline = 'middle'; g.textAlign = 'left'; g.font = '700 19px "Segoe UI", sans-serif';
-    if (!b) { g.fillStyle = '#9fb3a8'; g.fillText('MAK PUB SPORTS', 16, H - 22); return; }
+    if (!b) { g.fillStyle = '#9fb3a8'; g.fillText(`${NAMES.game} SPORTS`, 16, H - 22); return; }
     const on = (i) => b.bets.filter((x) => x.side === i).reduce((n, x) => n + x.stake, 0);
     g.fillStyle = '#f0c873'; g.fillText(`${b.open ? 'BETS OPEN' : 'BETS CLOSED'}  ·  ${b.sides.map((s, i) => `${s.name} ${odds(s.odds)}${on(i) ? ` (${on(i)} Maka)` : ''}`).join('   ')}`, 16, H - 22, W - 32);
   }
@@ -54,8 +56,8 @@ class Tv {
     const g = this.g; const [a, b] = ADS[Math.floor(t / 9 + (this.kind === 'pool' ? 3 : 0)) % ADS.length];
     const bg = g.createLinearGradient(0, 0, W, H); bg.addColorStop(0, '#1b1030'); bg.addColorStop(1, '#4a1230'); g.fillStyle = bg; g.fillRect(0, 0, W, H);
     g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#ffd36b'; g.font = '800 46px Fredoka, "Segoe UI", sans-serif'; g.fillText(a, W / 2, 150, W - 50);
-    g.fillStyle = '#fff'; g.font = '600 28px "Segoe UI", sans-serif'; g.fillText(b, W / 2, 210, W - 50);
-    g.fillStyle = '#ff5f8f'; g.font = '800 20px Fredoka, "Segoe UI", sans-serif'; g.fillText('MAK PUB TV', W / 2, 318);
+    g.fillStyle = '#fff'; g.font = '600 28px "Segoe UI", sans-serif'; g.fillText(typeof b === 'function' ? b() : b, W / 2, 210, W - 50);
+    g.fillStyle = '#ff5f8f'; g.font = '800 20px Fredoka, "Segoe UI", sans-serif'; g.fillText(`${NAMES.game} TV`, W / 2, 318);
   }
 
   darts(game, b) {

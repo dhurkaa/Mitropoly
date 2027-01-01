@@ -1,13 +1,13 @@
-# MAK PUB
+# MakPub
 
-MAK PUB (formerly MITROPOLY) is a 3D first-person club for friends, played in the browser. It is a building of 50 × 36 m with a Main Hall, Games Room, Back Room, Liar's Corner, VIP Lounge, entrance and restroom. In it stand a **Monopoly table** (2–8 players), a **Texas Hold'em table** (2–8), a **Blackjack table** with a live dealer (1–7), an **Okey table** (2–4), a **dartboard** (1–8), a **pool table** (1–4), and tables for **Spy** (3–8), **Werewolf** (5–16) and **Liar's Table** (2–4). You walk around as a caricature character (big nose, bushy beard, floppy gnome hood, chunky sneakers), sit down at any table, and talk using proximity voice chat.
+MakPub (the pub where you play for Maka) is a 3D first-person club for friends, played in the browser. It is a building of 50 × 36 m with a Main Hall, Games Room, Back Room, Liar's Corner, VIP Lounge, entrance and restroom. In it stand a **Mitro Tycoon table** (2–8 players), a **Texas Hold'em table** (2–8), a **Blackjack table** with a live dealer (1–7), an **Okey table** (2–4), a **dartboard** (1–8), a **pool table** (1–4), and tables for **Spiuni** (3–8), **Werewolf** (5–16) and **Gënjeshtari** (2–4). You walk around as a caricature character of your own making, sit down at any table, and talk using proximity voice chat.
 
 Features:
 - Character editor with tabs for body, face, outfit and token, a randomize button, and your own picture on the hoodie. **🎨 Match my colours** (Outfit tab) takes the skin, hair and clothes colours from a picture; the picture never leaves your device.
-- Animated characters: they walk, breathe and blink, their hoods swing, their mouths move while they talk on voice, and they do six emotes (keys 1–6). They also react by themselves when they buy property, go to jail or win.
+- Animated characters: they walk, breathe and blink, their hoods swing, their mouths move while they talk on voice, and they do six emotes (keys 1–6). They also react by themselves when they buy property, get taken to the station or win.
 - Dice rolls: the roller's character shakes the dice in their hand and throws them, and the camera swings over the board so everyone sees where the token lands.
-- A detailed club room: a bar with a neon sign, a fireplace lounge, bookshelves, a jukebox, a ceiling fan, a working clock, and the posters (Hama Makin, Pallm Dekqimi, Dhurim Pacovi).
-- Host settings: lobby name, interior (six looks, see [The club](#the-club)), Monopoly starting money and Pass GO amount, poker buy-in and blinds, the poker rebuy waits, the price of a pack of cigarettes and a darts entry fee. The last three can also be changed later under **🏠 House rules** in the Lobby panel.
+- A detailed club room: a bar with a neon sign, a fireplace lounge, bookshelves, a jukebox, a ceiling fan, a working clock, and posters of fights, films and wanted uncles that never existed.
+- Host settings: private or public lobby, lobby name, interior (six looks, see [The club](#the-club)), Mitro Tycoon starting money and PAYDAY salary, poker buy-in and blinds, the poker rebuy waits, the price of a pack of cigarettes and a darts entry fee. The last three can also be changed later under **🏠 House rules** in the Lobby panel.
 - Dice are thrown with real physics: they tumble, bounce off the board's edge and land on the rolled numbers.
 - Poker chips are saved: your bankroll follows you to any poker table, in any lobby, on any day.
 - Hold **Space** to peek at your poker cards. They stay face down until you do.
@@ -15,10 +15,10 @@ Features:
 - A chalkboard next to the poker table keeps score for the evening.
 - Record your own voice lines ("Check", "Call", "Raise", "All-in", "Fold", "Win", and "Okey finish"). Everyone hears them from your character.
 - Poker rebuys have a cooldown that grows each time (5, 15, 30 minutes, then doubling).
-- Monopoly owners can let someone off the rent, or never charge a friend at all (🤝).
+- Mitro Tycoon owners can let someone off the rent, or never charge a friend at all (🤝).
 - Playable darts on the east wall, thrown in first person: 301 and 501 (straight or double in, straight or double out), Standard Cricket (1v1, 2v2 teams or free-for-all), 21 (Twenty One: solo practice with a saved personal best, or head-to-head with a coin flip and a tiebreaker) and Around the Clock. The score is chalked on the cabinet doors next to the board.
-- An Okey table (Turkish tile rummy, like Okey Plus): classic 20-point games, or Okey Plus rounds played for Maka.
-- A cigarette machine by the bar. Your Maka (the saved poker bankroll) buys packs; smoke, offer one to a friend, or light theirs. Anyone can hide it all in Settings.
+- An Okey table (a traditional rummy game with tiles): classic 20-point games, or **Okey 101** rounds played for Maka.
+- A cigarette machine by the bar. Your Maka (the saved poker bankroll) buys packs; smoke, offer one to a friend, or light theirs. Whoever would rather not see it gets **lollipops** instead (Settings).
 - Plays on phones and tablets too, in the same lobbies as computers: see [Phones and tablets](#phones-and-tablets).
 - **A map** (**M**): see where everybody is and press **Go** to walk to an area or a table by yourself. A small map can stay on the screen. Walls and doors muffle voices and music.
 - **Levels, challenges and a locker**: every game earns XP; there are achievements with titles, daily and weekly challenges, a free spin of the wheel every day, and a cat.
@@ -26,6 +26,15 @@ Features:
 - **The real sky:** the windows show the time of day and the weather Mitrovica has right now.
 - A start screen in English and Albanian that remembers your last lobbies.
 - **Live dealers** at the poker and Blackjack tables who deal, talk and take tips, and chalkboards that keep the evening's scores.
+
+## Playing safely
+
+- **Private or public.** A lobby is private unless the host opens it: only people with the code get in. Public lobbies are listed under **Open lobbies** on the start screen. They refuse names and boards with other people's trademarks in them, and never show a [Friends Pack](#friends-pack).
+- **13 and older.** The game asks for the month and year of birth once; they stay on the device. Under 16, voice chat is off to begin with, there is no voice with strangers in public lobbies, and cigarettes are lollipops.
+- **Mute, block, report.** Look at a player and press **F** (on a phone, tap them), or press 🚩 next to their name in the lobby list. A blocked player's voice, chat and pictures are gone for you. Three reports from different people hide a character's pictures and give it the default look. The host can send anybody out; from a public lobby they don't get back in.
+- **Pictures.** Before your first one the game asks you to agree to the rules: only yourself, something you made, or somebody who said yes. A picture is shown in the lobby you are in and is gone when you leave.
+- **Legal** (start screen and Settings): credits and licences, terms of use, privacy, and **Delete my account and data**.
+- **Maka is play money.** Simulated gambling for fun. Maka has no real-world value and can't be bought, sold or cashed out.
 
 ## Run it locally
 
@@ -62,9 +71,9 @@ A Render web service forgets its files on every restart and redeploy. To keep ev
 3. Open the web service → **Environment** → add `DATABASE_URL` with that URL, and save. Render redeploys.
 4. The deploy log should say `poker bankrolls (Maka wallets) are saved in PostgreSQL`.
 
-That's all: `npm install` generates the Prisma client, and the server creates the `PokerPlayer` table the first time it starts (and adds new columns to a table made by an older version). The same row holds the player's Maka, poker stats, rebuy cooldown, cigarettes and 21 personal bests; custom Monopoly boards go in a `MonopolyBoard` table it creates the same way. To create it by hand instead, run `npm run db:push` with `DATABASE_URL` set. If the database can't be reached, the server logs why and falls back to the JSON file, so the game keeps working.
+That's all: `npm install` generates the Prisma client, and the server creates the `PokerPlayer` table the first time it starts (and adds new columns to a table made by an older version). The same row holds the player's Maka, poker stats, rebuy cooldown, cigarettes and 21 personal bests; custom Mitro Tycoon boards go in a `TycoonBoard` table it creates the same way. To create it by hand instead, run `npm run db:push` with `DATABASE_URL` set. If the database can't be reached, the server logs why and falls back to the JSON file, so the game keeps working.
 
-When the server is stopped or redeployed in the middle of a hand, everyone at the poker table keeps their chips, including what they had in the pot. Bets in an unfinished Okey Plus round and darts entry fees go back to the players.
+When the server is stopped or redeployed in the middle of a hand, everyone at the poker table keeps their chips, including what they had in the pot. Bets in an unfinished Okey 101 round and darts entry fees go back to the players.
 
 ### The creator of the game, and Diamond members (optional)
 
@@ -73,10 +82,22 @@ When the server is stopped or redeployed in the middle of a hand, everyone at th
 **Somebody else:** add `DIAMOND_PLAYERS` under **Environment** with their player ID (several: put commas between them). They are level 40 from the next time they join, with the VIP Lounge open to them. The level is saved, so it stays when you remove the setting. To find your own ID, open the game in the browser you play in, press F12, and type this in the **Console**:
 
 ```
-JSON.parse(localStorage.getItem('mitropoly.session')).clientId
+JSON.parse(localStorage.getItem('makpub.session')).clientId
 ```
 
 Share only this ID, never the `secret` saved next to it: that is the key to your wallet.
+
+### Running it in public
+
+Set these under **Environment** before strangers can play (all of them are in `.env.example`):
+
+- `CONTACT_EMAIL`: where complaints go. It is shown in the Terms of Use, which promise an answer within 48 hours. Use an address made for this, not your private one.
+- `OPEN_METEO_KEY`: only if the game earns money from adverts, subscriptions or sales. Open-Meteo's free service is for non-commercial use (a tip jar is fine); with a key from a paid plan the server asks their customer address instead. `WEATHER=off` is the other way out.
+- `PUBLIC_BUILD`: on by default. `off` is for a friends' server: hosts of private lobbies are then offered the packs in `friends-pack/`.
+
+The creator sees what has been reported under **⚙️ Settings → 👑 Creator of the game → 🚩 Reports**, and can take a board down, ban somebody, or say that nothing is wrong.
+
+**The public build:** `npm run build:public` copies the game to `dist/public` without the tests, the developer notes and the Friends Pack, writes `THIRD_PARTY_LICENSES`, and stops with an error if it finds a banned word, a real name from our group or an asset that isn't in `ASSETS_LICENSES.md`. That folder is what you upload; `npm ci` and `npm start` run it.
 
 ### Voice chat behind strict networks (optional)
 
@@ -101,8 +122,8 @@ The screen shows the room, not panels. By default there's only a small dot in th
 - **Enter**: one chat line. New messages show faintly above it for 6 seconds.
 - Hold **B**: the emote wheel. Move the mouse to pick, let go to play it (**1–6** still work).
 - A small mic shows in the corner only while you talk or while you're muted.
-- Money is in the room: cash piles in front of each Monopoly seat, chip stacks at poker, and the amount on everyone's name tag ("Eris · 1,240").
-- **Monopoly:** on your turn a small pill shows what you can do (Roll **R**, Buy **B**, Auction, End turn **E**). **P** fans your property cards out in front of you: click one to build, sell or mortgage. **T** trades. Chance and Community Chest cards flip over above the board. Rent decisions (**Y** collect / **N** let it slide) and trade offers slide in from the right; auctions get a slim strip at the top.
+- Money is in the room: cash piles in front of each Mitro Tycoon seat, chip stacks at poker, and the amount on everyone's name tag ("Eris · 1,240").
+- **Mitro Tycoon:** on your turn a small pill shows what you can do (Roll **R**, Buy **B**, Auction, End turn **E**). **P** fans your property cards out in front of you: click one to build, sell or mortgage. **T** trades. FATI and KASA E LAGJES cards flip over above the board. Rent decisions (**Y** collect / **N** let it slide) and trade offers slide in from the right; auctions get a slim strip at the top.
 - **Poker:** everything is on the table. On your turn a slim bet strip appears, with the clock as a thin line running around it. Players' actions pop up over their heads ("Raise 60"); at showdown the winning hand floats over the winner.
 - **Okey:** the view sits just above your rack, angled down at the table: your rack at the bottom, the pile, the indicator and both neighbours' discards above it. Your own body isn't drawn there; your hands come up at the edge of the screen for a moment when you draw, place or throw a tile, drink or smoke. Anything in the way (someone's head, nose, hood or arms, a glass, smoke) fades to see-through. **V** is a top-down view where tiles can still be dragged; hold the right mouse button to look around, and the view eases back when you let go. You play on the rack in 3D: drag tiles to sort them, click the pile (or your left neighbour's tile) to draw, drag a tile to your discard spot on the right to throw it, or into the middle to finish. A glowing line along your rack is your clock; the indicator glows. A small icon row has Arrange runs / pairs, the rules sheet and the score sheet.
 - **Darts:** at the line, a thin power arc fills around the crosshair while you wind up, and each dart floats up at the board as it lands ("T20 – 60" in 301/501, "T20 – 3 marks" in Standard Cricket and 21). A small line under the crosshair shows the darts you have left and, in 21, the round and target ("Round 3 – Target: 18 (dart 2 of 3)"). Hold **TAB** for the full scoreboard.
@@ -116,14 +137,14 @@ Prefer panels? **⚙️ Settings → Immersive HUD** off brings back the classic
 | --- | --- |
 | Walking | Click the view to look around. **WASD** move, **Shift** run, **Space** jump, **Esc** free the mouse, **E** sit at a nearby chair |
 | At a table | Hold **right mouse** and drag to look around, **scroll** to zoom, **V** overhead view, **Q** stand up |
-| Monopoly | **R** roll, **B** buy (a quick tap), **E** end turn, **P** property cards, **T** trade, **Y** / **N** collect rent or let it slide. Hover a space to see its card. Top right: the **Who owns what** map (every space in its owner's colour, yours starred in gold, houses, mortgages, tokens, a count per player; hover for the card, click the header to fold it) |
+| Mitro Tycoon | **R** roll, **B** buy (a quick tap), **E** end turn, **P** property cards, **T** trade, **Y** / **N** collect rent or let it slide. Hover a space to see its card. Top right: the **Who owns what** map (every space in its owner's colour, yours starred in gold, houses, mortgages, tokens, a count per player; hover for the card, click the header to fold it) |
 | Poker | **F** fold, **C** check or call (while it's your turn). Type an amount in the bet box and press **Enter** to bet or raise. Min, ½ Pot, Pot and Max fill in the box |
 | Peeking | Hold **Space** to look at your cards. On a touch screen, press and hold the cards |
 | The bar | Walk up to the counter and press **E** to order. **G** sip, **X** put it down (on the bar) or throw it away |
 | Pool | Move the mouse to aim. Hold **left mouse**, drag back to set the power (0–100%), release to shoot. Back to 0%, **right mouse** or **Esc** while holding: no shot. Click the small ball for spin, **V** the view from above. With the cue ball in hand, click where it goes |
 | The club | **E** uses what you stand next to: the wheel, the cat, the evidence locker, the Wall of Fame. **P** opens photo mode while you are on your feet |
 | A police raid | **H** to hide, then the key it shows. On a phone: tap HIDE, then swipe the way it points |
-| Blackjack, Spy, Werewolf, Liar's Table | Buttons at the bottom of the screen for everything you can do, and 📜 for the rules. Blackjack: **H** hit, **S** stand, **D** double, **P** split, **U** surrender. Liar's Table: **P** play the picked cards, **L** call LIAR! Hold **Space** to look at your folder, role card, cards or dice |
+| Blackjack, Spiuni, Werewolf, Gënjeshtari | Buttons at the bottom of the screen for everything you can do, and 📜 for the rules. Blackjack: **H** hit, **S** stand, **D** double, **P** split, **U** surrender. Gënjeshtari: **P** play the picked cards, **L** call GËNJESHTAR! Hold **Space** to look at your folder, role card, cards or dice |
 | Cigarettes | **E** at the machine (or the bar) to buy a pack. **C** light up, **C** again for a drag, **C C** quickly to finish it (put it out or flick it). **F** offers the player you're looking at a cigarette, a pack or a light |
 | Darts | **E** at the throw line opens the darts panel. At the line: aim with the mouse, hold **left mouse** to wind up, release to throw, hold **right mouse** to steady your hand. **WASD** steps back |
 | Okey | Drag tiles to sort your rack. Click the pile (or drag your left neighbour's tile onto the rack) to draw. Drag a tile to **Discard**, or your last tile onto 🏁 to finish. **Arrange runs** / **Arrange pairs** sort for you |
@@ -159,10 +180,10 @@ It then opens fullscreen and starts faster. The menus and the character editor w
 | Drink, cigarette | A round button: tap to sip or take a drag, long-press for more (put down, flick, give) |
 | Giving | Tap a player and pick what to give |
 | Map | ☰ → 🗺️ Map: tap **Go** and you walk there |
-| Blackjack, Spy, Werewolf, Liar's Table | Big buttons at the bottom. Press and hold 👀 to look at your folder, role card, cards or dice |
+| Blackjack, Spiuni, Werewolf, Gënjeshtari | Big buttons at the bottom. Press and hold 👀 to look at your folder, role card, cards or dice |
 | Pool | Drag to aim; the wheel at the side aims finely. Drag back on the power slider, or on the table behind the cue ball, to set the power; lift your finger to shoot. Back to 0% or ✕: no shot. Tap the small ball for spin. With the cue ball in hand, drag it into place |
 | Any table | Drag to look, pinch to zoom, double-tap for the view from above |
-| Monopoly | The buttons at the bottom show what you can do now. Hold a space to see its card. 🏠 your properties, 🤝 trade |
+| Mitro Tycoon | The buttons at the bottom show what you can do now. Hold a space to see its card. 🏠 your properties, 🤝 trade |
 | Poker | Hold your cards to peek. Fold, Call and Raise at the bottom right; Raise opens a number pad |
 | Okey | Drag a tile, or tap it and then its new place. Tap the pile or the left tile to draw. Swipe a tile up to discard. Drag the last one to 🏁 |
 | Darts | Drag to aim. Pull down and flick up to throw; the speed of the flick is the power. With **Easy aim** (Settings): hold to fill the meter, let go to throw |
@@ -178,18 +199,19 @@ If you switch to another app, your seat is kept for 3 minutes.
 
 **Texas Hold'em:** no-limit poker with blinds that rotate around the table. All-ins create side pots. Each decision has a 30-second timer, after which you check if you can, otherwise you fold. A player who runs out of chips can rebuy for the lobby's buy-in, but each rebuy starts a wait before the next one: 5 minutes after the 1st, 15 after the 2nd, 30 after the 3rd, then it doubles (60, 120, 240 minutes…) up to 24 hours. After 24 hours without a rebuy it's back to 5 minutes. The wait belongs to the player (it's saved with the bankroll), so leaving, refreshing or going to another lobby doesn't reset it. While you wait, the Rebuy button counts down ("Rebuy in 12:34"); stay and watch or stand up. The host can change the list of waits. The chalkboard still counts every rebuy.
 
-**Monopoly** uses the classic rules and amounts:
-- Everyone starts with 1500 Maka and collects 200 Maka for passing GO.
-- Doubles roll again. Three doubles in a row sends you to Jail.
-- To leave Jail, pay 50 Maka, use a card, or roll doubles. After 3 failed tries you must pay.
+**Mitro Tycoon** is a property-trading board game: buy streets, collect sets, build, trade, and be the last one with money.
+- Everyone starts with 2000 Maka and collects a salary of 250 Maka for passing **PAYDAY**.
+- Doubles roll again. Three doubles in a row send you to **STACIONI** (the police station); so does landing on **KONTROLL POLICIE** (a police stop). If you only land on the station you are **Vetëm vizitë**, just visiting.
+- To leave the station, pay 75 Maka, use a card, or roll doubles. After 3 failed tries you must pay.
+- **FATI** (luck) and **KASA E LAGJES** (the neighbourhood fund) are the two decks, 18 cards each. **TATIMI** is a tax of 240 Maka, **GJOBA** a fine of 135.
 - A property nobody buys goes to an auction with a timer.
-- Rent doubles on an unimproved full colour set. Stations charge 25, 50, 100 or 200 Maka depending on how many the owner has. Utilities charge 4× the dice roll, or 10× if the owner has both.
-- Houses must be built and sold evenly across a set. The bank has 32 houses and 12 hotels.
-- Mortgaging pays half the property's price. Unmortgaging costs that amount plus 10%. Receiving a mortgaged property in a trade costs 10% interest.
-- Players can trade cash, properties and Get Out of Jail Free cards. A property can't be traded while its set has buildings.
+- Rent doubles on an unimproved full colour set. Stations charge 35, 70, 135 or 265 Maka depending on how many the owner has. Utilities charge 5× the dice roll, or 13× if the owner has both.
+- Houses (*shtëpi*) and villas must be built and sold evenly across a set; four houses make way for a villa. The bank has 36 houses and 14 villas.
+- Mortgaging pays 60% of the property's price, and taking it back costs 66%. Receiving a mortgaged property in a trade costs 6%.
+- Players can trade cash, properties and cards that let you leave the station. A property can't be traded while its set has buildings.
 - If you can't pay what you owe, you raise money or go bankrupt. A bankrupt player's assets go to the creditor, or back to the bank if the debt was to the bank.
-- Free Parking does nothing.
-- **Rent is the owner's call.** When someone lands on your property (also when a card sends them there, like double rent at the nearest station), you get 8 seconds: **Collect** or **Let it slide**. Doing nothing collects. Letting it slide waives all of it (it never becomes a debt), the log says "Eris let Dhurka off the hook (350 Maka)" and your character waves. If you're disconnected, the rent is collected straight away. Meanwhile the player who landed can look at their properties but can't roll or end the turn.
+- **PUSHIM KAFE** is a coffee break: nothing happens.
+- **Rent is the owner's call.** When someone lands on your property (also when a card sends them there), you get 8 seconds: **Collect** or **Let it slide**. Doing nothing collects. Letting it slide waives all of it (it never becomes a debt), the log says "Ana let Besnik off the hook (350 Maka)" and your character waves. If you're disconnected, the rent is collected straight away. Meanwhile the player who landed can look at their properties but can't roll or end the turn.
 - **Free rent for…**: the 🤝 switch next to a player in the Players list means they never pay you rent, with no prompt (for alliances). Players who get free rent from someone show a small 🤝 badge.
 
 **Darts.** Walk up to the throw line and press **E** to set up a game (or join one); whoever set it up starts it. 3 darts a turn. The server decides where every dart lands from your aim, power and sway, and works out all the scoring. The host can set an entry fee; the winner takes the pot, and a team or a tie shares it.
@@ -243,17 +265,23 @@ Up to 7 players against a live dealer, with your Maka. Six decks; the dealer sta
 - The chalkboard beside the dealer shows who is up, who is down and tonight's tips.
 - The host sets the lowest and highest bet, surrender, the dealer's speed and whether shuffles are skipped, in **🏠 House rules**.
 
-## The Back Room: Spy and Werewolf
+## The Back Room: Spiuni and Werewolf
 
 Both are played by talking. Nobody else ever receives your secret: the server only sends you your own.
 
-**Spy** (3–8 players). Everybody knows the secret place, except the spy. Ask each other questions, out loud; accuse when you think you know. The spy wins by naming the place, or by staying hidden. The host can add **up to 20 places of their own** (**➕ Own places** at the table, or in House rules); they are kept in the host's browser.
+**Spiuni** (3–8 players). Everybody gets the same place and a role in it, except one: the spy, who knows neither. There are 36 places, most of them from around here (the mine, the green market, a wedding hall, the bus to Prishtina). Ask each other questions, out loud; accuse when you think you know. The spy gets 3 points for naming the place, 2 if somebody innocent is voted out, and 1 for never being found. If the spy is caught, everybody else gets 2, and whoever accused them 1 more. If the spy names the wrong place, everybody else gets 1. The host can add **up to 20 places of their own** (**➕ Own places** at the table, or in House rules); they are kept in the host's browser.
 
 **Werewolf** (5–16 players). At night the werewolves choose a victim, the detective checks a player and the doctor protects one. By day you talk and vote. The dead become ghosts who only hear each other. The narrator is a voice, or the host.
 
 ## Liar's Corner
 
-2–4 players with cards (**Liar's Deck**) or dice under cups (**Liar's Dice**). Claim, believe, or call **LIAR!** Whoever was wrong pulls the trigger of a toy revolver: six chambers, one flag that says BANG. The last one sitting wins, and takes the pot if the host set a buy-in.
+**Gënjeshtari** (The Liar), 2–4 players, with cards or with dice.
+
+- **The cards.** 24 of them: 7 Burek, 7 Kafe, 7 Qebapa and 3 Xhoker, which pass for any of them. Everybody gets five. One of the three foods is the table card of the round. Put down 1 to 3 cards, face down, and claim that is what they are. The next player plays on, or shouts **GËNJESHTAR!**, and the last cards are turned over.
+- **Liar's Dice.** Five dice each under a cup; say how many of one number lie on the whole table, higher every time. Ones are wild.
+- **The chili cups.** Whoever was wrong drinks. Everybody has a tray of six little cups: five hold water, one the hottest sauce in town, and nobody knows which. The tray is never filled again, so every cup is riskier. Water: wipe your forehead and play on. Chili: breathe fire, run to the bar for milk, and watch the rest.
+
+The last one sitting wins, and takes the pot if the host set a buy-in.
 
 ## The club
 
@@ -263,7 +291,7 @@ Both are played by talking. Nobody else ever receives your secret: the server on
 
 **Interiors.** The host picks one of six looks when opening the lobby, or later under **🏠 House rules → Interior**: every wall, floor and lamp changes. One is suggested for the time of year, and holidays bring their own decorations.
 
-**The windows** show Mitrovica at the time it really is there, with the weather it really has (from Open-Meteo; only the town's coordinates are sent, and `WEATHER=off` on the server switches it off). On New Year's Eve there are fireworks.
+**The windows** show Mitrovica at the time it really is there, with the weather it really has ([Weather data by Open-Meteo.com](https://open-meteo.com/), CC BY 4.0; only the town's coordinates are sent, and `WEATHER=off` on the server switches it off). On New Year's Eve there are fireworks.
 
 **Police raids.** A siren, and six seconds to hide. Most are false alarms. In a real one the police take somebody who was gambling or smoking and didn't hide. Their Maka goes to the evidence locker for five minutes (they keep it, they just can't spend it), their mugshot goes on the Wall of Jail, and they sit a minute in the cell by the front door. A friend can pay 10 % bail at the locker. Every game and every clock stands still meanwhile. The host decides how many are real, for how long, whether there is a fine, or that there are none.
 
@@ -301,7 +329,7 @@ The board hangs in a cabinet on the east wall, next to the chalkboard; the insid
 
 The square table in the south-west corner, by the bookshelves. Walk up and press **E** to sit; 2–4 players (4 is the classic game). Anyone seated can start a game; anyone else can watch. You only ever receive your own tiles: the others see the backs of your rack.
 
-**The tiles.** 106: yellow, blue, black and red, 1–13, two of each, plus 2 fake okeys (★). Each round one tile is turned face up as the **indicator** (a fake okey never is). The **okey** is one higher in the same colour (13 → 1); the two okeys are wild. The fake okeys are not wild: they count as the okey's colour and number.
+**The tiles.** 106: yellow, blue, black and red, 1–13, two of each, plus 2 fake okeys (the coffee cups). Every colour also has its own mark: a bean, a drop, a flame and a pepper. Each round one tile is turned face up as the **indicator** (a fake okey never is). The **okey** is one higher in the same colour (13 → 1); the two okeys are wild. The fake okeys are not wild: they count as the okey's colour and number.
 
 **Playing.** The starting player gets 15 tiles and begins by discarding one; everyone else gets 14. The start moves one seat to the right each round. Turns go to the right: take the top of the face-down pile **or** the tile your left neighbour just discarded, then discard one face up to your right. 20 seconds a turn; if time runs out you draw from the pile and throw that tile away.
 
@@ -309,7 +337,7 @@ The square table in the south-west corner, by the bookshelves. Walk up and press
 
 **Scoring.** Picked when the game is set up:
 - **Classic (20 points):** everyone starts on 20. When someone finishes, the others lose 2 (normal), 4 (okey finish), 4 (pairs) or 8 (pairs ending with an okey). Showing the indicator costs everyone else 1. When someone is at 0 or below, the highest score wins.
-- **Okey Plus (for Maka):** every round is played for Maka from the saved bankroll. Pick the bet (25 / 50 / 100 / 250 / 500). Everyone puts it in at the start; the winner takes the pot, and each loser pays extra for a special finish (×2 for an okey or pairs finish, ×4 for pairs with an okey). Showing the indicator earns 25% of the bet from each other player. A round with no winner gives the bets back. You need 4× the bet to sit at a Maka table, and you can only play for Maka in one lobby at a time.
+- **Okey 101 (for Maka):** every round is played for Maka from the saved bankroll. Pick the bet (25 / 50 / 100 / 250 / 500). Everyone puts it in at the start; the winner takes the pot, and each loser pays extra for a special finish (×2 for an okey or pairs finish, ×4 for pairs with an okey). Showing the indicator earns 25% of the bet from each other player. A round with no winner gives the bets back. You need 4× the bet to sit at a Maka table, and you can only play for Maka in one lobby at a time.
 
 **The rack.** Drag tiles around (two rows, gaps allowed), or press **Arrange runs** / **Arrange pairs**. The bar shows this round's okey, the indicator and how many tiles are left. In 3D, characters reach for the pile and flick their discards; the winner slams the last tile down, cheers, and their rack tilts toward the table so everyone can see it.
 
@@ -320,10 +348,10 @@ Your **Maka** is your saved poker bankroll; when you're not at a table it's show
 - **Your pack:** a pack holds 20, and every cigarette you light, or give away, comes out of your own pack: the count is shown next to your wallet ("🚬 14 left"). When the last one is taken, your character crumples the empty pack (with a paper crunch) and tosses it into the nearest ashtray. With none left, **C** says "Out of cigarettes – buy a pack at the machine (50 Maka)". The count lives on the server and is saved with you.
 - **Smoking:** **C** anywhere, walking or seated at any table. Your character takes one out, flicks the lighter and lights up; the tip glows brighter with every drag (every few seconds, or **C** for one right now), smoke comes out with each breath and a thin trail rises from the tip. It burns down with the odd bit of ash and lasts about 3 minutes. Seated, it rests in an ashtray in front of you between drags. There are ashtrays on every table, the bar and the coffee table.
 - **Finishing:** when it burns down to the filter, or you press **C C** quickly, you get 6 seconds to choose: **Put it out** (ground into the nearest ashtray if you're seated or standing next to one, otherwise stubbed out underfoot) or **Flick it 😎**. Choose nothing and it's put out.
-- **The flick** (pure comedy, everyone sees it): a cool-guy pose and a "tsk" (in first person you see your own hand snap), then the butt sails across the room in slow motion trailing sparks. The server picks what happens, the same for everyone, and the chat announces it ("😎 Pallm flicked a cigarette… and it bounced off Hama's head!"): it bonks someone on the head (stars, an angry shake), lands in an ashtray across the room ("Nothing but net!"), drops into someone's drink (splash, fizz, the drink goes cloudy, facepalm), sticks in the dartboard (in the bull: "BULLSEYE?!", never counts in a darts game), bounces off the wall and rolls under a table, sets off the smoke alarm (chirp, the lights flicker, everyone coughs), or lands in the fireplace (whoosh, sparks). One flick every 20 seconds.
+- **The flick** (pure comedy, everyone sees it): a cool-guy pose and a "tsk" (in first person you see your own hand snap), then the butt sails across the room in slow motion trailing sparks. The server picks what happens, the same for everyone, and the chat announces it ("😎 Ana flicked a cigarette… and it bounced off Besnik's head!"): it bonks someone on the head (stars, an angry shake), lands in an ashtray across the room ("Nothing but net!"), drops into someone's drink (splash, fizz, the drink goes cloudy, facepalm), sticks in the dartboard (in the bull: "BULLSEYE?!", never counts in a darts game), bounces off the wall and rolls under a table, sets off the smoke alarm (chirp, the lights flicker, everyone coughs), or lands in the fireplace (whoosh, sparks). One flick every 20 seconds.
 - **Butts** stay where they land (floor, dartboard) for a few minutes, then fade. Ashtrays fill up during the night and stay full until the lobby closes.
 - **Giving:** look at someone within about 2 m and press **F** (or use 🤝 next to their name in the Lobby panel) to offer a cigarette or a whole pack, or to light their cigarette. They get "Ana offers you a cigarette – Accept / No thanks"; accepting plays a hand-over and moves it on the server.
-- Purely cosmetic: no health effects. **⚙️ → Show smoking** hides cigarettes, smoke, offers, flicks and butts on your own screen (you still get the chat line).
+- Purely cosmetic: no health effects. **⚙️ → Lollipops instead of cigarettes** turns them into lollipops on your own screen, with no smoke, and changes the words too. It is on to begin with for players under 16.
 - The server checks everything: you can't give more than you have, buy without the Maka, or send more than one offer every few seconds. Inventories are saved with the bankroll.
 
 At the poker table **C** and **F** are still check/call and fold while it's your turn.
@@ -350,22 +378,26 @@ Every sound is generated in code and comes from where it happens in the room. Th
 - **Darts:** a whoosh as the dart leaves the hand, a thunk in the board (harder in the wall), a clatter on the floor, the darts being pulled out, a cheer for 180s and bulls, a groan for a bust.
 - **Okey:** the shuffle rattle at the start of a round, tile clacks, and a knock when a tile is put down.
 - **Cigarettes:** the lighter's click and gas, the drag and the exhale, the machine dropping a pack, the empty pack crumpling, grinding one out, and the flick: the "tsk", a bonk, a splash and fizz, the smoke alarm's chirp and everyone coughing, the fire flaring up.
-- **Voice-over:** characters say short gibberish lines in their own voice ("Mine!" when buying, "Oh no!" at Jail) and their mouths move while they talk. At poker, recorded voice lines or the announcer take over.
+- **Voice-over:** characters say short gibberish lines in their own voice ("Mine!" when buying, "Oh no!" at the station) and their mouths move while they talk. At poker, recorded voice lines or the announcer take over.
 
 **⚙️ Settings** has volume sliders for master, sound effects (including the fireplace), character voices and the announcer, and voice chat. Each has its own channel in `public/js/audio.js`. The sounds themselves are in `public/js/sfx.js`.
 
-## Custom Monopoly boards
+## Custom Mitro Tycoon boards
 
-**🎨 Board editor** on the main menu (or **🎨 Board** at the Monopoly table before a game) opens a live 3D preview of the board on the left (click any space to edit it, drag to turn it) and tabs on the right:
-- **General:** board name, title in the middle, an optional centre logo (made small automatically), currency, GO salary, board colour.
+**🎨 Board editor** on the main menu (or **🎨 Board** at the Mitro Tycoon table before a game) opens a live 3D preview of the board on the left (click any space to edit it, drag to turn it) and tabs on the right:
+- **General:** board name, title in the middle, an optional centre logo (made small automatically), currency, PAYDAY salary, board colour.
 - **Properties:** the 22 streets in their 8 colour groups: names, an optional photo per street (shown on the space and its hover card), the colour of each group.
-- **Stations & Utilities:** names and icons. **Corners & Taxes:** GO, Jail ("Jail / Just Visiting" splits into the box and the strip), Free Parking, Go to Jail, both taxes and their amounts.
-- **Cards:** the text of all 16 Chance and 16 Community Chest cards and the amounts on money cards; each card keeps what it does. `{GO}`, `{jail}`, `{property:39}`, `{amount}`, `{house}`, `{hotel}` and `{salary}` fill in the board's names and money.
-- **Prices & rents** (advanced, closed by default): price, rents (base, 1–4 houses, hotel) and house cost per street, station rents and utility multipliers, and **Reset to classic values**.
+- **Stations & Utilities:** names and icons. **Corners & Taxes:** PAYDAY, STACIONI ("STACIONI / Vetëm vizitë" splits into the two parts of the corner), PUSHIM KAFE, KONTROLL POLICIE, both taxes and their amounts.
+- **Cards:** the text of all 18 FATI and 18 KASA E LAGJES cards and the amounts on money cards; each card keeps what it does. `{payday}`, `{jail}`, `{property:39}`, `{amount}`, `{house}`, `{villa}` and `{salary}` fill in the board's names and money.
+- **Prices & rents** (advanced, closed by default): price, rents (base, 1–4 houses, villa) and house cost per street, station rents and utility multipliers, and **Reset to the usual values**.
 
-Start from **MITROPOLY (Mitrovica)**, **Classic** or **Blank**, or **Duplicate** any board. Problems show next to the field (empty or duplicate names, names over 24 characters, rents that don't go up with every house, negative, fractional or over-99,999 values, pictures over 200 KB or 2 MB in all) and the board can't be saved until they're fixed.
+Start from **Mitro Tycoon**, **The Village** or **Blank**, or **Duplicate** any board. Problems show next to the field (empty or duplicate names, names over 24 characters, rents that don't go up with every house, negative, fractional or over-99,999 values, pictures over 200 KB or 2 MB in all) and the board can't be saved until they're fixed.
 
-Boards are saved on the server under your player ID (PostgreSQL when `DATABASE_URL` is set, otherwise `data/boards.json`), up to 20 each. Each has a share code ("BRD-7KQ2"): **Import by code** adds a copy to your boards. **Export** / **Import file** use a .json file. Only the creator can change or delete a board; anyone can play on it.
+Boards are saved on the server under your player ID (PostgreSQL when `DATABASE_URL` is set, otherwise `data/boards.json`), up to 20 each. Each has a share code ("BRD-7KQ2"): **Import by code** adds a copy to your boards. **Export** / **Import file** use a .json file. Only the creator can change or delete a board; anyone can play on it. A board with somebody else's trademark in it can be played in private lobbies, but others can't copy it with its code, and public lobbies refuse it. **🚩 Report board** is next to every board from somebody else.
+
+### Friends Pack
+
+A private lobby can look like your own crew's: a **Friends Pack** is a .json file with a board and the names and lines for the posters. The host loads it under **🏠 House rules → Friends Pack**; it stays in that lobby and is never stored for anybody else. The format is at the top of `server/friendsPack.js`. Keep your packs in a folder `friends-pack/` next to the game: Git and the public build leave it out.
 
 At the table, the board is picked from the templates, your boards or a share code, and the 3D board swaps straight away for everyone. The host decides who may change it (host only, or anyone seated). When the game starts the server checks the board again and copies it into the game: later edits never reach a running game, and reconnecting players get the same board. Everything else (auctions, houses, mortgages, rent waiving, trading, bankruptcy) works as before.
 
@@ -382,12 +414,17 @@ server/
   store.js          Saved players (bankroll = Maka, stats, rebuy cooldown, cigarettes): PostgreSQL via Prisma, or data/players.json
   session.js        The lobby's poker scoreboard (Profit / Rebuys / Total Loss)
   game/board.js     Board data (names, prices, rents)
-  game/cards.js     Chance / Community Chest decks
-  game/engine.js    Monopoly rules engine (pure state machine)
+  game/cards.js     The FATI and KASA E LAGJES decks
+  game/names.js     What the game, the board game and the other modes are called
+  game/looks.js     The default character and what a character may look like
+  config.js         PUBLIC_BUILD and CONTACT_EMAIL
+  words.js          The word filter (blocked-words.txt); safety.js reports and bans; friendsPack.js the packs;
+                    licenses.js the licence texts
+  game/engine.js    Mitro Tycoon rules engine (pure state machine)
   game/poker.js     Texas Hold'em engine (blinds, betting, side pots, showdown)
   game/pokerEval.js Poker hand ranking
   game/darts.js     Darts games (301/501, Standard Cricket, 21, Around the Clock), turns, teams, round limit, coin flip, tiebreakers, entry fees, personal bests
-  game/boards.js    Custom Monopoly boards: templates, checks, compiling a board for the engine and the browser
+  game/boards.js    Custom Mitro Tycoon boards: templates, checks, compiling a board for the engine and the browser
   boardStore.js     Saved boards (PostgreSQL or data/boards.json), share codes, owners
   game/dartsBoard.js Dartboard geometry, scoring, marks, throw physics, checkouts (shared with the browser)
   game/okey.js      Okey table engine (dealing, turns, timers, both scoring modes, private racks)
@@ -431,6 +468,8 @@ public/
   js/held.js        Cards, folders and dice you look at in your hands
   js/clubHud.js     Their buttons; js/clubRules.js the rules sheets; js/clubMenus.js host options, own places, map
   js/tableList.js   The list of tables in the lobby
+  js/safety.js      Age, rules for pictures, reports, blocking; js/legal.js the Legal pages; js/sweets.js lollipops
+  js/brand.js       The logo and the neon; js/boardArt.js, js/pieces.js the drawings and pieces of Mitro Tycoon
   js/menu.js        The start screen; js/menuScene.js the club behind it, js/menuMusic.js, js/i18n.js Albanian,
                     js/a11y.js larger text and less movement, js/news.js what's new
   js/interior.js    The interiors and holiday decorations; js/paint.js wallpapers, floors and carpets
@@ -442,11 +481,11 @@ public/
   js/sky.js         What the windows look out on
   js/atmosphere.js  The air: reflections captured from the room, contact shadows, dust
   js/perf.js        Graphics levels (Potato to Ultra), the auto picker, merging of static meshes
-  js/monopolyTable.js / js/pokerTable.js / js/okeyTable.js   The tables and their animations
+  js/tycoonTable.js / js/pokerTable.js / js/okeyTable.js   The tables and their animations
   js/okeyHud.js     The Okey rack panel (drag and drop, arrange, finish)
   js/dartsArea.js   The darts corner: board, cabinet with chalk doors (score grids), oche, dart flights
   js/dartsScore.js  Darts scoreboards as HTML (Cricket grid, 21) for TAB and the darts panel
-  js/boardEditor.js The Monopoly board editor (live 3D preview, tabs, checks, sharing)
+  js/boardEditor.js The Mitro Tycoon board editor (live 3D preview, tabs, checks, sharing)
   js/smoking.js     Cigarettes, butts, lighter, pack, ashtrays, smoke, sparks and cartoon stars
   js/avatar.js      Caricature characters, pose blending, emotes, hood physics + tokens
   js/textures.js    Procedural textures and the posters (no image files needed)
@@ -458,7 +497,7 @@ public/
   js/boardLayout.js Board texture painting + space geometry
   js/hud.js         Game UI (actions, auction, trades, properties, tooltips)
   js/immersive.js   The immersive HUD: Esc menu, hold-TAB overlay, emote wheel, fading chat, hints, labels over the room
-  js/propertyFan.js Your Monopoly property cards, fanned out in 3D in front of the camera
+  js/propertyFan.js Your Mitro Tycoon property cards, fanned out in 3D in front of the camera
   js/ui.js          Small shared HUD helpers (fade in / out)
   js/voice.js       Proximity voice (WebRTC mesh + Web Audio HRTF panners)
   js/audio.js       Shared audio system: one AudioContext, sfx / voice-over / voice channels, listener
@@ -476,7 +515,10 @@ test/
   scoreboard.js     Profit / Rebuys / Total Loss across rebuys, side pots, split pots, players leaving
   okey.js           Okey: the okey from the indicator, hand checks, both scoring modes, private racks, 3000 bot rounds
   extras.js         Rebuy cooldown, darts scoring and server-side throws, cigarettes (pack count, putting out,
-                    every flick outcome, the empty pack), Okey Plus wallets, refunds on shutdown
+                    every flick outcome, the empty pack), Okey 101 wallets, refunds on shutdown
+  safety.js         The word filter, private and public lobbies, pictures, reports, bans, voice, deleting an account
+  legacy.js         Wallets and boards from before the game had its name
+  build.js          The public build: nothing banned in it, every asset listed, and it starts
   boards.js         Custom boards: checks, a game on a custom board, saving/sharing/owners, locked into a game
   darts.js          Darts: marks for every ring, 301/501 in/out, Standard Cricket (closing, points, overflow,
                     closed targets, winning, round limit, 2v2 order) and 21 (3 darts a round, totals, 21 ✓,
@@ -492,8 +534,8 @@ test/
   raid.js           Raids: who is caught, clocks standing still, locked Maka, bail
   fun.js            The Wall of Fame, bounties and side bets (no Maka lost or made), tipsy, the weather
   venue.mjs         The floor plan: every area can be reached, nothing blocks a door, sound through walls
-  browser-club.mjs  Poker and Blackjack with their dealers, Spy, Werewolf, Liar's Table, Pool, the map, the club's own life,
-                    raids, photo mode, the start screen, the interiors, and a minute of silence in every area (no steady noise), played in Chrome (clubPlay.mjs has the
+  browser-club.mjs  Poker and Blackjack with their dealers, Spiuni, Werewolf, Gënjeshtari, Pool, the map, the club's own life,
+                    raids, photo mode, the age question, the Legal pages, reports, the start screen, the interiors, and a minute of silence in every area (no steady noise), played in Chrome (clubPlay.mjs has the
                     play-throughs, shared with the phone tests)
   mobile.mjs        The whole game by touch on an emulated phone and iPad, with a desktop player in the lobby;
                     checks every screen for covered, tiny or cut-off controls

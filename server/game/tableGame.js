@@ -21,7 +21,7 @@ const MAX_LOG = 60;
 
 class TableError extends Error {}
 const fail = (m) => { throw new TableError(m); };
-/** Nobody can predict these: cards, roles and the bullet all come from here. */
+/** Nobody can predict these: cards, roles and the cup with the chili all come from here. */
 const secureRandom = () => crypto.randomInt(2 ** 32) / 2 ** 32;
 
 class TableGame {

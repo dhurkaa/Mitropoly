@@ -71,7 +71,7 @@ async function club(settings = {}) {
     // The cell.
     const ana = room.players.get('ana');
     assert(ana.jail > 0); assert(!room.players.get('bo').jail && !room.players.get('cy').jail);
-    await assert.rejects(room.sit('ana', 'monopoly', 0), /in jail/);
+    await assert.rejects(room.sit('ana', 'tycoon', 0), /in jail/);
     const out = raid.hold(ana, { x: 9, y: 0, z: 0, ry: 0, rx: 0, m: 0 }); assert(out.x <= SPOTS.CELL.x1 && out.z >= SPOTS.CELL.z0, 'no way through the bars');
     assert.strictEqual(raid.hold(room.players.get('bo'), { x: 9, z: 0 }).x, 9);
     // Bail: somebody else, at the window, 10 % of what is in there.

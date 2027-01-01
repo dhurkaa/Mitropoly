@@ -9,7 +9,7 @@ import { newYearIn } from './sky.js';
  * and walking about, how your view sways. Aiming, cards, tables and timers never ask.
  */
 const SLEEPY_MS = 3 * 60 * 1000;
-const TIPSY_KEY = 'mitropoly.tipsy';
+const TIPSY_KEY = 'makpub.tipsy';
 export const tipsyOn = () => localStorage.getItem(TIPSY_KEY) !== 'off';
 export const setTipsy = (on) => localStorage.setItem(TIPSY_KEY, on ? 'on' : 'off');
 

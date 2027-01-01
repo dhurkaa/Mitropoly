@@ -1,3 +1,4 @@
+import NAMES from '/shared/names.js';
 import * as THREE from 'three';
 import { EMOTES } from './avatar.js';
 import { scoreTableHtml } from './chalkboard.js';
@@ -11,20 +12,20 @@ import { placeLine } from './clubMenus.js';
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
-const HUD_KEY = 'mitropoly.hud';
-const HINTS_KEY = 'mitropoly.hintsSeen';
+const HUD_KEY = 'makpub.hud';
+const HINTS_KEY = 'makpub.hintsSeen';
 const CHAT_LINE_MS = 6000;
 const WHEEL_HOLD_MS = 220;
 
 /** First-time hints, once per place. Dismissed ones never come back (until reset in Settings). */
 const HINTS = {
   room: '<b>Welcome!</b> <kbd>WASD</kbd> walk · <kbd>E</kbd> use what you look at · hold <kbd>B</kbd> for emotes · <kbd>Enter</kbd> chat · hold <kbd>TAB</kbd> for players &amp; scores · <kbd>M</kbd> map · <kbd>Esc</kbd> menu',
-  monopoly: '<b>Monopoly</b> · <kbd>R</kbd> roll · <kbd>B</kbd> buy · <kbd>E</kbd> end turn · <kbd>P</kbd> your property cards · <kbd>T</kbd> trade · <kbd>V</kbd> overhead view · hold <kbd>TAB</kbd> for money &amp; scores',
+  tycoon: `<b>${NAMES.tycoon}</b> · <kbd>R</kbd> roll · <kbd>B</kbd> buy · <kbd>E</kbd> end turn · <kbd>P</kbd> your property cards · <kbd>T</kbd> trade · <kbd>V</kbd> overhead view · hold <kbd>TAB</kbd> for money &amp; scores`,
   poker: '<b>Poker</b> · hold <kbd>SPACE</kbd> to peek · <kbd>F</kbd> fold · <kbd>C</kbd> check / call · type an amount and <kbd>Enter</kbd> to raise · hold <kbd>TAB</kbd> for scores',
   okey: '<b>Okey</b> · drag tiles on your rack · click the pile (or your left neighbour\'s tile) to draw · drag a tile to your discard spot on the right to throw it, or into the middle to finish · hold <kbd>TAB</kbd> for scores',
   blackjack: '<b>Blackjack</b> · put chips in your circle with the buttons, then <kbd>H</kbd> hit · <kbd>S</kbd> stand · <kbd>D</kbd> double · <kbd>P</kbd> split · get closer to 21 than the dealer · 📜 has the rules',
-  liars: "<b>Liar's Table</b> · hold <kbd>SPACE</kbd> to look at your cards · click 1 to 3 of them and play them face down · <kbd>L</kbd> calls LIAR! · 📜 has the rules",
-  spy: '<b>Spy</b> · hold <kbd>SPACE</kbd> to open your folder · ask your questions out loud, then click who you asked · one of you has no idea where you are · 📜 has the rules',
+  liars: `<b>${NAMES.liars}</b> · hold <kbd>SPACE</kbd> to look at your cards · click 1 to 3 of them and play them face down · <kbd>L</kbd> calls GËNJESHTAR! (liar) · 📜 has the rules`,
+  spy: `<b>${NAMES.spy}</b> · hold <kbd>SPACE</kbd> to open your folder · ask your questions out loud, then click who you asked · one of you has no idea where you are · 📜 has the rules`,
   werewolf: '<b>Werewolf</b> · hold <kbd>SPACE</kbd> to look at your card · at night the screen goes dark until it is your turn · by day: talk, then vote · 📜 has the rules',
   pool: '<b>Pool</b> · move the mouse to aim, <kbd>A</kbd> <kbd>D</kbd> for a hair · hold <kbd>left mouse</kbd>: <b>Drag back to set power, release to shoot</b> · <kbd>right mouse</kbd> or <kbd>Esc</kbd> while holding: no shot · 📜 has the rules',
   darts: '<b>Darts</b> · aim with the mouse · hold <kbd>left mouse</kbd> to wind up, release to throw · <kbd>right mouse</kbd> steadies your hand · hold <kbd>TAB</kbd> for the scoreboard (rules: Esc → Controls &amp; rules)',
@@ -130,9 +131,9 @@ export class Immersive {
         ${item('map', '🧭 Map &amp; go to…', '', 'M')}
         ${item('photo', '📸 Photo mode', '', table ? '' : 'P')}
         ${table ? item('table', `📋 ${TABLES[table].short || TABLES[table].name} panel${body.contains('pin-table') ? ' (shown)' : ''}`) : ''}
-        ${table === 'monopoly' ? item('cam', `🎥 Dice camera: ${a.world.autoCam ? 'on' : 'off'}`) : ''}
+        ${table === 'tycoon' ? item('cam', `🎥 Dice camera: ${a.world.autoCam ? 'on' : 'off'}`) : ''}
         ${table ? item('view', '🗺️ Overhead view', '', 'V') : ''}
-        ${table === 'poker' ? item('lines', '🎙️ My voice lines') + item('board', '📋 Poker scoreboard') + item('tip', '🎩 Tip the dealer') : ''}
+        ${table === 'poker' ? item('lines', '🎙️ My voice lines') + item('board', '📋 Poker scoreboard') + item('tip', '🪙 Tip the dealer') : ''}
         ${CLUB.includes(table) ? item('rules', `📜 ${TABLES[table].name}: rules`) : ''}
         ${item('profile', '🏅 Profile &amp; locker')}
         ${a.wallet && a.wallet.refill ? item('refill', `👑 Refill ${fmt(a.wallet.refill)} Maka`) : ''}
@@ -172,7 +173,7 @@ export class Immersive {
     const me = room.players.find((p) => p.id === meId);
     const table = me && me.table;
     const where = (p) => whereText(p.table);
-    const cur = 'Maka'; // the wallet, not the Monopoly board's money
+    const cur = 'Maka'; // the wallet, not the Mitro Tycoon board's money
     const lobby = `<section><h4>👥 ${esc(room.settings.lobbyName)} <span class="muted">· ${esc(room.code)} · ${room.players.length} here</span></h4>
       <ul class="tb-list">${room.players.map((p) => `<li class="${p.connected ? '' : 'off'}">
         <span class="swatch-mini" style="background:${esc(p.avatar.top)}"></span>
@@ -181,7 +182,7 @@ export class Immersive {
         <span class="muted small">${where(p)}</span></li>`).join('')}</ul></section>`;
 
     let tableHtml = '';
-    if (table === 'monopoly') tableHtml = this.tabMonopoly(a.board ? a.board.currency : cur);
+    if (table === 'tycoon') tableHtml = this.tabTycoon(a.board ? a.board.currency : cur);
     else if (table === 'poker') tableHtml = this.tabPoker(cur);
     else if (table === 'okey') tableHtml = this.tabOkey();
     else if (CLUB.includes(table)) tableHtml = `<section><h4>${TABLES[table].icon} ${TABLES[table].name}</h4>${a.clubHud.scores(table)}</section>${this.tabSummary()}`;
@@ -210,9 +211,9 @@ export class Immersive {
     if (f) f.scrollTop = f.scrollHeight;
   }
 
-  tabMonopoly(cur) {
+  tabTycoon(cur) {
     const g = this.app.hud.game;
-    if (!g) return '<section><h4>🎲 Monopoly</h4><p class="muted">Waiting for the game to start.</p></section>';
+    if (!g) return `<section><h4>🎲 ${NAMES.tycoon}</h4><p class="muted">Waiting for the game to start.</p></section>`;
     const rows = g.players.map((p) => {
       const props = g.props.filter((x) => x && x.owner === p.id).length;
       const turn = g.current === p.id && g.phase !== 'over';
@@ -220,9 +221,9 @@ export class Immersive {
         <td><i class="dot" style="background:${esc(p.color)}"></i>${esc(p.name)}${turn ? ' 🎲' : ''}</td>
         <td class="num">${p.bankrupt ? '—' : `${fmt(p.cash)} ${esc(cur)}`}</td>
         <td class="num">🏠 ${props}</td>
-        <td>${p.bankrupt ? 'Bankrupt' : `${p.inJail ? '⛓️ Jail ' : ''}${p.goojf.length ? `🃏${p.goojf.length}` : ''}`}</td></tr>`;
+        <td>${p.bankrupt ? 'Bankrupt' : `${p.inJail ? '⛓️ Held ' : ''}${p.passes.length ? `🃏${p.passes.length}` : ''}`}</td></tr>`;
     }).join('');
-    return `<section><h4>🎲 Monopoly <span class="muted">· bank ${g.housesLeft} houses · ${g.hotelsLeft} hotels</span></h4>
+    return `<section><h4>🎲 ${NAMES.tycoon} <span class="muted">· bank ${g.housesLeft} houses · ${g.villasLeft} villas</span></h4>
       <table class="score-table"><thead><tr><th>Player</th><th class="num">Cash</th><th class="num">Props</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>`;
   }
 
@@ -251,7 +252,7 @@ export class Immersive {
     const rows = s.seats.map((x, k) => (x ? `<tr class="${r && s.phase === 'playing' && r.turn === k ? 'turn' : ''} ${x.id === this.app.session.clientId ? 'me' : ''}">
       <td>${esc(x.name)}</td><td class="num">${x.playing ? `${x.tiles} tiles` : ''}</td><td class="num">${x.score !== null && g && g.mode === 'classic' ? x.score : ''}</td></tr>` : '')).join('');
     const okeyId = r && r.okey ? r.okey.c * 13 + r.okey.n - 1 : null;
-    return `<section><h4>🀄 Okey <span class="muted">· ${g ? (g.mode === 'maka' ? `Okey Plus · ${g.bet} Maka` : `Classic · round ${g.roundNo}`) : 'no game yet'}</span></h4>
+    return `<section><h4>🀄 Okey <span class="muted">· ${g ? (g.mode === 'maka' ? `Okey 101 · ${g.bet} Maka` : `Classic · round ${g.roundNo}`) : 'no game yet'}</span></h4>
       ${r ? `<div class="tb-okey">Okey ${tileHtml(okeyId, { cls: 'mini wild' })} Indicator ${tileHtml(r.indicator, { cls: 'mini' })} · 🀫 ${r.pile} left${r.pot ? ` · pot ${r.pot} Maka` : ''}</div>` : ''}
       <table class="score-table"><thead><tr><th>Player</th><th class="num">Rack</th><th class="num">Points</th></tr></thead><tbody>${rows}</tbody></table></section>`;
   }
@@ -279,7 +280,7 @@ export class Immersive {
     }).join('')}<div class="ew-center">Move to pick<br><small>release <kbd>B</kbd></small></div>`;
   }
 
-  /** B pressed: a quick tap is left to the game (B buys at Monopoly); holding it opens the wheel. */
+  /** B pressed: a quick tap is left to the game (B buys at Mitro Tycoon); holding it opens the wheel. */
   wheelKeyDown(onTap) {
     if (this.wheel) return;
     this.wheel = { open: false, v: { x: 0, y: 0 }, pick: -1, onTap, timer: setTimeout(() => this.openWheel(), WHEEL_HOLD_MS) };

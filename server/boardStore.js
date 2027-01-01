@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * Saved Monopoly boards (server/game/boards.js), kept where the players are kept: PostgreSQL
- * through Prisma when DATABASE_URL is set (table "MonopolyBoard"), otherwise a JSON file next to
+ * Saved Mitro Tycoon boards (server/game/boards.js), kept where the players are kept: PostgreSQL
+ * through Prisma when DATABASE_URL is set (table "TycoonBoard"), otherwise a JSON file next to
  * players.json (boards.json).
  *
  * Every board belongs to the player who made it (their player ID) and has a short share code
@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const OLD = require('./old');
 
 const MAX_PER_OWNER = 20;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I
@@ -57,24 +58,34 @@ class FileBoards {
 class PrismaBoards {
   constructor(db) { this.db = db; }
   async init() {
-    // Same table `prisma db push` makes from prisma/schema.prisma (model MonopolyBoard).
-    await this.db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "MonopolyBoard" (
+    // Same table `prisma db push` makes from prisma/schema.prisma (model TycoonBoard).
+    await this.db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "TycoonBoard" (
       "code" TEXT NOT NULL,
       "owner" TEXT NOT NULL,
       "spec" JSONB NOT NULL,
       "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "updatedAt" TIMESTAMP(3) NOT NULL,
-      CONSTRAINT "MonopolyBoard_pkey" PRIMARY KEY ("code"))`);
-    await this.db.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "MonopolyBoard_owner_idx" ON "MonopolyBoard"("owner")');
+      CONSTRAINT "TycoonBoard_pkey" PRIMARY KEY ("code"))`);
+    await this.db.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "TycoonBoard_owner_idx" ON "TycoonBoard"("owner")');
+    // Boards from before the table had this name are copied. The old table stays for a server that goes back
+    // to an older version, so what is deleted has to go from there too (see remove), or it would come back.
+    if (OLD.boardTable) {
+      const [was] = await this.db.$queryRawUnsafe('SELECT to_regclass($1)::text AS name', `"${OLD.boardTable}"`);
+      this.old = Boolean(was && was.name);
+      if (this.old) await this.db.$executeRawUnsafe(`INSERT INTO "TycoonBoard" ("code", "owner", "spec", "createdAt", "updatedAt") SELECT "code", "owner", "spec", "createdAt", "updatedAt" FROM "${OLD.boardTable}" ON CONFLICT ("code") DO NOTHING`);
+    }
   }
   row(r) { return r && { code: r.code, owner: r.owner, spec: r.spec, updatedAt: new Date(r.updatedAt).toISOString() }; }
-  async get(code) { return this.row(await this.db.monopolyBoard.findUnique({ where: { code } })); }
-  async byOwner(owner) { return (await this.db.monopolyBoard.findMany({ where: { owner }, orderBy: { updatedAt: 'desc' } })).map((r) => this.row(r)); }
+  async get(code) { return this.row(await this.db.tycoonBoard.findUnique({ where: { code } })); }
+  async byOwner(owner) { return (await this.db.tycoonBoard.findMany({ where: { owner }, orderBy: { updatedAt: 'desc' } })).map((r) => this.row(r)); }
   async put(r) {
     const data = { owner: r.owner, spec: r.spec, updatedAt: new Date(r.updatedAt) };
-    await this.db.monopolyBoard.upsert({ where: { code: r.code }, create: { code: r.code, ...data }, update: data });
+    await this.db.tycoonBoard.upsert({ where: { code: r.code }, create: { code: r.code, ...data }, update: data });
   }
-  async remove(code) { await this.db.monopolyBoard.delete({ where: { code } }).catch(() => {}); }
+  async remove(code) {
+    if (this.old) await this.db.$executeRawUnsafe(`DELETE FROM "${OLD.boardTable}" WHERE "code" = $1`, code);
+    await this.db.tycoonBoard.delete({ where: { code } }).catch(() => {});
+  }
   async close() {}
 }
 
@@ -144,6 +155,22 @@ class BoardStore {
     if (r.owner !== owner) fail('Only the player who made this board can delete it');
     await this.backend.remove(r.code);
     this.cache.delete(r.code);
+  }
+
+  /** Without asking who it belongs to: for the creator of the game, after a report or a complaint. */
+  async takeDown(code) {
+    const r = await this.get(code);
+    if (!r) fail('No board with that code');
+    await this.backend.remove(r.code);
+    this.cache.delete(r.code);
+    return r;
+  }
+
+  /** Every board of a player who deletes their account. Returns the codes. */
+  async removeAll(owner) {
+    const mine = await this.backend.byOwner(owner);
+    for (const r of mine) { await this.backend.remove(r.code); this.cache.delete(r.code); }
+    return mine.map((r) => r.code);
   }
 
   async close() { if (this.backend) await this.backend.close(); }

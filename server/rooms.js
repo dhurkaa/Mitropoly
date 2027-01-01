@@ -1,5 +1,6 @@
 'use strict';
 
+const NAMES = require('./game/names');
 const { Game } = require('./game/engine');
 const { PokerGame, POKER_SEATS } = require('./game/poker');
 const { DartsGame } = require('./game/darts');
@@ -14,6 +15,7 @@ const SPOTS = require('./game/roomSpots');
 const { sendState } = require('./diff');
 const { SessionBoard } = require('./session');
 const { publicStats } = require('./store');
+const LOOKS = require('./game/looks');
 const B = require('./game/board');
 const BOARDS = require('./game/boards');
 const PD = require('./game/progressData');
@@ -25,18 +27,21 @@ const { Fame } = require('./fame');
 const { Bounties } = require('./bounty');
 const { SideBets } = require('./sidebets');
 const held = require('./held');
-const { hookProgress, hookMonopoly } = require('./progressHooks');
+const { findBlocked, blockedOnBoard } = require('./words');
+const { HIDE_AT } = require('./safety');
+const { checkPack } = require('./friendsPack');
+const { hookProgress, hookTycoon } = require('./progressHooks');
 
 const MAX_PLAYERS = 8 + 8 + 4; // every table full
-const MONOPOLY_SEATS = 8;
+const TYCOON_SEATS = 8;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const LOBBY_GRACE_MS = 3 * 60 * 1000; // a phone call, a locked screen: the seat waits this long
 const EMPTY_ROOM_TTL_MS = 30 * 60 * 1000;
 const MAX_IMAGE_CHARS = 200 * 1024;
-const MONOPOLY_AROUND = [0, 1, 6, 7, 4, 5, 2, 3]; // turn order goes around the table
+const TYCOON_AROUND = [0, 1, 6, 7, 4, 5, 2, 3]; // turn order goes around the table
 const EMOTES = ['wave', 'dance', 'laugh', 'facepalm', 'cheer', 'clap'];
 const BLINDS = [[5, 10], [10, 20], [25, 50], [50, 100]];
-const GO_OPTIONS = [0, 100, 200, 300, 400]; // 0: the board's own GO salary
+const GO_OPTIONS = [0, 100, 150, 200, 300, 400]; // 0: the board's own payday salary
 const THEMES = ['classic', 'speakeasy', 'neon', 'chalet', 'tavern', 'night', 'casino']; // the looks are in public/js/interior.js
 const SOBER_MS = 3 * 60 * 1000;
 const TIPSY_FROM = 2.5;          // the third glass does it
@@ -46,10 +51,10 @@ const SIP_GAP_MS = 1100;
 /** Where you can order at the bar (room coordinates, a little generous). See room.js. */
 const BAR_ZONE = { minX: -4.6, maxX: 4.6, minZ: -9.6, maxZ: -6.2 };
 const VOICE_LINES = ['check', 'call', 'raise', 'allin', 'fold', 'win', 'okey', 'liar', 'survived'];
-const TABLES = { monopoly: MONOPOLY_SEATS, poker: POKER_SEATS, okey: OKEY_SEATS, blackjack: BLACKJACK_SEATS, spy: SPY_SEATS, werewolf: WEREWOLF_SEATS, liars: LIARS_SEATS, pool: POOL_SEATS };
+const TABLES = { tycoon: TYCOON_SEATS, poker: POKER_SEATS, okey: OKEY_SEATS, blackjack: BLACKJACK_SEATS, spy: SPY_SEATS, werewolf: WEREWOLF_SEATS, liars: LIARS_SEATS, pool: POOL_SEATS };
 /** The tables built on tableGame.js: they share seating, timers, snapshots and one socket event. */
 const CLUB = ['blackjack', 'spy', 'werewolf', 'liars', 'pool'];
-const CLUB_NAMES = { blackjack: 'Blackjack', spy: 'the Spy table', werewolf: 'Werewolf', liars: "Liar's Table", pool: 'the pool table' };
+const CLUB_NAMES = { blackjack: 'Blackjack', spy: `the ${NAMES.spy} table`, werewolf: 'Werewolf', liars: NAMES.liars, pool: 'the pool table' };
 const TIPS = [5, 10, 25];
 /** The cigarette machine stands against the north wall, left of the bar. See room.js. */
 const CIG_ZONE = { minX: -7.3, maxX: -5.0, minZ: -10.9, maxZ: -8.9 };
@@ -101,27 +106,14 @@ function parseVoiceClip(data) {
 
 // ---------- avatar schema ----------
 const HEX = /^#[0-9a-f]{6}$/i;
-const AVATAR_ENUMS = {
-  hat: ['hood', 'none', 'cap', 'beanie', 'tophat', 'crown', 'cowboy'],
-  nose: ['long', 'round', 'pointy', 'potato', 'hook'],
-  beard: ['full', 'none', 'goatee', 'stubble', 'long'],
-  mustache: ['classic', 'none', 'handlebar', 'walrus'],
-  brows: ['bushy', 'thin', 'angry', 'unibrow'],
-  eyes: ['normal', 'sleepy', 'wide', 'crazy'],
-  ears: ['normal', 'big', 'pointy'],
-  build: ['skinny', 'normal', 'chubby'],
-  glasses: ['none', 'round', 'shades', 'nerd'],
-  token: ['car', 'hat', 'dog', 'ship', 'boot', 'iron', 'thimble', 'cat'],
-};
-const AVATAR_COLORS = { skin: '#e8b08f', hair: '#9e9e9e', top: '#c62828', pants: '#b71c1c', shoes: '#d32f2f', hatColor: '#c62828' };
-
-function sanitizeAvatar(a = {}) {
+function sanitizeAvatar(given) {
+  const a = LOOKS.upgradeLook(given);
   const out = {};
-  Object.entries(AVATAR_COLORS).forEach(([k, d]) => { out[k] = typeof a[k] === 'string' && HEX.test(a[k]) ? a[k] : d; });
-  Object.entries(AVATAR_ENUMS).forEach(([k, list]) => { out[k] = list.includes(a[k]) ? a[k] : list[0]; });
+  Object.entries(LOOKS.COLORS).forEach(([k, d]) => { out[k] = typeof a[k] === 'string' && HEX.test(a[k]) ? a[k] : d; });
+  Object.entries(LOOKS.OPTIONS).forEach(([k, list]) => { out[k] = list.includes(a[k]) ? a[k] : list[0]; });
   const num = (v, min, max, d) => (Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Number(v))) : d);
-  out.noseSize = num(a.noseSize, 0.5, 1.8, 1);
-  out.height = num(a.height, 0.85, 1.2, 1);
+  out.noseSize = num(a.noseSize, 0.5, 1.8, LOOKS.DEFAULT.noseSize);
+  out.height = num(a.height, 0.85, 1.2, LOOKS.DEFAULT.height);
   return out;
 }
 
@@ -169,15 +161,20 @@ function clubSettings(s = {}) {
 function sanitizeSettings(s = {}) {
   const int = (v, min, max, d) => (Number.isInteger(Number(v)) ? Math.min(max, Math.max(min, Number(v))) : d);
   const blinds = BLINDS[int(s.blindsLevel, 0, BLINDS.length - 1, 0)];
+  const open = s.public === true;
+  const lobbyName = sanitizeName(s.lobbyName, 'Game Night', 28);
   return {
-    lobbyName: sanitizeName(s.lobbyName, 'Game Night', 28),
+    // Public: anybody can find it in the menu. Chosen when the lobby is opened and never changed
+    // afterwards, so nobody who came to a private one ends up among strangers.
+    public: open,
+    lobbyName: open && findBlocked(lobbyName).length ? 'Game Night' : lobbyName,
     startingCash: int(s.startingCash, 500, 5000, B.STARTING_CASH),
     buyIn: int(s.buyIn, 100, 20000, 1000),
     smallBlind: blinds[0],
     bigBlind: blinds[1],
     blindsLevel: BLINDS.indexOf(blinds),
     goSalary: GO_OPTIONS.includes(Number(s.goSalary)) ? Number(s.goSalary) : 0,
-    // Who may change the Monopoly board before a game: the host, or anyone seated at the table.
+    // Who may change the Mitro Tycoon board before a game: the host, or anyone seated at the table.
     boardPicker: s.boardPicker === 'seated' ? 'seated' : 'host',
     theme: THEMES.includes(s.theme) ? s.theme : 'classic',
     rebuyWaits: sanitizeWaits(s.rebuyWaits),
@@ -190,7 +187,7 @@ function sanitizeSettings(s = {}) {
     sideBets: [0, 50, 100, 250, 500].includes(Number(s.sideBets ?? 100)) ? Number(s.sideBets ?? 100) : 100, // the largest bet on a match, 0: none
     raids: ['on', 'fake', 'off'].includes(s.raids) ? s.raids : 'on',
     raidReal: int(s.raidReal, 0, 100, 33),     // how many of 100 raids are real
-    raidLuck: int(s.raidLuck, 0, 100, 20),     // everybody hid: the chance that they take somebody anyway
+    raidLuck: int(s.raidLuck, 0, 100, 20),     // everybody hid: how likely it is that they take somebody anyway
     raidMinutes: [2, 5, 10, 15].includes(Number(s.raidMinutes)) ? Number(s.raidMinutes) : 5,
     raidFine: [0, 5, 10].includes(Number(s.raidFine)) ? Number(s.raidFine) : 0,
     raidGap: int(s.raidGap, 30, 240, 30),
@@ -211,20 +208,25 @@ class Room {
    * @param {object} store    PlayerStore: saved poker bankrolls (store.js)
    * @param {function} [seatedElsewhere]  (id, code) -> 'poker' | 'Okey for Maka' if that lobby has them at a money table
    * @param {Creator} [creator]  the creator password (creator.js), one for all lobbies
+   * @param {Safety} [safety]    reports and bans (safety.js); without it reports count in this lobby only
    */
-  constructor(code, io, settings, store, seatedElsewhere = () => false, creator = new Creator()) {
+  constructor(code, io, settings, store, seatedElsewhere = () => false, creator = new Creator(), safety = null) {
     this.creator = creator;
+    this.safety = safety;
+    this.reports = new Map(); // player -> who reported their character here
+    this.out = new Set();     // removed by the host of a public lobby: they can't come straight back
+    this.pack = null;         // a Friends Pack (friendsPack.js): { name, posters }
     this.code = code;
     this.io = io;
     this.store = store;
     this.seatedElsewhere = seatedElsewhere;
     this.settings = sanitizeSettings(settings);
     this.players = new Map();
-    // The board on the Monopoly table: { source: 'template:mitropoly' | 'BRD-XXXX', spec, compiled }.
+    // The board on the Mitro Tycoon table: { source: 'template:tycoon' | 'BRD-XXXX', spec, compiled }.
     // A game copies it when it starts, so later edits or changes never reach a running game.
-    this.board = { source: 'template:mitropoly', spec: BOARDS.mitropoly(), compiled: BOARDS.DEFAULT, by: null };
+    this.board = { source: 'template:tycoon', spec: BOARDS.tycoon(), compiled: BOARDS.DEFAULT, by: null };
     this.hostId = null;
-    this.monopoly = null;
+    this.tycoon = null;
     this.now = () => Date.now();
     this.lag = 0;         // how long the games have stood still so far (police raids)
     this.frozenAt = 0;
@@ -253,7 +255,7 @@ class Room {
         set: (id, kind, total) => { if (this.record(id)) this.store.update(id, { [kind === 'marks' ? 'darts21Marks' : 'darts21Points']: total }); },
       },
     });
-    // The Okey table; Okey Plus tables play for Maka from the wallet.
+    // The Okey table; Okey 101 tables play for Maka from the wallet.
     this.okey = new OkeyTable({
       now: gameNow,
       bank: {
@@ -323,7 +325,7 @@ class Room {
     if (!this.frozenAt) return;
     this.lag += this.now() - this.frozenAt;
     this.frozenAt = 0;
-    this.broadcastMonopoly(); this.broadcastPoker(); this.broadcastDarts(); this.broadcastOkey();
+    this.broadcastTycoon(); this.broadcastPoker(); this.broadcastDarts(); this.broadcastOkey();
     CLUB.forEach((n) => this.broadcastClub(n));
   }
   /** Nobody plays while the police are about. */
@@ -338,7 +340,7 @@ class Room {
   /** What this player has Maka riding on at the newer tables, or null. Counts after standing up too: the hand is played out. */
   clubStake(id) {
     if (this.club.blackjack.atStake(id)) return 'Blackjack';
-    if (this.club.liars.atStake(id)) return "Liar's Table";
+    if (this.club.liars.atStake(id)) return NAMES.liars;
     if (this.club.pool.atStake(id)) return 'the pool table';
     return null;
   }
@@ -461,12 +463,12 @@ class Room {
 
   get channel() { return `room:${this.code}`; }
 
-  monopolyRunning() { return Boolean(this.monopoly && this.monopoly.phase !== 'over'); }
-  inMonopoly(id) { const p = this.monopoly && this.monopoly.player(id); return Boolean(p && !p.bankrupt && this.monopolyRunning()); }
+  tycoonRunning() { return Boolean(this.tycoon && this.tycoon.phase !== 'over'); }
+  inTycoon(id) { const p = this.tycoon && this.tycoon.player(id); return Boolean(p && !p.bankrupt && this.tycoonRunning()); }
 
   publicPlayers() {
     return [...this.players.values()].map((p) => ({
-      id: p.id, name: p.name, avatar: p.avatar, imageVersion: p.imageVersion,
+      id: p.id, name: p.name, avatar: this.hidden(p) ? sanitizeAvatar(null) : p.avatar, imageVersion: p.imageVersion, hidden: this.hidden(p),
       connected: p.connected, voice: p.voice, voiceTable: Boolean(p.voiceTable), table: p.table, seat: p.seat,
       drink: p.drink ? { type: p.drink.type, sips: p.drink.sips, cloudy: Boolean(p.drink.cloudy) } : null,
       smoke: p.smoke ? { age: this.now() - p.smoke.since, puffs: p.smoke.puffs, finishing: Boolean(p.smoke.finishAt) } : null,
@@ -515,7 +517,8 @@ class Room {
       hostId: this.hostId,
       settings: this.settings,
       life: this.life.state(),
-      monopolyStarted: Boolean(this.monopoly),
+      tycoonStarted: Boolean(this.tycoon),
+      pack: this.pack,
       players: this.publicPlayers(),
       scoreboard,
       trays: this.trays,
@@ -530,8 +533,8 @@ class Room {
     this.players.forEach((p) => { if (p.connected) this.push(p, 'okey', this.okey.snapshot(p.id)); });
   }
 
-  broadcastMonopoly() {
-    this.broadcast('monopoly', this.monopoly ? this.monopoly.snapshot() : null);
+  broadcastTycoon() {
+    this.broadcast('tycoon', this.tycoon ? this.tycoon.snapshot() : null);
   }
 
   /** Poker snapshots are per player (hole cards and your own bankroll stats are private). */
@@ -657,7 +660,7 @@ class Room {
     } : { maka: null, cigarettes: 0, packs: 0, error: p.walletError || null });
   }
 
-  /** Playing for Maka in another lobby (poker, or an Okey Plus table): that lobby owns the wallet. */
+  /** Playing for Maka in another lobby (poker, or an Okey 101 table): that lobby owns the wallet. */
   busyElsewhere(id) {
     const other = this.store.activeLobby(id);
     return other && other !== this.code && this.seatedElsewhere(id, other) ? other : null;
@@ -703,7 +706,69 @@ class Room {
     this.adjustWallet(id, -amount);
   }
 
-  addPlayer({ clientId, name, avatar, image }, socket) {
+  // ---------- keeping it decent ----------
+  get open() { return this.settings.public; }
+
+  /** Reported by three players: everybody sees the usual character instead of theirs. */
+  hidden(p) { return Boolean(p.hidden || (this.safety && this.safety.hiddenCharacter(p.id))); }
+  /** The shirt picture the others may see. */
+  imageOf(p) { return this.hidden(p) ? null : p.image; }
+  sendImage(p) { this.io.to(this.channel).emit('avatarImage', { id: p.id, image: this.imageOf(p), version: p.imageVersion }); }
+
+  /**
+   * Somebody reports a player's character or what they say. Three different players hide a character
+   * (in this lobby; from a public lobby it follows the player until the creator of the game has looked).
+   * The host can remove a player at any time, without a report.
+   */
+  async report(by, { id, kind, reason } = {}) {
+    const p = this.players.get(id);
+    if (!p || !this.players.has(by)) throw new Error('That player has left');
+    if (id === by) throw new Error('That is you');
+    if (!['character', 'voice'].includes(kind)) throw new Error('Unknown report');
+    const was = this.hidden(p);
+    if (this.safety) await this.safety.report(kind, id, by, { name: p.name, reason, lobby: this.settings.lobbyName, open: this.open });
+    if (kind === 'character') {
+      if (!this.reports.has(id)) this.reports.set(id, new Set());
+      this.reports.get(id).add(by);
+      if (this.reports.get(id).size >= HIDE_AT) p.hidden = true;
+    }
+    const host = this.players.get(this.hostId);
+    if (host && host.id !== by && host.id !== id) this.notice(host.id, `🚩 ${p.name} was reported (${kind === 'voice' ? 'what they say' : 'their character'}). You can remove them in the list of players.`);
+    if (!was && this.hidden(p)) { this.sendImage(p); this.notice(id, 'Three players reported your character, so everybody sees the usual one instead.'); this.broadcastRoom(); }
+    return { hidden: this.hidden(p) };
+  }
+  /** The reports were looked at and were wrong. */
+  unhide(id) {
+    this.reports.delete(id);
+    const p = this.players.get(id);
+    if (!p) return;
+    p.hidden = false;
+    this.sendImage(p);
+    this.broadcastRoom();
+  }
+
+  /** Why this player may not use their microphone here, or null. Under 16 (or no answer): not among strangers. */
+  voiceBlock(p) { return this.open && !p.adult ? 'Voice chat in public lobbies is for players of 16 and over. It works in private lobbies.' : null; }
+  /** May a call go between these two? Not if one has blocked the other. */
+  mayTalk(a, b) { return !this.voiceBlock(a) && !this.voiceBlock(b) && !(a.blocks && a.blocks.has(b.id)) && !(b.blocks && b.blocks.has(a.id)); }
+
+  /** The host puts up a Friends Pack, or takes it down with null. Private lobbies only. */
+  setPack(id, raw) {
+    if (id !== this.hostId) throw new Error('Only the host can load a Friends Pack');
+    if (this.open) throw new Error('Friends Packs only work in private lobbies');
+    const pack = raw ? checkPack(raw) : null;
+    if (pack && pack.board) {
+      if (this.tycoon) throw new Error('A game is running on this board: load the pack when it ends');
+      this.board = { source: 'pack', spec: pack.board, compiled: BOARDS.compile(pack.board), by: this.players.get(id).name };
+    } else if (!pack && this.board.source === 'pack' && !this.tycoon) this.board = { source: 'template:tycoon', spec: BOARDS.tycoon(), compiled: BOARDS.DEFAULT, by: null };
+    this.pack = pack && { name: pack.name, posters: pack.posters };
+    this.broadcastBoard();
+    this.broadcastRoom();
+  }
+
+  addPlayer({ clientId, name, avatar, image, adult, pictureRules }, socket) {
+    if (this.out.has(clientId)) throw new Error('The host removed you from this lobby');
+    if (!pictureRules) image = undefined; // (pictures only after the rules for them were accepted)
     let p = this.players.get(clientId);
     if (p) {
       if (p.removeTimer) clearTimeout(p.removeTimer);
@@ -724,6 +789,7 @@ class Room {
       if (p.image) p.imageVersion = 1;
       this.players.set(clientId, p);
     }
+    p.adult = adult === true; // 16 or over, by their own answer. Never told to the others.
     if (!this.hostId || !this.players.get(this.hostId)) this.hostId = clientId;
     this.lastActive = Date.now();
     return p;
@@ -744,8 +810,8 @@ class Room {
     if (p.jail) throw new Error('You are in jail');
     if (this.seatTaken(table, seat)) throw new Error('Someone is already sitting there');
     if (table === 'poker' && this.progress.locked(id)) throw new Error(this.spendBlock(id));
-    if (table === 'monopoly' && this.monopoly) throw new Error('A Monopoly game is running at that table');
-    if (p.table === 'monopoly' && this.inMonopoly(id)) throw new Error("You're in a Monopoly game. Use Leave to quit it.");
+    if (table === 'tycoon' && this.tycoon) throw new Error(`A ${NAMES.tycoon} game is running at that table`);
+    if (p.table === 'tycoon' && this.inTycoon(id)) throw new Error(`You're in a ${NAMES.tycoon} game. Use Leave to quit it.`);
     if (p.table === 'okey' && this.okey.inRound(id)) throw new Error("You're in an Okey round. Stand up to leave it.");
     if (this.darts.isPlaying(id)) throw new Error("You're in a darts game. Leave it first (darts panel).");
     if (table === 'poker' || table === 'okey') {
@@ -789,7 +855,7 @@ class Room {
   stand(id) {
     const p = this.players.get(id);
     if (!p || !p.table) return;
-    if (p.table === 'monopoly' && this.inMonopoly(id)) throw new Error("You're in a Monopoly game. Use Leave to quit it.");
+    if (p.table === 'tycoon' && this.inTycoon(id)) throw new Error(`You're in a ${NAMES.tycoon} game. Use Leave to quit it.`);
     if (p.table === 'poker') this.leavePoker(id);
     if (p.table === 'okey') {
       this.okey.leave(id);
@@ -1218,6 +1284,8 @@ class Room {
     if (!VOICE_LINES.includes(line)) throw new Error('Unknown voice line');
     if (data === null) delete p.lines[line];
     else {
+      const block = this.voiceBlock(p);
+      if (block) throw new Error(block);
       const clip = parseVoiceClip(data);
       if (!clip) throw new Error('Voice lines must be short audio clips (under 270 KB)');
       p.lines[line] = { ...clip, v: ++this.lineSeq };
@@ -1239,14 +1307,14 @@ class Room {
     this.io.to(this.channel).emit('peek', { id, on });
   }
 
-  startMonopoly(id) {
+  startTycoon(id) {
     const p = this.players.get(id);
-    if (!p || p.table !== 'monopoly') throw new Error('Sit at the Monopoly table first');
-    if (this.monopoly) throw new Error('Game already started');
+    if (!p || p.table !== 'tycoon') throw new Error(`Sit at the ${NAMES.tycoon} table first`);
+    if (this.tycoon) throw new Error('Game already started');
     const list = [...this.players.values()]
-      .filter((o) => o.table === 'monopoly' && o.connected)
-      .sort((a, b) => MONOPOLY_AROUND.indexOf(a.seat) - MONOPOLY_AROUND.indexOf(b.seat));
-    if (list.length < 2) throw new Error('Need at least 2 players at the Monopoly table');
+      .filter((o) => o.table === 'tycoon' && o.connected)
+      .sort((a, b) => TYCOON_AROUND.indexOf(a.seat) - TYCOON_AROUND.indexOf(b.seat));
+    if (list.length < 2) throw new Error(`Need at least 2 players at the ${NAMES.tycoon} table`);
     // Checked once more on the way in, then compiled afresh from its own copy: the game owns it.
     const { board, errors } = BOARDS.check(BOARDS.clone(this.board.spec));
     if (errors.length) throw new Error(`This board can't be played: ${errors[0].msg}`);
@@ -1259,15 +1327,15 @@ class Room {
       isConnected: (pid) => { const o = this.players.get(pid); return Boolean(o && o.connected); },
       rentGraceMs: 2500, // the 8 seconds start once the token has landed on screen
     });
-    hookMonopoly(this, game);
-    this.monopoly = game;
+    hookTycoon(this, game);
+    this.tycoon = game;
     this.broadcastRoom();
-    this.broadcastMonopoly();
+    this.broadcastTycoon();
   }
 
   /** The board players see now: the running game's own copy, or the one on the table. */
   boardView() {
-    const g = this.monopoly;
+    const g = this.tycoon;
     const client = g && g.B ? g.B.client : this.board.compiled.client;
     return { ...client, source: g ? 'game' : this.board.source, by: g ? null : this.board.by, locked: Boolean(g) };
   }
@@ -1275,32 +1343,35 @@ class Room {
   broadcastBoard() { this.io.to(this.channel).emit('board', this.boardView()); }
 
   /**
-   * Put a board on the Monopoly table (before a game starts). spec: an already loaded and checked
-   * board; source: 'template:<id>' or its share code.
+   * Put a board on the Mitro Tycoon table (before a game starts). spec: an already loaded and checked
+   * board; source: 'template:<id>' or its share code. In a public lobby nothing on it may be a name
+   * that belongs to somebody else (words.js); a private one may use anything.
    */
   setTableBoard(id, source, spec) {
     const p = this.players.get(id);
     if (!p) throw new Error('Not in this lobby');
-    if (this.monopoly) throw new Error('A game is running on this board: it is locked until the game ends');
-    if (this.settings.boardPicker === 'host' ? id !== this.hostId : p.table !== 'monopoly') {
-      throw new Error(this.settings.boardPicker === 'host' ? 'Only the host can change the board' : 'Sit at the Monopoly table to change the board');
+    if (this.tycoon) throw new Error('A game is running on this board: it is locked until the game ends');
+    if (this.settings.boardPicker === 'host' ? id !== this.hostId : p.table !== 'tycoon') {
+      throw new Error(this.settings.boardPicker === 'host' ? 'Only the host can change the board' : `Sit at the ${NAMES.tycoon} table to change the board`);
     }
     const { board, errors } = BOARDS.check(spec);
     if (errors.length) throw new Error(`That board isn't finished: ${errors[0].msg}`);
+    const bad = this.open ? blockedOnBoard(board) : [];
+    if (bad.length) throw new Error(`That board can't be used in a public lobby: it says ${bad.slice(0, 3).map((w) => `“${w}”`).join(', ')}`);
     this.board = { source, spec: board, compiled: BOARDS.compile(board), by: p.name };
     this.broadcastBoard();
   }
 
-  resetMonopoly(id) {
+  resetTycoon(id) {
     const p = this.players.get(id);
-    if (!this.monopoly) throw new Error('No game to reset');
-    if (this.monopolyRunning()) throw new Error('The game is still running');
-    if (!p || (p.table !== 'monopoly' && id !== this.hostId)) throw new Error('Only players at the table can do that');
-    this.monopoly = null;
-    this.io.to(this.channel).emit('monopolyReset');
+    if (!this.tycoon) throw new Error('No game to reset');
+    if (this.tycoonRunning()) throw new Error('The game is still running');
+    if (!p || (p.table !== 'tycoon' && id !== this.hostId)) throw new Error('Only players at the table can do that');
+    this.tycoon = null;
+    this.io.to(this.channel).emit('tycoonReset');
     this.broadcastBoard(); // the table's board again (the finished game had its own copy)
     this.broadcastRoom();
-    this.broadcastMonopoly();
+    this.broadcastTycoon();
   }
 
   // ---------- presence ----------
@@ -1313,11 +1384,11 @@ class Room {
     this.poker.setConnected(id, false);
     this.okey.setConnected(id, false);
     CLUB.forEach((n) => { if (this.club[n].seatOf(id) >= 0) { this.club[n].setConnected(id, false); this.broadcastClub(n); } });
-    if (this.monopoly && this.monopoly.playerDisconnected(id)) this.broadcastMonopoly();
+    if (this.tycoon && this.tycoon.playerDisconnected(id)) this.broadcastTycoon();
     this.lastActive = Date.now();
     if (p.removeTimer) clearTimeout(p.removeTimer);
     p.removeTimer = setTimeout(() => {
-      if (!p.connected && !this.inMonopoly(id)) this.remove(id);
+      if (!p.connected && !this.inTycoon(id)) this.remove(id);
     }, LOBBY_GRACE_MS);
     this.reassignHost();
     this.broadcastRoom();
@@ -1330,7 +1401,7 @@ class Room {
     if (p.removeTimer) clearTimeout(p.removeTimer);
     if (p.table === 'poker') this.leavePoker(id);
     if (p.table === 'okey') { this.okey.leave(id); if (this.store.activeLobby(id) === this.code) this.store.setActive(id, null); }
-    if (this.monopoly) this.monopoly.removePlayer(id);
+    if (this.tycoon) this.tycoon.removePlayer(id);
     this.leaveClub(id);
     this.darts.leave(id);
     [...this.offers.values()].forEach((o) => { if (o.from === id || o.to === id) this.offers.delete(o.id); });
@@ -1341,7 +1412,7 @@ class Room {
     this.io.to(this.channel).emit('playerLeft', { id });
     this.reassignHost();
     this.broadcastRoom();
-    this.broadcastMonopoly();
+    this.broadcastTycoon();
     this.broadcastPoker();
     this.broadcastDarts();
     this.broadcastOkey();
@@ -1356,7 +1427,7 @@ class Room {
 
   isEmpty() { return ![...this.players.values()].some((p) => p.connected); }
 
-  /** The server is stopping: Maka sitting in an Okey Plus pot or a darts pot goes back to the players. */
+  /** The server is stopping: Maka sitting in an Okey 101 pot or a darts pot goes back to the players. */
   refundPots() {
     this.club.blackjack.refund();
     this.club.liars.refund();
@@ -1411,9 +1482,10 @@ class Room {
 }
 
 class RoomManager {
-  constructor(io, store) {
+  constructor(io, store, safety = null) {
     this.io = io;
     this.store = store;
+    this.safety = safety;
     this.rooms = new Map();
     this.creator = new Creator(); // one for all lobbies: it counts the wrong passwords
     // The same records, for the menu: no lobby around them.
@@ -1434,7 +1506,7 @@ class RoomManager {
     const room = new Room(this.newCode(), this.io, settings, this.store, (id, code) => {
       const other = this.rooms.get(code);
       return other ? other.moneyAt(id) : false;
-    }, this.creator);
+    }, this.creator, this.safety);
     this.rooms.set(room.code, room);
     return room;
   }
@@ -1446,6 +1518,7 @@ class RoomManager {
    * (New IDs pass. If the store can't be reached they pass too, and play without a wallet.)
    */
   async admit(clientId, secret) {
+    if (this.safety && this.safety.banned(clientId)) throw new Error('You can’t play here any more: the rules of the club were broken');
     try {
       await this.store.load(clientId, secret);
     } catch (err) {
@@ -1453,10 +1526,35 @@ class RoomManager {
     }
   }
 
+  /** Public lobbies somebody is in, the fullest first: what the menu lists. */
+  openLobbies() {
+    return [...this.rooms.values()].filter((r) => r.open && !r.isEmpty()).map((r) => ({
+      code: r.code, name: r.settings.lobbyName, host: (r.players.get(r.hostId) || {}).name || '',
+      players: [...r.players.values()].filter((p) => p.connected).length, max: MAX_PLAYERS,
+    })).filter((r) => r.players < r.max).sort((a, b) => b.players - a.players).slice(0, 30);
+  }
+
+  /**
+   * "Delete my account and data": out of every lobby, then the saved record goes. The boards and the
+   * reports are deleted by the caller (index.js), which has those stores.
+   */
+  async forget(id) {
+    for (const room of this.rooms.values()) {
+      if (room.players.has(id)) room.remove(id);
+      room.chat = room.chat.filter((m) => m.id !== id);
+      room.session.forget(id);
+      room.fame.forget(id);
+      room.raid.forget(id);
+      room.reports.delete(id);
+    }
+    held.HELD.delete(id);
+    await this.store.forget(id);
+  }
+
   tick() {
     const now = Date.now();
     for (const room of this.rooms.values()) {
-      if (room.monopoly && room.monopoly.tick()) room.broadcastMonopoly();
+      if (room.tycoon && room.tycoon.tick()) room.broadcastTycoon();
       if (room.poker.tick()) room.broadcastPoker();
       room.tick();
       if (room.isEmpty() && now - room.lastActive > EMPTY_ROOM_TTL_MS) this.rooms.delete(room.code);

@@ -30,7 +30,7 @@ export async function startKit(tag) {
     if (cond) console.log(`  ✓ ${what}`); else { kit.failed = true; console.log(`  ✗ ${what} ${detail}`); }
   };
 
-  const server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_FILE: join(tmp, 'players.json'), DATABASE_URL: '', MITROPOLY_TEST_HOOKS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_FILE: join(tmp, 'players.json'), DATABASE_URL: '', MAKPUB_TEST_HOOKS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let serverLog = '';
   server.stdout.on('data', (d) => { serverLog += d; });
   server.stderr.on('data', (d) => { serverLog += d; });
@@ -67,7 +67,8 @@ export async function startKit(tag) {
     sessions.set(sessionId, name);
     await send('Runtime.enable', {}, sessionId);
     await send('Page.enable', {}, sessionId);
-    if (setup) await send('Page.addScriptToEvaluateOnNewDocument', { source: setup }, sessionId);
+    // A grown-up who has been here before; a test of the age question takes the answer away again.
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!localStorage.getItem('makpub.born')) localStorage.setItem('makpub.born', '1990-01'); ${setup}` }, sessionId);
     await send('Page.navigate', { url }, sessionId);
     await sleep(1500);
     for (let i = 0; i < 40; i++) { const r = await send('Runtime.evaluate', { expression: 'typeof __app', returnByValue: true }, sessionId); if (r.result.value === 'object') break; await sleep(250); }

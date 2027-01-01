@@ -7,7 +7,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CHIPS = ['GG', 'Nice!', 'Your turn 😴', 'Hurry up!'];
 const CHIPS_OKEY = ['GG', 'Nice tile!', 'Your turn 😴', 'One more tile…', 'Hurry up!'];
-const PANELS = { lobby: '#lobby-panel', monopoly: '#players-panel', poker: '#poker-panel', okey: '#okey-panel', club: '#club-panel', log: '#chat' };
+const PANELS = { lobby: '#lobby-panel', tycoon: '#players-panel', poker: '#poker-panel', okey: '#okey-panel', club: '#club-panel', log: '#chat' };
 const LINE_MS = 7000;
 
 /** Press and hold: calls long() after `ms`, or tap() for a short press. */

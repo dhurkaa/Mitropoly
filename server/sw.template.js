@@ -1,10 +1,10 @@
 /*
- * MAK PUB service worker (served by server/shell.js, which fills in the version and file list).
+ * MakPub service worker (served by server/shell.js, which fills in the version and file list).
  * Keeps the app shell and Three.js on the phone, so the game opens fast; without a connection the
  * player gets the "No connection" page. Game traffic (/socket.io, /api) never goes through here.
  */
-const CACHE = 'mitropoly-__VERSION__';
-const FONTS = 'mitropoly-fonts';
+const CACHE = 'makpub-__VERSION__';
+const FONTS = 'makpub-fonts';
 const FILES = __FILES__;
 
 self.addEventListener('install', (e) => {
@@ -18,7 +18,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     const names = await caches.keys();
-    await Promise.all(names.filter((n) => n.startsWith('mitropoly-') && n !== CACHE && n !== FONTS).map((n) => caches.delete(n)));
+    await Promise.all(names.filter((n) => n.startsWith('makpub-') && n !== CACHE && n !== FONTS).map((n) => caches.delete(n)));
     await self.clients.claim();
   })());
 });

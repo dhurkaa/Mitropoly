@@ -9,7 +9,7 @@ const { PlayerStore } = require('../server/store');
 const fakeIo = { to: () => ({ emit() {} }) };
 
 function tempFile(tag) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `mitropoly-${tag}-`));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `makpub-${tag}-`));
   return path.join(dir, 'players.json');
 }
 

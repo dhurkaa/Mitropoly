@@ -151,7 +151,7 @@ export function trimShadowCasters(root, minRadius = 0.07) {
 }
 
 // ---------------- quality ----------------
-const QUALITY_KEY = 'mitropoly.quality';
+const QUALITY_KEY = 'makpub.quality';
 /**
  * Settings per level.
  *   ratio       resolution (× CSS pixels)          msaa    antialiasing samples
@@ -182,7 +182,7 @@ const AUTO_MAX = ORDER.indexOf('high');
 export const THROTTLED_MS = 500;
 
 /** One graphics switch per feature, on top of the level (Settings → Graphics). */
-const GFX_KEY = 'mitropoly.gfx';
+const GFX_KEY = 'makpub.gfx';
 export const GFX_DEFAULTS = { shadows: true, bloom: true, reflections: true, smoke: true, characters: 'high', resolution: 'auto', fps: false };
 export function loadGfx() {
   try { return { ...GFX_DEFAULTS, ...JSON.parse(localStorage.getItem(GFX_KEY) || '{}') }; } catch { return { ...GFX_DEFAULTS }; }
@@ -218,7 +218,7 @@ function guessLevel(renderer) {
 export const MOBILE_LEVELS = Object.fromEntries([
   ['low', 'Low', [0.5, 0.7]], ['medium', 'Medium', [0.6, 0.85]], ['high', 'High', [0.85, 0.85]],
 ].map(([k, label, scale]) => [k, { ...LEVELS.low, label, scale, ratio: 1, noise: k === 'low' ? 0 : 1 }]));
-const MOBILE_START = 'mitropoly.mobileLevel'; // what this phone managed last time
+const MOBILE_START = 'makpub.mobileLevel'; // what this phone managed last time
 
 /** Low on phones, Medium on tablets; weak graphics chips and little memory start on Low. */
 function guessMobile(tablet) {

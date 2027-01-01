@@ -1,3 +1,6 @@
+import { mix, groupMark, spaceIcon, skyline, kilim, deckBack, fit, CORNER_ART } from './boardArt.js';
+import { drawCoin, DISPLAY } from './brand.js';
+import NAMES from '/shared/names.js';
 /**
  * Board geometry + texture painting. Canvas coords (0..TEX) map onto a flat
  * square of BOARD_SIZE world units centered on the table.
@@ -50,17 +53,17 @@ const CORNER_SLOTS = [
   [0, -0.25], [0, 0.25], [-0.25, 0], [0.25, 0],
 ];
 
-/** World position for token slot k on space i. Jail has separate "in jail" and "visiting" areas. */
+/** World position for token slot k on space i. The station has a place inside and a pavement for visitors. */
 export function tokenSpot(i, k, inJail = false) {
   let p;
   if (i === 10) {
-    // Jail corner is bottom-left: cell = (0, TEX-C). Jail box is the upper-right 70%.
+    // The station corner is bottom-left: cell = (0, TEX-C). The building is the upper-right part, the pavement goes round it.
     const jx = CORNER * 0.65, jy = TEX - CORNER * 0.65;
     if (inJail) {
       const [sx, sy] = CORNER_SLOTS[k % 8];
       p = { x: jx + sx * CORNER * 0.5, y: jy + sy * CORNER * 0.5 };
     } else {
-      // Visiting: L-shaped strip along the outer edges.
+      // Visiting: the L-shaped pavement along the outer edges.
       const t = (k % 8) / 7;
       p = t < 0.5
         ? { x: CORNER * 0.13, y: TEX - CORNER + CORNER * (0.2 + t * 1.5) }
@@ -76,7 +79,7 @@ export function tokenSpot(i, k, inJail = false) {
   return canvasToWorld(p.x, p.y);
 }
 
-/** Positions for houses (on the colour band) of a street. */
+/** Positions for houses: the free row along a tile's inner edge (5 = one villa). */
 export function houseSpots(i, count) {
   const bandY = -CORNER / 2 + CORNER * 0.11;
   if (count === 5) return [canvasToWorld(...Object.values(localToCanvas(i, 0, bandY)))];
@@ -97,9 +100,12 @@ export function spaceCenter(i) {
   return canvasToWorld(r.x + r.w / 2, r.y + r.h / 2);
 }
 
+/** Where the two decks lie in the middle (canvas coords of their centre) and how big they are. */
+export const DECK_SPOTS = { fati: { x: 620, y: 1512 }, kasa: { x: TEX - 620, y: 1512 }, w: 330, h: 210 };
+
 // ---------- painting ----------
-const ICONS = { station: '🚆', chance: '?', chest: '💰', tax: '💸' };
-const UTILITY_ICONS = ['💡', '🚰'];
+const INK = '#2a2233';
+const GAP = 5; // half the space between two tiles
 
 function wrap(ctx, text, maxW) {
   const words = String(text).split(' ');
@@ -113,25 +119,34 @@ function wrap(ctx, text, maxW) {
   return lines;
 }
 
-function fitText(ctx, text, maxW, maxLines, size, weight = '700') {
+/** Centred lines, made smaller until they fit; y is the middle of the block. */
+function block(ctx, text, x, y, maxW, maxLines, size) {
+  if (maxLines > 2) { // two lines read better than three, as long as the letters stay big
+    ctx.font = `700 25px ${DISPLAY}`;
+    const two = wrap(ctx, text, maxW);
+    if (two.length < 3 && two.every((l) => ctx.measureText(l).width <= maxW)) maxLines = 2;
+  }
   let s = size;
   let lines;
   do {
-    ctx.font = `${weight} ${s}px "Segoe UI", system-ui, sans-serif`;
+    ctx.font = `700 ${s}px ${DISPLAY}`;
     lines = wrap(ctx, text, maxW);
     s -= 1;
   } while ((lines.length > maxLines || lines.some((l) => ctx.measureText(l).width > maxW)) && s > 12);
-  return { lines, size: s + 1 };
+  const step = (s + 1) * 1.04;
+  lines.slice(0, maxLines).forEach((l, k) => ctx.fillText(l, x, y + (k - (Math.min(lines.length, maxLines) - 1) / 2) * step));
 }
 
-/** Draw a single line, shrinking the font until it fits maxW. */
-function fitLine(ctx, text, x, y, maxW, size, weight = '700') {
-  let px = size;
-  do {
-    ctx.font = `${weight} ${px}px "Segoe UI", system-ui, sans-serif`;
-    px -= 1;
-  } while (ctx.measureText(text).width > maxW && px > 12);
-  ctx.fillText(text, x, y);
+/** The price: a little ticket with a hole punched at both ends. */
+function ticket(ctx, text, y, w, color) {
+  ctx.fillStyle = '#fffaf0';
+  ctx.beginPath();
+  ctx.roundRect(-w / 2, y - 19, w, 38, 9);
+  ctx.fill();
+  ctx.fillStyle = color;
+  [-1, 1].forEach((s) => { ctx.beginPath(); ctx.arc((s * w) / 2, y, 7, 0, Math.PI * 2); ctx.fill(); });
+  ctx.fillStyle = INK;
+  fit(ctx, text, 0, y + 1, w - 26, 25, 600);
 }
 
 /**
@@ -142,187 +157,143 @@ export function paintBoard(canvas, board, images = {}) {
   canvas.width = TEX;
   canvas.height = TEX;
   const ctx = canvas.getContext('2d');
-  const M = (n) => `${n} ${board.currency}`.toUpperCase();
+  const M = (n) => `${n} ${board.currency}`;
   const photos = images.photos || {};
+  const paper = board.background || '#f3e7cf';
 
-  ctx.fillStyle = board.background || '#bfdcc5';
+  ctx.fillStyle = mix(paper, INK, 0.82);
   ctx.fillRect(0, 0, TEX, TEX);
-
-  // Center
-  ctx.save();
-  ctx.translate(TEX / 2, TEX / 2);
-  ctx.rotate(-Math.PI / 4);
-  ctx.fillStyle = '#c62828';
-  ctx.strokeStyle = '#fff';
-  ctx.lineWidth = 10;
-  const bw = 980, bh = 210;
-  ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
-  ctx.strokeRect(-bw / 2 + 14, -bh / 2 + 14, bw - 28, bh - 28);
-  ctx.fillStyle = '#fff';
-  ctx.font = '900 150px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  fitLine(ctx, board.title, 0, images.logo ? 40 : 8, bw - 80, images.logo ? 110 : 150, '900');
+  ctx.lineJoin = 'round';
+
+  // The middle: title, the town, the two decks.
+  const inner = { x: CORNER + GAP, w: TEX - 2 * (CORNER + GAP) };
+  ctx.fillStyle = paper;
+  ctx.beginPath(); ctx.roundRect(inner.x, inner.x, inner.w, inner.w, 40); ctx.fill();
+  kilim(ctx, inner.x + 22, inner.x + 22, inner.w - 44, inner.w - 44);
+  paintTitle(ctx, board.title);
+  ctx.save(); ctx.translate(394, 628); skyline(ctx, 1260, 690); ctx.restore();
+  ctx.strokeStyle = '#6b3d2e'; ctx.lineWidth = 8;
+  ctx.beginPath(); ctx.roundRect(394, 628, 1260, 690, 44); ctx.stroke();
+  const decks = board.decks || {};
+  ['fati', 'kasa'].forEach((d) => {
+    const { w, h } = DECK_SPOTS;
+    const p = DECK_SPOTS[d];
+    ctx.fillStyle = 'rgba(60,35,25,.3)';
+    ctx.beginPath(); ctx.roundRect(p.x - w / 2 + 9, p.y - h / 2 + 11, w, h, 22); ctx.fill();
+    ctx.save(); ctx.translate(p.x - w / 2, p.y - h / 2); deckBack(ctx, w, h, d, decks[d] || (d === 'fati' ? 'FATI' : 'KASA E LAGJES')); ctx.restore();
+  });
   if (images.logo) {
-    // The board's own picture above the title, inside a white frame.
+    // The board's own picture, between the decks.
     const im = images.logo;
-    const k = Math.min(300 / im.width, 220 / im.height);
+    const k = Math.min(360 / im.width, 230 / im.height);
     const w = im.width * k, h = im.height * k;
     ctx.fillStyle = '#fff';
-    ctx.fillRect(-w / 2 - 10, -bh / 2 - h - 30, w + 20, h + 20);
-    ctx.drawImage(im, -w / 2, -bh / 2 - h - 20, w, h);
+    ctx.beginPath(); ctx.roundRect(TEX / 2 - w / 2 - 10, 1512 - h / 2 - 10, w + 20, h + 20, 14); ctx.fill();
+    ctx.drawImage(im, TEX / 2 - w / 2, 1512 - h / 2, w, h);
+  } else {
+    drawCoin(ctx, TEX / 2 - 52, 1530, 58, '5'); drawCoin(ctx, TEX / 2 + 54, 1536, 50, '1'); drawCoin(ctx, TEX / 2, 1482, 66, 'M');
   }
-  ctx.restore();
 
-  const deck = (x, y, rot, color, label, icon) => {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(rot);
-    ctx.fillStyle = color;
-    ctx.strokeStyle = '#1b3d23';
-    ctx.lineWidth = 6;
-    ctx.setLineDash([18, 10]);
-    ctx.fillRect(-170, -110, 340, 220);
-    ctx.strokeRect(-170, -110, 340, 220);
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#1b1b1b';
-    ctx.textAlign = 'center';
-    ctx.font = '800 44px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(label, 0, 60);
-    ctx.font = '90px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
-    ctx.fillText(icon, 0, -10);
-    ctx.restore();
-  };
-  deck(TEX * 0.33, TEX * 0.33, -Math.PI / 4, '#ffb74d', 'CHANCE', '❓');
-  deck(TEX * 0.67, TEX * 0.67, -Math.PI / 4, '#81d4fa', 'COMMUNITY CHEST', '💰');
-
-  // Grid lines
-  ctx.strokeStyle = '#1b1b1b';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(2, 2, TEX - 4, TEX - 4);
-  ctx.strokeRect(CORNER, CORNER, TEX - 2 * CORNER, TEX - 2 * CORNER);
-
-  let utilityIdx = 0;
   board.spaces.forEach((s, i) => {
     const r = spaceRect(i);
-    ctx.strokeRect(r.x, r.y, r.w, r.h);
-    if (r.corner) return paintCorner(ctx, s, i, r, M, board);
-
     ctx.save();
     ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
-    ctx.rotate((r.side * Math.PI) / 2);
-    const W = CELL, H = CORNER;
-    const top = -H / 2;
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillStyle = '#111';
-
+    ctx.textBaseline = 'middle';
+    if (r.corner) { paintCorner(ctx, s, i, M, board); ctx.restore(); return; }
+    ctx.rotate((r.side * Math.PI) / 2);
+    const W = CELL - GAP * 2, H = CORNER - GAP * 2;
+    const own = s.type === 'street' ? board.groups[s.group].color : { station: '#5b6577', utility: '#4f9db0', fati: '#2f9a63', kasa: '#b0454f', tax: '#8a7fa0' }[s.type];
+    const tint = mix(own, '#fff6e2', s.type === 'street' ? 0.56 : 0.7);
+    // The whole tile wears the colour.
+    const shade = ctx.createLinearGradient(0, -H / 2, 0, H / 2);
+    shade.addColorStop(0, mix(tint, '#ffffff', 0.25)); shade.addColorStop(1, tint);
+    ctx.fillStyle = shade;
+    ctx.beginPath(); ctx.roundRect(-W / 2, -H / 2, W, H, 20); ctx.fill();
     if (s.type === 'street') {
-      const band = H * 0.22;
-      ctx.fillStyle = board.groups[s.group].color;
-      ctx.fillRect(-W / 2, top, W, band);
-      ctx.strokeRect(-W / 2, top, W, band);
-      ctx.fillStyle = '#111';
+      // Four building plots along the inner edge.
+      ctx.strokeStyle = mix(own, INK, 0.25); ctx.globalAlpha = 0.4; ctx.lineWidth = 2.5; ctx.setLineDash([7, 6]);
+      for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.roundRect((k - 1.5) * CELL * 0.23 - 18, -CORNER / 2 + CORNER * 0.11 - 17, 36, 34, 7); ctx.stroke(); }
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+      // The badge on the side, with the mark of the group.
+      ctx.fillStyle = own;
+      ctx.beginPath(); ctx.roundRect(-W / 2, -52, 31, 104, [0, 16, 16, 0]); ctx.fill();
+      ctx.save(); ctx.translate(-W / 2 + 15, 0); groupMark(ctx, s.group, 11); ctx.restore();
       const photo = photos[i];
-      const { lines, size } = fitText(ctx, s.name.toUpperCase(), W - 18, photo ? 2 : 3, photo ? 24 : 28);
-      lines.forEach((l, k) => ctx.fillText(l, 0, top + band + 10 + k * (size + 4)));
+      ctx.fillStyle = INK;
+      block(ctx, s.name, 16, photo ? -48 : -26, W - 40, photo ? 2 : 3, photo ? 26 : 30);
       if (photo) {
         // A small photo between the name and the price, cropped to fill its box.
-        const bx = W - 30, by = 66;
-        const y0 = H / 2 - 48 - by;
+        const bx = W - 62, by = 74;
         const k = Math.max(bx / photo.width, by / photo.height);
         const sw = bx / k, sh = by / k;
-        ctx.drawImage(photo, (photo.width - sw) / 2, (photo.height - sh) / 2, sw, sh, -bx / 2, y0, bx, by);
-        ctx.strokeRect(-bx / 2, y0, bx, by);
-      }
-      fitLine(ctx, M(s.price), 0, H / 2 - 40, W - 16, 26, '600');
-    } else {
-      const { lines, size } = fitText(ctx, s.name.toUpperCase(), W - 16, 2, 26);
-      lines.forEach((l, k) => ctx.fillText(l, 0, top + 14 + k * (size + 4)));
-      let icon = ICONS[s.type] || '';
-      if (s.type === 'utility') icon = UTILITY_ICONS[utilityIdx++ % 2];
-      if (s.icon && (s.type === 'station' || s.type === 'utility')) icon = s.icon; // the board's own icon
-      ctx.textBaseline = 'middle';
-      if (s.type === 'chance') {
-        ctx.fillStyle = '#f57c00';
-        ctx.font = '900 110px "Segoe UI", system-ui, sans-serif';
+        ctx.save();
+        ctx.beginPath(); ctx.roundRect(20 - bx / 2, -14, bx, by, 12); ctx.clip();
+        ctx.drawImage(photo, (photo.width - sw) / 2, (photo.height - sh) / 2, sw, sh, 20 - bx / 2, -14, bx, by);
+        ctx.restore();
       } else {
-        ctx.font = '72px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
+        ctx.save(); ctx.globalAlpha = 0.3; ctx.translate(20, 44); groupMark(ctx, s.group, 20, mix(own, INK, 0.35)); ctx.restore();
       }
-      ctx.fillText(icon, 0, 18);
-      ctx.fillStyle = '#111';
-      ctx.textBaseline = 'top';
-      if (s.price) fitLine(ctx, M(s.price), 0, H / 2 - 40, W - 16, 26, '600');
-      if (s.type === 'tax') fitLine(ctx, `PAY ${M(s.amount)}`, 0, H / 2 - 40, W - 16, 26, '600');
+      ticket(ctx, M(s.price), 86, W - 30, shade);
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,.55)';
+      ctx.beginPath(); ctx.arc(0, 16, 58, 0, Math.PI * 2); ctx.fill();
+      ctx.save(); ctx.translate(0, 16);
+      spaceIcon(ctx, s.type === 'tax' ? (i < 20 ? 'tax' : 'fine') : s.type === 'station' ? (s.icon || '🚂') : s.type === 'utility' ? (s.icon || '💡') : s.type, 88);
+      ctx.restore();
+      ctx.fillStyle = INK;
+      block(ctx, s.name, 0, -84, W - 20, 2, 30);
+      if (s.price) ticket(ctx, M(s.price), 102, W - 30, shade);
+      if (s.type === 'tax') ticket(ctx, `− ${M(s.amount)}`, 102, W - 30, shade);
     }
     ctx.restore();
   });
   return canvas;
 }
 
-function paintCorner(ctx, s, i, r, M, board) {
-  // Corner names can be the board's own: "Jail / Just Visiting" splits into the box and the strip.
-  const name = String(s.name || '').toUpperCase();
-  const [inside, visiting] = name.split('/').map((x) => x.trim());
+/** The title, straight across the top of the middle: thick letters standing on their own shadow. */
+function paintTitle(ctx, title) {
   ctx.save();
-  ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#111';
-  const rot = { 0: -Math.PI / 4, 10: Math.PI / 4, 20: (3 * Math.PI) / 4, 30: (-3 * Math.PI) / 4 }[i];
+  ctx.translate(TEX / 2, 484);
+  let size = 190;
+  do { ctx.font = `700 ${size}px ${DISPLAY}`; size -= 4; } while (ctx.measureText(title).width > 1120 && size > 40);
+  for (let k = 14; k > 0; k--) { ctx.fillStyle = k > 11 ? 'rgba(60,35,25,.25)' : '#8e2f3c'; ctx.fillText(title, k * 0.5, k); }
+  ctx.lineWidth = 14; ctx.strokeStyle = '#fff6e2'; ctx.strokeText(title, 0, 0);
+  const fill = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
+  fill.addColorStop(0, '#f2a93b'); fill.addColorStop(1, '#d8503f');
+  ctx.fillStyle = fill; ctx.fillText(title, 0, 0);
+  const w = ctx.measureText(title).width / 2;
+  ctx.restore();
+  if (w < 540) [-1, 1].forEach((s) => drawCoin(ctx, TEX / 2 + s * (w + 74), 486, 40, 'M'));
+}
+
+function paintCorner(ctx, s, i, M, board) {
+  const name = String(s.name || '');
+  const C = CORNER - GAP * 2;
+  const tile = (color) => { ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(-C / 2, -C / 2, C, C, 50); ctx.fill(); };
   if (i === 10) {
-    // Jail box in the inner (upper-right) part.
-    const box = r.w * 0.7;
-    ctx.fillStyle = '#ff9800';
-    ctx.fillRect(r.w / 2 - box, -r.h / 2, box, box);
-    ctx.strokeRect(r.w / 2 - box, -r.h / 2, box, box);
-    ctx.strokeStyle = '#333';
-    ctx.lineWidth = 6;
-    for (let k = 1; k < 5; k++) {
-      const x = r.w / 2 - box + (box * k) / 5;
-      ctx.beginPath(); ctx.moveTo(x, -r.h / 2 + 10); ctx.lineTo(x, -r.h / 2 + box - 10); ctx.stroke();
-    }
-    ctx.save();
-    ctx.translate(r.w / 2 - box / 2, -r.h / 2 + box / 2);
-    ctx.rotate(Math.PI / 4);
-    ctx.fillStyle = '#111';
-    fitLine(ctx, i === 10 && inside && inside !== 'JAIL' ? inside : 'IN JAIL', 0, 0, box * 1.15, 44, '900');
-    ctx.restore();
-    // "JUST" up the left strip, "VISITING" along the bottom strip.
-    ctx.fillStyle = '#111';
-    ctx.save();
-    ctx.translate(-r.w / 2 + (r.w - box) / 2, -r.h / 2 + box / 2);
-    ctx.rotate(Math.PI / 2);
-    const [v1, ...v2] = (visiting || 'JUST VISITING').split(' ');
-    fitLine(ctx, v2.length ? v1 : '', 0, 0, box - 20, 34, '800');
-    ctx.restore();
-    fitLine(ctx, v2.length ? v2.join(' ') : v1, 18, r.h / 2 - (r.h - box) / 2, r.w - 40, 34, '800');
-    ctx.restore();
+    // The pavement goes round two sides, the station stands on the rest (tokenSpot uses the same plan).
+    const [inside, visiting] = name.split('/').map((x) => x.trim());
+    tile('#c8c2b4');
+    ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 3;
+    for (let k = -4; k < 5; k++) { ctx.beginPath(); ctx.moveTo(-C / 2, k * 32); ctx.lineTo(-C / 2 + 62, k * 32); ctx.moveTo(k * 32, C / 2); ctx.lineTo(k * 32, C / 2 - 62); ctx.stroke(); }
+    const w = C - 76;
+    ctx.save(); ctx.translate(C / 2 - w - 7, -C / 2 + 7); CORNER_ART.station(ctx, w, w, inside || 'STACIONI'); ctx.restore();
+    ctx.fillStyle = INK;
+    fit(ctx, visiting || 'Vetëm vizitë', 14, C / 2 - 34, C - 70, 32);
     return;
   }
-  ctx.rotate(rot);
-  if (i === 0) {
-    fitLine(ctx, `COLLECT ${M(board.goSalary ?? 200)}`, 0, -72, 230, 30, '800');
-    fitLine(ctx, 'SALARY AS YOU PASS', 0, -38, 230, 30, '800');
-    ctx.fillStyle = '#d32f2f';
-    fitLine(ctx, name || 'GO', 0, 50, 240, 120, '900');
-    ctx.font = '900 70px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('⟵', 0, 125);
-  } else if (i === 20) {
-    const [a, ...b] = (name || 'FREE PARKING').split(' ');
-    fitLine(ctx, b.length ? a : '', 0, -80, 240, 36, '800');
-    ctx.font = '90px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
-    ctx.fillText('🅿️', 0, 0);
-    fitLine(ctx, b.length ? b.join(' ') : a, 0, 82, 240, 36, '800');
-  } else if (i === 30) {
-    const words = (name || 'GO TO JAIL').split(' ');
-    const cut = Math.max(1, words.length - 1);
-    fitLine(ctx, words.slice(0, cut).join(' '), 0, -80, 240, 36, '800');
-    ctx.font = '90px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
-    ctx.fillText('👮', 0, 0);
-    fitLine(ctx, words.slice(cut).join(' '), 0, 82, 240, 36, '800');
-  }
-  ctx.restore();
+  ctx.rotate((spaceRect(i).side * Math.PI) / 2);
+  const look = { 0: ['payday', '#f6cf63'], 20: ['cafe', '#9fd3c1'], 30: ['police', '#9db7e6'] }[i];
+  tile(look[1]);
+  ctx.save(); ctx.translate(0, i === 0 ? -26 : -20); ctx.scale(0.94, 0.94); CORNER_ART[look[0]](ctx, NAMES.police); ctx.restore();
+  ctx.fillStyle = INK;
+  ctx.beginPath(); ctx.roundRect(-C / 2 + 14, C / 2 - (i === 0 ? 78 : 62), C - 28, i === 0 ? 64 : 48, 22); ctx.fill();
+  ctx.fillStyle = '#fff6e2';
+  fit(ctx, name, 0, C / 2 - (i === 0 ? 56 : 37), C - 52, 33);
+  if (i === 0) { ctx.fillStyle = '#ffd64f'; fit(ctx, `+ ${M(board.goSalary ?? 250)}`, 0, C / 2 - 29, C - 60, 23, 600); }
 }
 
 /** Load a custom board's pictures (data URLs) into images for paintBoard. */

@@ -1,11 +1,14 @@
+import { guardPictures } from './safety.js';
+import NAMES from '/shared/names.js';
 import { matchColours } from './matchColours.js';
+import LOOKS from '/shared/looks.js';
 import { AVATAR_OPTIONS, DEFAULT_AVATAR, EMOTES } from './avatar.js';
 
 const MAX_IMAGE_CHARS = 190 * 1024;
-const PROFILE_KEY = 'mitropoly.profile.v2';
+const PROFILE_KEY = 'makpub.profile.v2';
 
 const LABELS = {
-  hat: { hood: '🧝 Gnome hood', none: 'None', cap: '🧢 Cap', beanie: 'Beanie', tophat: '🎩 Top hat', crown: '👑 Crown', cowboy: '🤠 Cowboy' },
+  hat: { plis: 'Plis', none: 'None', cap: '🧢 Cap', beanie: 'Beanie', sleeping: '😴 Sleeping cap', straw: '👒 Straw hat', crown: '👑 Crown', cowboy: '🤠 Cowboy' },
   nose: { long: 'Long', round: 'Round', pointy: 'Pointy', potato: 'Potato', hook: 'Hook' },
   beard: { full: 'Bushy', none: 'None', goatee: 'Goatee', stubble: 'Stubble', long: 'Wizard' },
   mustache: { classic: 'Classic', none: 'None', handlebar: 'Handlebar', walrus: 'Walrus' },
@@ -14,7 +17,7 @@ const LABELS = {
   ears: { normal: 'Normal', big: 'Big', pointy: 'Elf' },
   build: { skinny: 'Skinny', normal: 'Normal', chubby: 'Chubby' },
   glasses: { none: 'None', round: 'Round', shades: '😎 Shades', nerd: 'Nerd' },
-  token: { car: '🚗 Car', hat: '🎩 Hat', dog: '🐕 Dog', ship: '⛵ Ship', boot: '👢 Boot', iron: '🧺 Iron', thimble: '🧵 Thimble', cat: '🐈 Cat' },
+  token: { burek: '🥧 Burek', xhezve: '☕ Xhezve', football: '⚽ Football', tractor: '🚜 Tractor', goat: '🐐 Goat', cifteli: '🪕 Çifteli', hatch: '🚗 Hatchback', mic: '🎤 Microphone', checker: '⚪ Tavëll piece', horseshoe: '🐴 Horseshoe' },
 };
 
 const PALETTES = {
@@ -25,7 +28,7 @@ const PALETTES = {
 export function loadProfile() {
   try {
     const p = JSON.parse(localStorage.getItem(PROFILE_KEY)) || {};
-    return { name: p.name || '', avatar: { ...DEFAULT_AVATAR, ...(p.avatar || {}) }, image: p.image || null };
+    return { name: p.name || '', avatar: { ...DEFAULT_AVATAR, ...LOOKS.upgradeLook(p.avatar) }, image: p.image || null };
   } catch {
     return { name: '', avatar: { ...DEFAULT_AVATAR }, image: null };
   }
@@ -126,11 +129,11 @@ export function renderCustomizer(root, profile, onChange, { showName = true, sta
       ${field('Glasses', pills('glasses'))}
       ${field('Picture on your hoodie', `
         <div class="upload-row">
-          <label class="btn small">📷 Upload picture<input type="file" id="cz-file" accept="image/*" hidden></label>
+          <label class="btn small" id="cz-pick">📷 Upload picture<input type="file" id="cz-file" accept="image/*" hidden></label>
           ${p.image ? `<img class="thumb" src="${p.image}" alt=""><button type="button" class="btn small ghost" id="cz-remove">Remove</button>` : '<span class="muted small">JPG or PNG, any size. It’s cropped square.</span>'}
         </div><p class="error" id="cz-error"></p>`)}`,
     token: `
-      ${field('Monopoly token', pills('token'))}
+      ${field(`${NAMES.tycoon} token`, pills('token'))}
       ${field('Try an emote', `<div class="pills">${Object.entries(EMOTES).map(([k, e]) => `<button type="button" class="pill" data-emote="${k}">${e.label}</button>`).join('')}</div>`)}`,
   };
 
@@ -184,6 +187,7 @@ export function renderCustomizer(root, profile, onChange, { showName = true, sta
   }));
   root.querySelectorAll('[data-emote]').forEach((b) => { b.onclick = () => stage && stage.play(b.dataset.emote); });
   const file = $('#cz-file');
+  if (file) guardPictures($('#cz-pick'));
   if (file) file.addEventListener('change', async (e) => {
     try { p.image = await processImage(e.target.files[0]); emit(); rerender(); } catch (err) { $('#cz-error').textContent = err.message; }
   });

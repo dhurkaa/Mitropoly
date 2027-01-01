@@ -13,7 +13,7 @@ const { hold, give } = require('./held');
 const MIN = 5;
 const OPEN_MS = 25000;
 const MAX_BETTORS = 40;
-// Simple fractional odds, by the chance they stand for.
+// Simple fractional odds, by how likely they make it.
 const ODDS = [[1, 5], [1, 4], [1, 3], [1, 2], [2, 3], [4, 5], [1, 1], [5, 4], [3, 2], [2, 1], [5, 2], [3, 1], [4, 1], [5, 1], [7, 1]];
 const KNOWN = 5; // matches before a record says anything
 

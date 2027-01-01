@@ -52,8 +52,8 @@ export function madeHand(hole, board = []) {
   return best.name;
 }
 
-const CORNER_UP_KEY = 'mitropoly.cornerFaceUp';
-const CORNER_HINT_KEY = 'mitropoly.cornerHintHands';
+const CORNER_UP_KEY = 'makpub.cornerFaceUp';
+const CORNER_HINT_KEY = 'makpub.cornerHintHands';
 const CORNER_HINT_HANDS = 5; // the "Hold SPACE" hint goes away after this many hands
 export const cornerFaceUp = () => localStorage.getItem(CORNER_UP_KEY) === 'on';
 export const setCornerFaceUp = (on) => localStorage.setItem(CORNER_UP_KEY, on ? 'on' : 'off');
@@ -263,7 +263,7 @@ export class PokerHud {
       <div class="p-btns">
         <button class="btn tiny" data-p="lines">🎙️ My voice lines</button>
         <button class="btn tiny" data-p="board">📋 Scoreboard</button>
-        ${me ? '<button class="btn tiny" data-p="tip">🎩 Tip the dealer</button>' : ''}
+        ${me ? '<button class="btn tiny" data-p="tip">🪙 Tip the dealer</button>' : ''}
       </div>
       <button class="btn tiny ghost" data-p="stand">🚶 Stand up</button>`;
     this.el.panel.querySelectorAll('[data-p]').forEach((b) => {

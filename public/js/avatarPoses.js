@@ -1,6 +1,6 @@
 /**
  * What hands do at the newer tables, for the dealer and for players: chips, cards, pointing, the
- * cartoon revolver. avatar.js calls pose(name, …) while such an action runs.
+ * little cup of chili (or water). avatar.js calls pose(name, …) while such an action runs.
  *
  * u: 0 → 1 through the action; k: seconds; mixW(joint, x, y, z, weight) blends towards a pose;
  * bump(u, a, b, c, d): 0 → 1 between a and b, back to 0 between c and d. dir: −1 (their left) … 1.
@@ -129,12 +129,27 @@ export const TABLE_POSES = {
     const w = bump(u, 0, 0.12, 0.85, 1);
     mixW('shR', 1.05, Math.sin(k * 24) * 0.16, 0.1, w); mixW('elR', 0.75 + Math.cos(k * 24) * 0.14, 0, 0, w); mixW('handR', 0.5, 0, 0, w);
   },
-  revolver(u, k, mixW, bump) { // the prop revolver goes up beside the head, pointing at the ceiling
-    const w = bump(u, 0, 0.22, 0.9, 1);
-    mixW('shR', 1.0, -0.1, 0.55, w); mixW('elR', 1.75 + Math.sin(k * 30) * 0.012, -0.1, 0, w); mixW('handR', -0.2, 0, 0, w);
-    mixW('neck', -0.2, -0.25, 0.12, w); mixW('spine', 0.08, 0, 0, w);
+  holdCup(u, k, mixW) { // a small cup in the fingers, looked at with suspicion
+    const w = Math.min(1, k / 0.4);
+    mixW('shR', 0.95, 0.05, -0.05, w); mixW('elR', 1.25 + Math.sin(k * 26) * 0.012, -0.25, 0, w); mixW('handR', 0.05, 0, 0, w);
+    mixW('neck', 0.18, -0.08, 0, w); mixW('spine', 0.14, 0, 0, w);
   },
-  phew(u, k, mixW, bump) { // survived
+  cupUp(u, k, mixW) { // slowly to the lips, then bottoms up
+    const up = Math.min(1, Math.max(0, (u - 0.15) / 0.6));
+    const tip = Math.min(1, Math.max(0, (u - 0.8) / 0.14));
+    const e = up * up * (3 - 2 * up);
+    mixW('shR', 0.95 + e * 0.5, 0.05 + e * 0.1, -0.05 - e * 0.23, 1); mixW('elR', 1.25 + e * 0.7 + Math.sin(k * 26) * 0.014, -0.25, 0, 1); mixW('handR', 0.05 + e * 0.15, 0, 0, 1);
+    mixW('neck', 0.18 - e * 0.1 - tip * 0.7, 0, 0, 1); mixW('spine', 0.14 - e * 0.1, 0, 0, 1);
+  },
+  burning(u, k, mixW, bump) { // it was the chili: a frozen moment, then hands flapping at an open mouth
+    const w = bump(u, 0, 0.08, 0.95, 1);
+    const fire = bump(u, 0.26, 0.34, 0.88, 0.96);
+    const flap = Math.sin(k * 30) * 0.28 * fire;
+    mixW('shL', 1.0 + fire * 0.35, 0, -0.35, w); mixW('shR', 1.0 + fire * 0.35, 0, 0.35, w); mixW('elL', 1.7 + flap, 0.3, 0, w); mixW('elR', 1.7 - flap, -0.3, 0, w);
+    mixW('handL', flap, 0, 0, w); mixW('handR', -flap, 0, 0, w);
+    mixW('spine', -0.05 + fire * 0.3, 0, 0, w); mixW('neck', -0.25, Math.sin(k * 9) * 0.35 * fire, 0, w);
+  },
+  phew(u, k, mixW, bump) { // it was water: the back of a hand across the forehead
     const w = bump(u, 0, 0.2, 0.75, 1);
     mixW('shR', 1.75, 0.2, -0.3 + Math.sin(k * 5) * 0.12, w); mixW('elR', 1.95, -0.3, 0, w); mixW('spine', 0.05, 0, 0, w); mixW('neck', -0.45, 0, 0, w);
   },

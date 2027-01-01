@@ -1,8 +1,10 @@
+import NAMES from '/shared/names.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Cyl, Ball, Ring3, TurnedSmooth, Box, Rounded, Cushion, Leaf, Drape } from './geo.js';
 import * as TX from './textures.js';
-import { wantedPoster, moviePoster, fightPoster } from './posters.js';
+import { posterTexture, RATIO } from './posters.js';
+import { paintLogo, signOn } from './brand.js';
 import { mergeStatic } from './perf.js';
 import { enhance, surface, upgrade } from './materials.js';
 import { checker, planks, slabs, damask, plaster, carpet, whiteTiles, speckle } from './paint.js';
@@ -55,7 +57,7 @@ function signTexture(text, sub = '', { bg = '#23140a', ink = '#e8c069' } = {}) {
   }, { max: 512 });
 }
 
-const SIGNS = { main: ['MAIN HALL', 'bar · Monopoly · poker · Blackjack'], games: ['GAMES ROOM', ''], back: ['THE BACK ROOM', 'spies · werewolves'], liars: ["LIAR'S CORNER", 'nobody here tells the truth'], entrance: ['WAY OUT', 'as if you wanted to leave'], hall: ['HALLWAY', 'VIP lounge · restroom'], rest: ['RESTROOM', ''], vip: ['VIP LOUNGE', '']};
+const SIGNS = { main: ['MAIN HALL', `bar · ${NAMES.tycoon} · poker · Blackjack`], games: ['GAMES ROOM', ''], back: ['THE BACK ROOM', 'spies · werewolves'], liars: ["LIAR'S CORNER", 'nobody here tells the truth'], entrance: ['WAY OUT', 'as if you wanted to leave'], hall: ['HALLWAY', 'VIP lounge · restroom'], rest: ['RESTROOM', ''], vip: ['VIP LOUNGE', '']};
 
 /** How each area looks, and its four lamps: [x, y, z, colour, strength, reach]. */
 const STYLE = {
@@ -280,13 +282,7 @@ export class Venue {
     if (lit) { const l = new THREE.Mesh(Cyl(0.022, 0.022, w * 0.6, 10), this.brass); l.rotation.z = Math.PI / 2; l.position.set(0, h / 2 + 0.14, 0.13); p.add(l); }
   }
 
-  poster(g, canvas, x, y, z, ry, w) {
-    const ratio = canvas.height / canvas.width; // before capCanvas: on phones it empties the original
-    const map = new THREE.CanvasTexture(TX.capCanvas(canvas, TX.phoneCap(512)));
-    map.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = 4;
-    this.picture(g, map, x, y, z, ry, w, w * ratio);
-  }
+  poster(g, kind, x, y, z, ry, w) { this.picture(g, posterTexture(kind), x, y, z, ry, w, w * RATIO); }
 
   stool(g, x, z, h = 0.78, seat = '#5a1a1a') {
     const b = new THREE.Mesh(TurnedSmooth([[0, 0], [0.22, 0], [0.23, 0.012], [0.1, 0.04], [0.035, 0.08], [0.03, h * 0.5], [0.035, h - 0.06], [0.1, h - 0.04]], 24), this.iron); b.position.set(x, 0, z); b.castShadow = true;
@@ -352,12 +348,12 @@ export class Venue {
     });
     // Football scarves and club pennants (made up, all of them).
     const scarf = (a, b, text) => TX.canvasTex(768, 128, (c, W, HH) => { c.fillStyle = a; c.fillRect(0, 0, W, HH); c.fillStyle = b; for (let i = 0; i < 4; i++) { c.fillRect(24 + i * 26, 0, 13, HH); c.fillRect(W - 37 - i * 26, 0, 13, HH); } c.font = '900 66px "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, W / 2, HH / 2 + 4); });
-    [['#0b2f66', '#f2f2f2', 'FC TREPÇA PUB', -34.98, 3.1, -7.8, Math.PI / 2], ['#101010', '#e8c23c', 'IBAR UNITED', -34.98, 3.1, -1.6, Math.PI / 2], ['#8a1020', '#f4f4f4', 'MAK PUB ULTRAS', -29.4, 3.1, 1.83, Math.PI]].forEach(([a, b, t, x, y, z, ry]) => {
+    [['#0b2f66', '#f2f2f2', 'FC QEBAPA', -34.98, 3.1, -7.8, Math.PI / 2], ['#101010', '#e8c23c', 'SK BUREK 1999', -34.98, 3.1, -1.6, Math.PI / 2], ['#8a1020', '#f4f4f4', `${NAMES.game} ULTRAS`, -29.4, 3.1, 1.83, Math.PI]].forEach(([a, b, t, x, y, z, ry]) => {
       const m = this.add(g, new THREE.PlaneGeometry(2.4, 0.4), new THREE.MeshStandardMaterial({ map: scarf(a, b, t), roughness: 0.95 }), x, y, z, { ry }); m.translateZ(0.02);
     });
-    this.poster(g, fightPoster('Hama Makin'), -34.98, 2.1, -9.9, Math.PI / 2, 0.8);
-    this.poster(g, moviePoster('Dhurim Pacovi'), -18, 2.2, 1.83, Math.PI, 0.9);
-    this.poster(g, wantedPoster('Pallm Dekqimi'), -32.6, 2.1, 1.83, Math.PI, 0.8);
+    this.poster(g, 'fight', -34.98, 2.1, -9.9, Math.PI / 2, 0.8);
+    this.poster(g, 'movie2', -18, 2.2, 1.83, Math.PI, 0.9);
+    this.poster(g, 'wanted2', -32.6, 2.1, 1.83, Math.PI, 0.8);
     this.plant(g, -34.4, 1.2); this.plant(g, -15.9, -10.4);
     // A long bench by the wall.
     this.add(g, Cushion(3, 0.14, 0.5, { r: 0.05, puff: 0.02 }), new THREE.MeshStandardMaterial({ map: TX.leather('#1f4a30'), roughness: 0.5 }), -20.2, 0.45, 1.45, { cast: true });
@@ -389,9 +385,9 @@ export class Venue {
     this.collide(-15.72, 11.25, 0.7, 1.4);
     const stamp = TX.canvasTex(256, 192, (c, W, HH) => { c.fillStyle = '#c9a36a'; c.fillRect(0, 0, W, HH); speckle(c, W, HH, 900, 0.1); c.save(); c.translate(W / 2, HH / 2); c.rotate(-0.16); c.strokeStyle = '#b3202a'; c.lineWidth = 6; c.strokeRect(-104, -34, 208, 68); c.fillStyle = '#b3202a'; c.font = '900 38px "Courier New", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('TOP SECRET', 0, 2); c.restore(); });
     [0, 1, 2].forEach((k) => this.add(g, Box(0.32, 0.02, 0.24), new THREE.MeshStandardMaterial({ map: stamp, roughness: 0.9 }), -15.74, 1.32 + k * 0.022, 11.6, { ry: 1.4 + k * 0.2 }));
-    this.poster(g, wantedPoster('Dhurim Pacovi'), -15.32, 2, 4.2, -Math.PI / 2, 0.8);
-    this.poster(g, moviePoster('Hama Makin'), -21.5, 2, 12.83, Math.PI, 0.8);
-    this.poster(g, fightPoster('Pallm Dekqimi'), -30.5, 2, 2.17, 0, 0.8);
+    this.poster(g, 'wanted', -15.32, 2, 4.2, -Math.PI / 2, 0.8);
+    this.poster(g, 'movie', -21.5, 2, 12.83, Math.PI, 0.8);
+    this.poster(g, 'fight2', -30.5, 2, 2.17, 0, 0.8);
     // Worn rugs over the stone.
     [[T.spy, 2.5, '#22402a', '#7a8f5a'], [T.werewolf, 3.7, '#3a1520', '#a0693a']].forEach(([t, r, a, b]) => this.add(g, new THREE.CircleGeometry(r, 56), new THREE.MeshStandardMaterial({ map: TX.canvasTex(512, 512, (c, W) => { c.fillStyle = a; c.fillRect(0, 0, W, W); c.strokeStyle = b; [240, 226, 150, 70].forEach((q, i) => { c.lineWidth = i ? 4 : 9; c.beginPath(); c.arc(256, 256, q, 0, 7); c.stroke(); }); for (let k = 0; k < 16; k++) { c.save(); c.translate(256, 256); c.rotate((k * Math.PI) / 8); c.beginPath(); c.moveTo(0, -165); c.lineTo(17, -190); c.lineTo(0, -214); c.lineTo(-17, -190); c.closePath(); c.stroke(); c.restore(); } speckle(c, W, W, 9000, 0.12); }), roughness: 1 }), t.x, 0.008, t.z, { rx: -Math.PI / 2 }));
   }
@@ -411,11 +407,21 @@ export class Venue {
     this.collide(-22.2, 24.45, 1.6, 0.9); this.stool(g, -22.2, 23.55, 0.5, '#3a2417');
     this.pianoAt = new THREE.Vector3(-22.2, 1, 24.3);
     // Faded posters, a cracked mirror, a deer that has seen things.
-    this.poster(g, wantedPoster('Hama Makin'), -34.98, 2, 17, Math.PI / 2, 0.75);
-    this.poster(g, wantedPoster('Pallm Dekqimi'), -34.98, 2.05, 18.3, Math.PI / 2, 0.75);
-    this.poster(g, wantedPoster('Dhurim Pacovi'), -34.98, 1.95, 21.4, Math.PI / 2, 0.75);
+    this.poster(g, 'wanted', -34.98, 2, 17, Math.PI / 2, 0.75);
+    this.poster(g, 'wanted2', -34.98, 2.05, 18.3, Math.PI / 2, 0.75);
+    this.poster(g, 'cards', -34.98, 1.95, 21.4, Math.PI / 2, 0.75);
     const mirror = TX.canvasTex(256, 256, (c, W) => { const f = c.createLinearGradient(0, 0, W, W); f.addColorStop(0, '#8a8172'); f.addColorStop(1, '#4c463c'); c.fillStyle = f; c.fillRect(0, 0, W, W); c.strokeStyle = 'rgba(255,255,255,.6)'; for (let k = 0; k < 13; k++) { let x = 150, y = 90; const a = k * 0.5 + 0.2; c.lineWidth = 1.4; c.beginPath(); c.moveTo(x, y); for (let j = 0; j < 7; j++) { x += Math.cos(a + (TX.rand() - 0.5) * 0.7) * 26; y += Math.sin(a + (TX.rand() - 0.5) * 0.7) * 26; c.lineTo(x, y); } c.stroke(); } });
     this.picture(g, mirror, -19, 1.95, 13.17, 0, 1, 1.2, { lit: false, frame: '#4a3318' });
+    // The milk counter, for whoever finds the chili (liarsTable.js MILK: straight ahead of the table).
+    const mx = T.x, mz = T.z + 4.95;
+    this.add(g, Rounded(1.7, 1.0, 0.5, 2, 0.02), old, mx, 0.5, mz, { cast: true });
+    this.add(g, Rounded(1.84, 0.05, 0.6, 2, 0.015), this.wood, mx, 1.025, mz);
+    const churn = M('#d5dbe0', 0.3, { metalness: 0.6 }), milk = M('#fdfdf8', 0.35);
+    this.add(g, TurnedSmooth([[0.0001, 0], [0.15, 0], [0.16, 0.03], [0.16, 0.34], [0.09, 0.45], [0.085, 0.5], [0.12, 0.52], [0.12, 0.55], [0.0001, 0.56]], 32, 30), churn, mx - 0.55, 1.05, mz);
+    [0.05, 0.19, 0.33, 0.47].forEach((x, k) => { this.add(g, Cyl(0.036, 0.03, 0.12, 20), milk, mx + x, 1.11, mz - 0.06 + (k % 2) * 0.14); });
+    this.collide(mx, mz, 1.84, 0.6);
+    const sign = TX.canvasTex(512, 192, (c, W, H) => { c.fillStyle = '#2b4a5e'; c.fillRect(0, 0, W, H); c.strokeStyle = '#f4efe0'; c.lineWidth = 7; c.strokeRect(12, 12, W - 24, H - 24); c.fillStyle = '#f4efe0'; c.textAlign = 'center'; c.font = '700 78px Fredoka, "Segoe UI", sans-serif'; c.fillText('QUMËSHT', W / 2, 98); c.font = '600 32px Fredoka, "Segoe UI", sans-serif'; c.fillText('milk · first aid for chili', W / 2, 150); });
+    this.add(g, new THREE.PlaneGeometry(1.2, 0.45), new THREE.MeshStandardMaterial({ map: sign, roughness: 0.8 }), mx, 0.58, mz - 0.256, { ry: Math.PI });
     const deer = new THREE.Group(); deer.position.set(-28.6, 2.75, 24.97); deer.rotation.y = Math.PI; g.add(deer);
     const fur = M('#7d5634', 0.95), bone = M('#cdbb98', 0.7);
     this.add(deer, Rounded(0.6, 0.72, 0.06, 2, 0.03), this.wood, 0, 0, 0.03);
@@ -433,7 +439,11 @@ export class Venue {
     [-0.62, 0.62].forEach((x) => { this.add(door, Rounded(1.2, 2.5, 0.09, 2, 0.015), this.wood, x, 1.25, 0.05); [0.55, 1.25, 1.95].forEach((y) => this.add(door, Box(1.1, 0.06, 0.03), this.iron, x, y, 0.11)); this.add(door, Ball(0.045, 14, 10), this.brass, x > 0 ? 0.13 : -0.13, 1.05, 0.14); });
     [[2.74, 0.2, 0, 2.6], [0.16, 2.7, -1.3, 1.35], [0.16, 2.7, 1.3, 1.35]].forEach(([w, h, x, y]) => this.add(door, Box(w, h, 0.16), this.wood, x, y, 0.05));
     this.add(door, Box(0.36, 0.22, 0.02), M('#05070b', 0.4), 0.62, 1.68, 0.1); [-0.1, 0, 0.1].forEach((x) => this.add(door, Cyl(0.01, 0.01, 0.22, 6), this.iron, 0.62 + x, 1.68, 0.12));
-    const open = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.42), new THREE.MeshBasicMaterial({ map: TX.neon('OPEN', '#ff2d4f'), transparent: true, toneMapped: false, color: new THREE.Color(2.2, 2.2, 2.2) })); open.position.set(-9, 3.1, 24.95); open.rotation.y = Math.PI; g.add(open);
+    const open = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.42), new THREE.MeshBasicMaterial({ map: TX.neon('OPEN', '#ff2d4f'), transparent: true, toneMapped: false, color: new THREE.Color(2.2, 2.2, 2.2) })); open.position.set(-9, 2.86, 24.95); open.rotation.y = Math.PI; g.add(open);
+    // The sign of the house over the door; it lights up with the one above the bar.
+    const signMat = new THREE.MeshBasicMaterial({ map: TX.canvasTex(1024, 400, paintLogo), transparent: true, toneMapped: false, color: new THREE.Color(2, 2, 2) });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 3.1 * 400 / 1024), signMat); sign.position.set(-9, 3.72, 24.94); sign.rotation.y = Math.PI; sign.userData.dynamic = true; g.add(sign);
+    let t0 = null; this.animated.push(['entrance', (t) => { if (t0 === null) t0 = t; signMat.color.setScalar(1.15 * signOn(t - t0 - 0.5)); }]);
     this.pool(g, -9, 23.4, 2.6, '#ff5a6e', 0.9);
     this.add(g, Box(2.2, 0.015, 1.1, 0), M('#2b1c14', 1), -9, 0.008, 23.9);
     // Coat check
@@ -451,7 +461,7 @@ export class Venue {
     // A bench, plants, posters.
     this.add(g, Cushion(2.4, 0.14, 0.52, { r: 0.05, puff: 0.02 }), new THREE.MeshStandardMaterial({ map: TX.leather('#16202b'), roughness: 0.45 }), -11.6, 0.46, 11.75, { cast: true }); this.add(g, Box(2.3, 0.38, 0.42), this.wood, -11.6, 0.19, 11.75); this.collide(-11.6, 11.72, 2.4, 0.6);
     this.plant(g, -14.4, 11.9); this.plant(g, -3.7, 11.9);
-    [[moviePoster('Pallm Dekqimi'), 13.2], [wantedPoster('Hama Makin'), 14.6], [fightPoster('Dhurim Pacovi'), 16]].forEach(([p, z]) => this.poster(g, p, -14.98, 2.1, z, Math.PI / 2, 0.9));
+    [['movie', 13.2], ['wanted', 14.6], ['fight', 16]].forEach(([p, z]) => this.poster(g, p, -14.98, 2.1, z, Math.PI / 2, 0.9));
     // A big ring lamp.
     this.add(g, Ring3(0.95, 0.04, 10, 60), glowMat(3.4, 3.7, 4.4), -9, 3.7, 17.5, { rx: Math.PI / 2 }); this.add(g, Ring3(1.0, 0.03, 8, 60), this.iron, -9, 3.74, 17.5, { rx: Math.PI / 2 }); [0, 2.1, 4.2].forEach((a) => this.add(g, Cyl(0.006, 0.006, H - 3.72, 5), this.iron, -9 + Math.cos(a) * 0.97, (H + 3.72) / 2, 17.5 + Math.sin(a) * 0.97));
     this.pool(g, -9, 17.5, 4.6, '#cfdcff', 0.8);
@@ -492,7 +502,7 @@ export class Venue {
   hall(g) {
     this.add(g, new THREE.PlaneGeometry(1.7, 7.8), new THREE.MeshStandardMaterial({ map: TX.canvasTex(256, 1024, (c, W, HH) => { c.fillStyle = '#5a1c22'; c.fillRect(0, 0, W, HH); c.strokeStyle = '#c79a4c'; c.lineWidth = 7; c.strokeRect(14, 14, W - 28, HH - 28); c.lineWidth = 3; c.strokeRect(30, 30, W - 60, HH - 60); for (let y = 90; y < HH - 60; y += 86) { c.beginPath(); c.moveTo(W / 2, y - 30); c.lineTo(W / 2 + 34, y); c.lineTo(W / 2, y + 30); c.lineTo(W / 2 - 34, y); c.closePath(); c.stroke(); } speckle(c, W, HH, 6000, 0.14); }), roughness: 1 }), 0, 0.008, 15.6, { rx: -Math.PI / 2 });
     // (At z 18.2, on both sides: the Wall of Fame, photo.js.)
-    TX.POSTERS.slice(0, 2).forEach((p, i) => { const right = i % 2; this.picture(g, TX.posterTex(p), right ? 2.83 : -2.83, 2.05, 12.7, right ? -Math.PI / 2 : Math.PI / 2, 0.85, 1.13); });
+    ['fight2', 'movie2'].forEach((p, i) => { const right = i % 2; this.poster(g, p, right ? 2.83 : -2.83, 2.05, 12.7, right ? -Math.PI / 2 : Math.PI / 2, 0.82); });
     [13.4, 17.6].forEach((z) => this.pendant(g, 0, 3.2, z, { shade: '#6d5426', r: 0.24, pool: 2.2 }));
     this.add(g, Box(1.1, 0.06, 0.4), this.wood, 0, 0.78, 11.55, { cast: true }); [-0.45, 0.45].forEach((x) => this.add(g, Cyl(0.025, 0.018, 0.76, 10), this.wood, x, 0.38, 11.6)); this.candles(g, 0, 11.52, 0.8); this.collide(0, 11.5, 1.1, 0.45);
   }

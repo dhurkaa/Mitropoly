@@ -21,6 +21,8 @@ const RULES = {
   club: [20, 6],         // Blackjack, Spy, Werewolf, Liar's Table: every action re-sends the table
   profile: [20, 3],      // your profile, titles, the locker, recent lobbies
   photo: [3, 0.1],       // a picture for the Wall of Fame (up to 200 KB)
+  report: [6, 0.05],     // reports: a handful, then three a minute
+  pack: [4, 0.1],        // a Friends Pack (carries a whole board)
   boards: [20, 1],       // the board editor: list, open, save, delete, import (saves carry pictures)
 };
 

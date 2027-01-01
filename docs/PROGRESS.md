@@ -1,6 +1,6 @@
 # Progress
 
-**Branch:** `development/mitropoly-2.0` (from `main` d881ab9). Nothing pushed, nothing deployed.
+**Branch:** `development/makpub-2.0` (from `main` d881ab9). Nothing pushed, nothing deployed.
 **Phase:** 0 done · 1 started · 4 started (critical fixes only) · owner's feature batch of 2026-12-09 done (see below). Last updated 2026-12-09.
 
 ## Done
@@ -14,8 +14,8 @@
 ## 2026-12-09 batch (owner's request)
 | Commit | What |
 |---|---|
-| 066bc04 | Renamed to MAK PUB; darts Standard Cricket + new 21 (coin flip, tiebreakers, bests); poker cards in the corner |
-| abf1a76 | Custom Monopoly boards (editor, storage, engine), clear Okey view (camera, hands, fades), character LOD, Auto/dynamic resolution, graphics switches, F3 |
+| 066bc04 | Renamed to MakPub; darts Standard Cricket + new 21 (coin flip, tiebreakers, bests); poker cards in the corner |
+| abf1a76 | Custom Mitro Tycoon boards (editor, storage, engine), clear Okey view (camera, hands, fades), character LOD, Auto/dynamic resolution, graphics switches, F3 |
 | (next) | Bottles without transmission (half the draw calls), per-joint character merge, darts corner merged, leak fixes, README/Help, benchmark + Okey view tests |
 
 Not done from that request (honest list): game-state diffs over the network; instancing of chips/tiles/houses/
@@ -74,7 +74,7 @@ unchanged from baseline within noise. FPS on mid/low-end hardware: **not measure
 - Open security and economy findings H2–H4, M1, M2b, M3, M4, L1, L2, L4 (SECURITY.md). H2 (Maka can be
   minted) matters most and needs an owner decision.
 - Floor reads too saturated orange in wide views; furniture is still primitive geometry;
-  bartender half-hidden behind the counter; light cones only over Monopoly and poker.
+  bartender half-hidden behind the counter; light cones only over Mitro Tycoon and poker.
 - Potato benchmark at the bar showed an outlier (5.3 ms) right after a level switch; re-measure.
 - `test/browser-immersive.mjs` and `test/browser-darts.mjs` fail on this machine on `main` and on
   this branch (see above). Suspect: 3D pointer picking and frame-driven waits in headless Chrome
@@ -103,6 +103,6 @@ Everything in Phases 1 (rest), 2, 3, 4 (rest), 5, 6, 7, 8.
 
 ## Screenshot tour (for comparable shots)
 `Object.assign(__app.world.me, {x, z, yaw: Math.atan2(-(tx-x), -(tz-z)), pitch})`, 1440×810, High:
-SW overview (-13.5, 9.5 → 0,0, -0.1) · NE overview (13.5, -9 → 0,0, -0.1) · Monopoly (-6.2, 4.4 →
+SW overview (-13.5, 9.5 → 0,0, -0.1) · NE overview (13.5, -9 → 0,0, -0.1) · Mitro Tycoon (-6.2, 4.4 →
 -6.2,0.5, -0.4) · Poker (6.2, 4.4 → 6.2,0.5, -0.4) · Okey (-8.2, 5.2 → -10.6,7.3, -0.4) · Darts
 (10.5, 3 → 15,3, 0.05) · Bar (0, -4.6 → 0,-11, 0.05) · Lounge (0, 2.6 → 0,11, -0.08).

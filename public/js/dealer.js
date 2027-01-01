@@ -25,7 +25,7 @@ export class Dealer {
     this.pos = new THREE.Vector3(x, 0, z);
     this.yaw = yaw;
     this.face = face;
-    this.avatar = new Avatar({ ...FACES[face % FACES.length], top: '#f3f1ea', pants: '#15161b', shoes: '#101010', hatColor: '#1d5a34', token: 'car' }, { name: 'Dealer' });
+    this.avatar = new Avatar({ ...FACES[face % FACES.length], top: '#f3f1ea', pants: '#15161b', shoes: '#101010', hatColor: '#1d5a34' }, { name: 'Dealer' });
     this.group = this.avatar.group;
     this.group.position.copy(this.pos);
     this.group.rotation.y = yaw;

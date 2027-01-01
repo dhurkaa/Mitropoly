@@ -64,16 +64,16 @@ class Game {
       pos: 0,
       inJail: false,
       jailTurns: 0,
-      goojf: [], // deck names: 'chance' | 'chest'
+      passes: [], // cards that get you out of the station, by deck: 'fati' | 'kasa'
       bankrupt: false,
       freeRent: [], // ids of players whose rent this player always waives (🤝)
     }));
     this.props = this.B.SPACES.map((s) => (this.B.isOwnable(s.index) ? { owner: null, houses: 0, mortgaged: false } : null));
     this.housesLeft = this.B.MAX_HOUSES;
-    this.hotelsLeft = this.B.MAX_HOTELS;
+    this.villasLeft = this.B.MAX_VILLAS;
     this.decks = {
-      chance: shuffle(this.B.CHANCE.map((_, i) => i), this.rng),
-      chest: shuffle(this.B.CHEST.map((_, i) => i), this.rng),
+      fati: shuffle(this.B.FATI.map((_, i) => i), this.rng),
+      kasa: shuffle(this.B.KASA.map((_, i) => i), this.rng),
     };
 
     this.turn = Math.floor(this.rng() * this.players.length);
@@ -99,6 +99,11 @@ class Game {
   player(id) { return this.players.find((p) => p.id === id); }
   alive() { return this.players.filter((p) => !p.bankrupt); }
   money(n) { return this.B.money(n); }
+  /** What the corners are called on this board. */
+  get payday() { return this.B.SPACES[0].name; }
+  get jailName() { return this.B.SPACES[this.B.JAIL_INDEX].name.split('/')[0].trim(); }
+  /** Hundredths of a property's price, in whole Maka (integer sums: 350 * 0.66 is not 231). */
+  share(i, hundredths, up = false) { return Math[up ? 'ceil' : 'floor']((this.B.SPACES[i].price * hundredths) / 100); }
 
   addLog(text) {
     this.log.push({ seq: ++this.seq, text });
@@ -163,7 +168,7 @@ class Game {
   }
   passGo(p) {
     p.cash += this.goSalary;
-    this.addLog(`${p.name} passed GO and collected ${this.money(this.goSalary)}.`);
+    this.addLog(`${p.name} passed ${this.payday} and collected ${this.money(this.goSalary)}.`);
   }
   sendToJail(p) {
     const from = p.pos;
@@ -174,7 +179,7 @@ class Game {
     this.doublesCount = 0;
     this.emit({ t: 'move', pid: p.id, from, to: this.B.JAIL_INDEX, direct: true });
     this.emit({ t: 'jail', pid: p.id });
-    this.addLog(`${p.name} was sent to Jail.`);
+    this.addLog(`${p.name} was taken to ${this.jailName}.`);
   }
 
   /** Resolve the space the player is standing on. */
@@ -203,11 +208,11 @@ class Game {
       case 'tax':
         this.pay(p, null, s.amount, s.name);
         break;
-      case 'chance':
-      case 'chest':
+      case 'fati':
+      case 'kasa':
         this.drawCard(p, s.type);
         break;
-      case 'gotojail':
+      case 'police':
         this.sendToJail(p);
         break;
       default:
@@ -280,11 +285,11 @@ class Game {
   drawCard(p, deckName) {
     const deck = this.decks[deckName];
     const idx = deck.shift();
-    const card = (deckName === 'chance' ? this.B.CHANCE : this.B.CHEST)[idx];
-    if (card.kind === 'goojf') p.goojf.push(deckName);
+    const card = (deckName === 'fati' ? this.B.FATI : this.B.KASA)[idx];
+    if (card.kind === 'pass') p.passes.push(deckName);
     else deck.push(idx);
 
-    const title = deckName === 'chance' ? 'Chance' : 'Community Chest';
+    const title = this.B.DECKS[deckName];
     this.emit({ t: 'card', pid: p.id, deck: deckName, text: card.text });
     this.addLog(`${p.name} drew ${title}: "${card.text}"`);
 
@@ -298,14 +303,14 @@ class Game {
         do { k = (k + 1) % 40; } while (this.B.SPACES[k].group !== card.group);
         this.moveTo(p, k, { collectGo: true });
         const prop = this.props[k];
-        if (prop.owner && prop.owner !== p.id && !prop.mortgaged) {
+        if (prop.owner && prop.owner !== p.id && !prop.mortgaged && ['station', 'utility'].includes(card.group)) {
           if (card.group === 'station') {
             this.landOn(p, { stationMult: 2 });
           } else {
             const d = this.roll();
             this.emit({ t: 'dice', pid: p.id, dice: d, bonus: true });
             this.addLog(`${p.name} threw ${d[0]} + ${d[1]} for the utility.`);
-            this.landOn(p, { diceSum: d[0] + d[1], utilityTimes: 10 });
+            this.landOn(p, { diceSum: d[0] + d[1], utilityTimes: this.B.UTILITY_CARD_TIMES });
           }
         } else {
           this.landOn(p);
@@ -319,7 +324,7 @@ class Game {
       case 'pay':
         this.pay(p, null, card.amount, title);
         break;
-      case 'goojf':
+      case 'pass':
         break;
       case 'jail':
         this.sendToJail(p);
@@ -328,22 +333,26 @@ class Game {
         this.moveBy(p, -card.n);
         this.landOn(p);
         break;
+      case 'forward':
+        this.moveBy(p, card.n);
+        this.landOn(p);
+        break;
       case 'repairs': {
         let houses = 0;
-        let hotels = 0;
+        let villas = 0;
         this.ownedBy(p.id).forEach((i) => {
           const h = this.props[i].houses;
-          if (h === 5) hotels++;
+          if (h === 5) villas++;
           else houses += h;
         });
-        this.pay(p, null, houses * card.house + hotels * card.hotel, 'repairs');
+        this.pay(p, null, houses * card.house + villas * card.villa, 'repairs');
         break;
       }
       case 'payEach':
         this.alive().filter((o) => o.id !== p.id).forEach((o) => this.pay(p, o, card.amount, title));
         break;
       case 'collectEach':
-        this.alive().filter((o) => o.id !== p.id).forEach((o) => this.pay(o, p, card.amount, 'birthday'));
+        this.alive().filter((o) => o.id !== p.id).forEach((o) => this.pay(o, p, card.amount, title));
         break;
       default:
         break;
@@ -420,7 +429,7 @@ class Game {
       if (doubles) {
         p.inJail = false;
         p.jailTurns = 0;
-        this.addLog(`${p.name} rolled doubles and left Jail.`);
+        this.addLog(`${p.name} rolled doubles and walked out of ${this.jailName}.`);
       } else {
         p.jailTurns += 1;
         if (p.jailTurns < 3) {
@@ -429,7 +438,7 @@ class Game {
         }
         p.inJail = false;
         p.jailTurns = 0;
-        this.pay(p, null, this.B.JAIL_FINE, 'jail fine after 3 turns');
+        this.pay(p, null, this.B.JAIL_FINE, 'the fine, after 3 turns');
       }
       this.moveBy(p, sum);
       this.landOn(p);
@@ -439,7 +448,7 @@ class Game {
     if (doubles) {
       this.doublesCount += 1;
       if (this.doublesCount >= 3) {
-        this.addLog(`${p.name} rolled doubles three times — speeding!`);
+        this.addLog(`${p.name} rolled doubles three times in a row. The police want to see those dice!`);
         this.sendToJail(p);
         this.phase = 'end';
         return;
@@ -453,24 +462,24 @@ class Game {
 
   a_payJail(p) {
     this.requireTurn(p, 'roll');
-    if (!p.inJail) fail('You are not in Jail');
+    if (!p.inJail) fail(`You are not in ${this.jailName}`);
     if (p.cash < this.B.JAIL_FINE) fail('Not enough cash');
     p.cash -= this.B.JAIL_FINE;
     p.inJail = false;
     p.jailTurns = 0;
-    this.addLog(`${p.name} paid ${this.money(this.B.JAIL_FINE)} to leave Jail.`);
+    this.addLog(`${p.name} paid ${this.money(this.B.JAIL_FINE)} to leave ${this.jailName}.`);
   }
 
   a_useCard(p) {
     this.requireTurn(p, 'roll');
-    if (!p.inJail) fail('You are not in Jail');
-    if (!p.goojf.length) fail('You have no Get Out of Jail Free card');
-    const deck = p.goojf.shift();
-    const list = deck === 'chance' ? this.B.CHANCE : this.B.CHEST;
-    this.decks[deck].push(list.findIndex((c) => c.kind === 'goojf'));
+    if (!p.inJail) fail(`You are not in ${this.jailName}`);
+    if (!p.passes.length) fail('You have no card that gets you out');
+    const deck = p.passes.shift();
+    const list = deck === 'fati' ? this.B.FATI : this.B.KASA;
+    this.decks[deck].push(list.findIndex((c) => c.kind === 'pass'));
     p.inJail = false;
     p.jailTurns = 0;
-    this.addLog(`${p.name} used a Get Out of Jail Free card.`);
+    this.addLog(`${p.name} used a card to get out of ${this.jailName}.`);
   }
 
   a_buy(p) {
@@ -575,14 +584,14 @@ class Game {
     if (!this.ownsGroup(p.id, s.group)) fail('You need the whole colour set');
     const members = this.B.GROUP_MEMBERS[s.group];
     if (members.some((k) => this.props[k].mortgaged)) fail('Unmortgage the set first');
-    if (prop.houses >= 5) fail('Already has a hotel');
+    if (prop.houses >= 5) fail('There is a villa already');
     const min = Math.min(...members.map((k) => this.props[k].houses));
     if (prop.houses > min) fail('Build evenly across the set');
     const cost = this.B.GROUPS[s.group].houseCost;
     if (p.cash < cost) fail('Not enough cash');
     if (prop.houses === 4) {
-      if (this.hotelsLeft < 1) fail('The bank has no hotels left');
-      this.hotelsLeft -= 1;
+      if (this.villasLeft < 1) fail('The bank has no villas left');
+      this.villasLeft -= 1;
       this.housesLeft += 4;
     } else {
       if (this.housesLeft < 1) fail('The bank has no houses left');
@@ -591,7 +600,7 @@ class Game {
     prop.houses += 1;
     p.cash -= cost;
     this.emit({ t: 'build', pid: p.id, space: i });
-    this.addLog(`${p.name} built ${prop.houses === 5 ? 'a hotel' : 'a house'} on ${this.B.label(i)}.`);
+    this.addLog(`${p.name} built ${prop.houses === 5 ? 'a villa' : 'a house'} on ${this.B.label(i)}.`);
   }
 
   a_sell(p, { space }) {
@@ -602,13 +611,13 @@ class Game {
     if (prop.houses < max) fail('Sell evenly across the set');
     const half = Math.floor(this.B.GROUPS[s.group].houseCost / 2); // custom boards can have odd prices: whole Maka only
     if (prop.houses === 5) {
-      this.hotelsLeft += 1;
+      this.villasLeft += 1;
       if (this.housesLeft >= 4) {
         this.housesLeft -= 4;
         prop.houses = 4;
         p.cash += half;
       } else {
-        // Bank short of houses: the hotel goes back completely.
+        // Bank short of houses: the villa goes back completely.
         p.cash += half * 5;
         prop.houses = 0;
       }
@@ -626,15 +635,16 @@ class Game {
     if (prop.mortgaged) fail('Already mortgaged');
     if (s.group && this.groupHasBuildings(s.group) && s.type === 'street') fail('Sell the buildings in this set first');
     prop.mortgaged = true;
-    p.cash += Math.floor(s.price / 2);
-    this.addLog(`${p.name} mortgaged ${this.B.label(i)} for ${this.money(Math.floor(s.price / 2))}.`);
+    const get = this.share(i, this.B.MORTGAGE.value);
+    p.cash += get;
+    this.addLog(`${p.name} mortgaged ${this.B.label(i)} for ${this.money(get)}.`);
   }
 
   a_unmortgage(p, { space }) {
-    const { i, s, prop } = this.ownStreet(p, space);
+    const { i, prop } = this.ownStreet(p, space);
     if (!prop.mortgaged) fail('Not mortgaged');
     if (this.hasDebt(p.id)) fail('Settle your debt first');
-    const cost = Math.ceil(s.price * 0.55);
+    const cost = this.share(i, this.B.MORTGAGE.redeem, true);
     if (p.cash < cost) fail('Not enough cash');
     prop.mortgaged = false;
     p.cash -= cost;
@@ -671,7 +681,7 @@ class Game {
       const prop = this.props[i];
       if (prop.houses > 0) {
         const half = Math.floor(this.B.GROUPS[this.B.SPACES[i].group].houseCost / 2);
-        if (prop.houses === 5) { this.hotelsLeft += 1; p.cash += half * 5; } else { this.housesLeft += prop.houses; p.cash += half * prop.houses; }
+        if (prop.houses === 5) { this.villasLeft += 1; p.cash += half * 5; } else { this.housesLeft += prop.houses; p.cash += half * prop.houses; }
         prop.houses = 0;
       }
     });
@@ -679,18 +689,18 @@ class Game {
     if (toPlayer) {
       toPlayer.cash += p.cash;
       this.ownedBy(p.id).forEach((i) => { this.props[i].owner = toPlayer.id; });
-      toPlayer.goojf.push(...p.goojf);
+      toPlayer.passes.push(...p.passes);
       this.addLog(`${p.name} is bankrupt! Everything goes to ${toPlayer.name}.`);
     } else {
       this.ownedBy(p.id).forEach((i) => { this.props[i] = { owner: null, houses: 0, mortgaged: false }; });
-      p.goojf.forEach((deck) => {
-        const list = deck === 'chance' ? this.B.CHANCE : this.B.CHEST;
-        this.decks[deck].push(list.findIndex((c) => c.kind === 'goojf'));
+      p.passes.forEach((deck) => {
+        const list = deck === 'fati' ? this.B.FATI : this.B.KASA;
+        this.decks[deck].push(list.findIndex((c) => c.kind === 'pass'));
       });
       this.addLog(`${p.name} is bankrupt! Their properties return to the bank.`);
     }
     p.cash = 0;
-    p.goojf = [];
+    p.passes = [];
     p.bankrupt = true;
     p.inJail = false;
     this.debts = this.debts.filter((d) => d.debtor !== p.id);
@@ -726,7 +736,7 @@ class Game {
     const props = Array.isArray(side && side.props) ? [...new Set(side.props.map(int))] : [];
     if (!(cash >= 0) || !(cards >= 0)) fail('Invalid amounts');
     if (cash > owner.cash) fail(`${owner.name} does not have ${this.money(cash)}`);
-    if (cards > owner.goojf.length) fail(`${owner.name} does not have that many jail cards`);
+    if (cards > owner.passes.length) fail(`${owner.name} does not have that many of those cards`);
     props.forEach((i) => {
       if (!this.B.isOwnable(i) || this.props[i].owner !== owner.id) fail(`${owner.name} does not own one of those properties`);
       const s = this.B.SPACES[i];
@@ -765,8 +775,8 @@ class Game {
       this.trades = this.trades.filter((x) => x.id !== t.id);
       throw e;
     }
-    // Receiving a mortgaged property costs 10% interest.
-    const fee = (ids) => ids.filter((i) => this.props[i].mortgaged).reduce((sum, i) => sum + Math.ceil(this.B.SPACES[i].price * 0.05), 0);
+    // Whoever receives a mortgaged property pays a small fee.
+    const fee = (ids) => ids.filter((i) => this.props[i].mortgaged).reduce((sum, i) => sum + this.share(i, this.B.MORTGAGE.transfer, true), 0);
     const feeTo = fee(t.offer.props);
     const feeFrom = fee(t.request.props);
     if (p.cash - t.request.cash + t.offer.cash < feeTo) fail(`You need ${this.money(feeTo)} for mortgage interest`);
@@ -776,8 +786,8 @@ class Game {
     p.cash += t.offer.cash - t.request.cash - feeTo;
     t.offer.props.forEach((i) => { this.props[i].owner = p.id; });
     t.request.props.forEach((i) => { this.props[i].owner = from.id; });
-    p.goojf.push(...from.goojf.splice(0, t.offer.cards));
-    from.goojf.push(...p.goojf.splice(0, t.request.cards));
+    p.passes.push(...from.passes.splice(0, t.offer.cards));
+    from.passes.push(...p.passes.splice(0, t.request.cards));
 
     this.trades = this.trades.filter((x) => x.id !== t.id);
     this.addLog(`${p.name} accepted ${from.name}'s trade.`);
@@ -829,7 +839,7 @@ class Game {
       debts: this.debts,
       trades: this.trades,
       housesLeft: this.housesLeft,
-      hotelsLeft: this.hotelsLeft,
+      villasLeft: this.villasLeft,
       events: this.events,
       log: this.log,
       winner: this.winner,

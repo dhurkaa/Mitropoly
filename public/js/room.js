@@ -1,12 +1,15 @@
+import NAMES from '/shared/names.js';
 import * as THREE from 'three';
 import { Cyl, Ball, Pill, Ring3, TurnedSmooth, Box, Rounded, Cushion, Leaf, Drape } from './geo.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TX from './textures.js';
-import { wantedPoster, moviePoster, fightPoster } from './posters.js';
+import { posterTexture, RATIO } from './posters.js';
+import { paintLogo, signOn } from './brand.js';
 import { mergeStatic } from './perf.js';
 import { enhance, surface, upgrade } from './materials.js';
 import { wallGeo, VIP_WINDOWS } from './venue.js';
 import { sky } from './sky.js';
+import { sweets } from './sweets.js';
 import { look } from './interior.js';
 import { VENUE, holesOf, pieces } from './venueLayout.js';
 
@@ -17,7 +20,7 @@ import { VENUE, holesOf, pieces } from './venueLayout.js';
  */
 export const ROOM = { halfX: 15, halfZ: 11, height: 4.6 };
 export const TABLES = {
-  monopoly: { x: -6.2, z: 0.5 },
+  tycoon: { x: -6.2, z: 0.5 },
   poker: { x: 6.2, z: 0.5 },
   okey: { x: -10.6, z: 7.3 }, // south-west corner, by the bookshelves
 };
@@ -28,13 +31,13 @@ export const TABLES = {
  * from the room itself (atmosphere.js), which is dim, so the fill is set here by eye.
  */
 export const ROOM_THEMES = {
-  classic: { label: 'Mitrovica Classic', bg: '#120c08', hemi: ['#ffeedd', '#3a2a20', 0.8], warm: ['#ffc27a', 1], spot: ['#ffe0ad', 1], fire: 1, felt: { monopoly: '#1b5e20', poker: '#1d7a3a' } },
-  night: { label: 'Midnight', bg: '#070a14', moon: 1.6, hemi: ['#9db8ff', '#10162a', 0.65], warm: ['#7f9cff', 0.55], spot: ['#dfe8ff', 0.95], fire: 0.6, felt: { monopoly: '#1f3466', poker: '#22407a' } },
-  casino: { label: 'High roller', bg: '#12060a', hemi: ['#ffd3a8', '#3a1018', 0.85], warm: ['#ff4f9a', 1.15], spot: ['#fff0c8', 1.1], fire: 0.9, felt: { monopoly: '#8a1626', poker: '#9a1a2c' } },
-  speakeasy: { label: 'Speakeasy 1920s', bg: '#0d0906', hemi: ['#ffe6bd', '#2a1c12', 0.72], warm: ['#ffbe66', 1.05], spot: ['#ffdf9e', 1], fire: 0.9, felt: { monopoly: '#12372f', poker: '#14453a' } },
-  neon: { label: 'Neon Lounge', bg: '#08070f', moon: 1.3, hemi: ['#c9b8ff', '#181626', 0.72], warm: ['#b05cff', 1.1], spot: ['#e9e2ff', 1], fire: 0.7, felt: { monopoly: '#2a2350', poker: '#1c3a5c' } },
-  chalet: { label: 'Winter Chalet', bg: '#100b08', moon: 1.5, hemi: ['#ffead0', '#3a2818', 0.85], warm: ['#ffb765', 1.1], spot: ['#ffe2b4', 1], fire: 1.5, felt: { monopoly: '#1f4d3a', poker: '#1f4d6a' } },
-  tavern: { label: 'Balkan Tavern', bg: '#120b07', hemi: ['#ffe4c0', '#3a2416', 0.85], warm: ['#ffb05a', 1.1], spot: ['#ffdca4', 1], fire: 1.2, felt: { monopoly: '#6a1a22', poker: '#1f5a3c' } },
+  classic: { label: 'Mitrovica Classic', bg: '#120c08', hemi: ['#ffeedd', '#3a2a20', 0.8], warm: ['#ffc27a', 1], spot: ['#ffe0ad', 1], fire: 1, felt: { tycoon: '#1b5e20', poker: '#1d7a3a' } },
+  night: { label: 'Midnight', bg: '#070a14', moon: 1.6, hemi: ['#9db8ff', '#10162a', 0.65], warm: ['#7f9cff', 0.55], spot: ['#dfe8ff', 0.95], fire: 0.6, felt: { tycoon: '#1f3466', poker: '#22407a' } },
+  casino: { label: 'High roller', bg: '#12060a', hemi: ['#ffd3a8', '#3a1018', 0.85], warm: ['#ff4f9a', 1.15], spot: ['#fff0c8', 1.1], fire: 0.9, felt: { tycoon: '#8a1626', poker: '#9a1a2c' } },
+  speakeasy: { label: 'Speakeasy 1920s', bg: '#0d0906', hemi: ['#ffe6bd', '#2a1c12', 0.72], warm: ['#ffbe66', 1.05], spot: ['#ffdf9e', 1], fire: 0.9, felt: { tycoon: '#12372f', poker: '#14453a' } },
+  neon: { label: 'Neon Lounge', bg: '#08070f', moon: 1.3, hemi: ['#c9b8ff', '#181626', 0.72], warm: ['#b05cff', 1.1], spot: ['#e9e2ff', 1], fire: 0.7, felt: { tycoon: '#2a2350', poker: '#1c3a5c' } },
+  chalet: { label: 'Winter Chalet', bg: '#100b08', moon: 1.5, hemi: ['#ffead0', '#3a2818', 0.85], warm: ['#ffb765', 1.1], spot: ['#ffe2b4', 1], fire: 1.5, felt: { tycoon: '#1f4d3a', poker: '#1f4d6a' } },
+  tavern: { label: 'Balkan Tavern', bg: '#120b07', hemi: ['#ffe4c0', '#3a2416', 0.85], warm: ['#ffb05a', 1.1], spot: ['#ffdca4', 1], fire: 1.2, felt: { tycoon: '#6a1a22', poker: '#1f5a3c' } },
 };
 
 const M = (color, rough = 0.7, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, ...extra });
@@ -269,7 +272,7 @@ export function buildRoom(scene, { low = false, theme = 'classic' } = {}) {
       root.add(chain);
     });
   };
-  tableLamp(TABLES.monopoly.x, TABLES.monopoly.z, false);
+  tableLamp(TABLES.tycoon.x, TABLES.tycoon.z, false);
   tableLamp(TABLES.poker.x, TABLES.poker.z, true);
 
   // Rugs under the tables
@@ -280,7 +283,7 @@ export function buildRoom(scene, { low = false, theme = 'classic' } = {}) {
     g.fillStyle = c2; g.globalAlpha = 0.35;
     for (let i = 0; i < 7; i++) for (let j = 0; j < 7; j++) { g.beginPath(); g.moveTo(96 + i * 54, 80 + j * 54); g.lineTo(110 + i * 54, 96 + j * 54); g.lineTo(96 + i * 54, 112 + j * 54); g.lineTo(82 + i * 54, 96 + j * 54); g.fill(); }
   });
-  [[TABLES.monopoly, '#6b1a1a', '#d4a24c'], [TABLES.poker, '#14304d', '#c9b37e']].forEach(([t, a, b]) => {
+  [[TABLES.tycoon, '#6b1a1a', '#d4a24c'], [TABLES.poker, '#14304d', '#c9b37e']].forEach(([t, a, b]) => {
     const rug = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 7.4), new THREE.MeshStandardMaterial({ map: rugTex(a, b), roughness: 1 }));
     rug.rotation.x = -Math.PI / 2;
     rug.position.set(t.x, 0.006, t.z);
@@ -347,12 +350,15 @@ export function buildRoom(scene, { low = false, theme = 'classic' } = {}) {
   });
   Object.entries(labelGeos).forEach(([c, geos]) => root.add(new THREE.Mesh(mergeGeometries(geos), M(c, 0.85))));
   // Beer taps
+  const beer = TX.canvasTex(128, 128, (g, W) => { g.fillStyle = '#f6efd9'; g.fillRect(0, 0, W, W); g.fillStyle = '#1f6f78'; g.fillRect(0, 72, W, 56); g.fillStyle = '#7a4702'; g.textAlign = 'center'; g.font = '700 21px Fredoka, sans-serif'; g.fillText('BIRRA', 64, 38); g.font = '700 32px Fredoka, sans-serif'; g.fillText('IBRI', 64, 66); g.strokeStyle = '#f6efd9'; g.lineWidth = 6; g.beginPath(); g.moveTo(20, 94); g.quadraticCurveTo(42, 78, 64, 94); g.quadraticCurveTo(86, 110, 108, 94); g.stroke(); });
   for (let i = 0; i < 4; i++) {
     const tap = new THREE.Group();
     tap.position.set(-0.6 + i * 0.4, 1.11, barZ + 0.15);
     const base = new THREE.Mesh(Cyl(0.03, 0.03, 0.25, 10), chrome); base.position.y = 0.125;
     const handle = new THREE.Mesh(Rounded(0.05, 0.18, 0.05, 2, 0.015), M(['#c62828', '#f9a825', '#2e7d32', '#1565c0'][i], 0.4)); handle.position.y = 0.33;
-    tap.add(base, handle);
+    // The badge of our own beer: a wave for the Ibër.
+    const badge = new THREE.Mesh(Cyl(0.036, 0.036, 0.012, 24), new THREE.MeshStandardMaterial({ map: beer, roughness: 0.4 })); badge.rotation.set(Math.PI / 2, Math.PI / 2, 0); badge.position.set(0, 0.33, 0.03);
+    tap.add(base, handle, badge);
     root.add(tap);
   }
   // Pendants over the counter: the bar is somewhere you can see who you're talking to.
@@ -369,17 +375,19 @@ export function buildRoom(scene, { low = false, theme = 'classic' } = {}) {
   });
   [-2.2, 2.2].forEach((x) => warm(x, 2.2, barZ + 1.1, 3.6, 6.5));
   // Neon sign above the bar
-  const neonMat = new THREE.MeshBasicMaterial({ map: TX.neon('MAK PUB', '#ff2d6f', 'BAR · POKER · OKEY · DARTS'), transparent: true, toneMapped: false, color: new THREE.Color(2, 2, 2) });
-  const neon = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.1), neonMat);
-  neon.position.set(0, 3.45, -HZ + 0.05);
+  const neonMat = new THREE.MeshBasicMaterial({ map: TX.canvasTex(1024, 400, paintLogo), transparent: true, toneMapped: false, color: new THREE.Color(2, 2, 2) });
+  const neon = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 3.9 * 400 / 1024), neonMat);
+  neon.position.set(0, 3.5, -HZ + 0.05);
   root.add(neon);
   const neonLight = new THREE.PointLight('#ff3b7a', 5, 7, 2);
   neonLight.position.set(0, 3.3, -HZ + 0.8);
   glows.push({ light: neonLight, k: 0.0035 });
   root.add(neonLight);
+  let on = 0; // seconds since you walked in: the tubes need a few tries to light up
   animated.push((dt, t) => {
-    const flick = (Math.sin(t * 37) > 0.995 || (t % 11 > 10.85)) ? 0.35 : 1;
-    neonMat.color.setScalar(2 * flick);
+    on += dt;
+    const flick = signOn(on) * ((Math.sin(t * 37) > 0.995 || (t % 11 > 10.85)) ? 0.35 : 1);
+    neonMat.color.setScalar(1.15 * flick);
     neonLight.intensity = 5 * flick;
   });
 
@@ -492,16 +500,10 @@ export function buildRoom(scene, { low = false, theme = 'classic' } = {}) {
   root.add(loungeRug);
 
   // ---------- posters ----------
-  /** p: one of TX.POSTERS, or a ready-painted <canvas> (posters.js). */
-  const poster = (p, x, z, ry, w = 1.35) => {
-    let map;
-    let h = w * 1.333;
-    if (p instanceof HTMLCanvasElement) {
-      h = w * (p.height / p.width);
-      map = new THREE.CanvasTexture(TX.capCanvas(p));
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.anisotropy = 4;
-    } else map = TX.posterTex(p);
+  /** kind: one of the posters in posters.js. */
+  const poster = (kind, x, z, ry, w = 1.35) => {
+    const map = posterTexture(kind);
+    const h = w * RATIO;
     const g = new THREE.Group();
     g.position.set(x, 2.45, z);
     g.rotation.y = ry;
@@ -520,17 +522,16 @@ export function buildRoom(scene, { low = false, theme = 'classic' } = {}) {
     g.add(lamp);
     return g;
   };
-  const [hama, pallm, dhurim, mitro, pokerNight] = TX.POSTERS;
-  // The three funny posters behind the Monopoly table, on the west wall
-  poster(hama, -HX + 0.02, -3.4, Math.PI / 2);
-  poster(pallm, -HX + 0.02, 0.5, Math.PI / 2, 1.5);
-  poster(dhurim, -HX + 0.02, 4.4, Math.PI / 2);
-  poster(pokerNight, HX - 0.02, 0.5, -Math.PI / 2, 1.4);
-  poster(mitro, 0, HZ - 0.95, Math.PI, 1.0).position.y = 3.35; // above the mantel
-  // Near the bar: the same three in a different style (posters.js)
-  poster(fightPoster('Dhurim Pacovi'), -9.7, -HZ + 0.02, 0, 1.0);
-  poster(wantedPoster('Hama Makin'), -7.1, -HZ + 0.02, 0, 1.0);
-  poster(moviePoster('Pallm Dekqimi'), 8.3, -HZ + 0.02, 0, 1.0);
+  // Behind the Mitro Tycoon table, on the west wall
+  poster('wanted', -HX + 0.02, -3.4, Math.PI / 2, 1.25);
+  poster('movie', -HX + 0.02, 0.5, Math.PI / 2, 1.4);
+  poster('fight', -HX + 0.02, 4.4, Math.PI / 2, 1.25);
+  poster('cards', HX - 0.02, 0.5, -Math.PI / 2, 1.3);
+  poster('title', 0, HZ - 0.95, Math.PI, 0.95).position.y = 3.35; // above the mantel
+  // Near the bar
+  poster('fight2', -9.7, -HZ + 0.02, 0, 1.0);
+  poster('wanted2', -7.1, -HZ + 0.02, 0, 1.0);
+  poster('movie2', 8.3, -HZ + 0.02, 0, 1.0);
 
   // ---------- bookshelves (west corners) + plants ----------
   const bookshelf = (x, z, ry) => {
@@ -707,22 +708,25 @@ export function buildRoom(scene, { low = false, theme = 'classic' } = {}) {
   const cmTop = new THREE.Mesh(Rounded(0.82, 0.08, 0.56, 2, 0.02), chrome);
   cmTop.position.y = 1.74;
   cm.add(cmTop);
-  const cmPanelTex = TX.canvasTex(256, 320, (g, w, h) => {
+  const paintPanel = (g, w, h) => {
     const grad = g.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, '#fff4d6'); grad.addColorStop(1, '#ffd98a');
     g.fillStyle = grad; g.fillRect(0, 0, w, h);
-    g.fillStyle = '#7a1d1d'; g.font = '700 30px Georgia, serif'; g.textAlign = 'center'; g.fillText('CIGARETTES', w / 2, 38);
-    const brands = [['MAKA', '#b71c1c'], ['GOLF 8', '#1b5e20'], ['DHURIM', '#0d47a1'], ['PALLM', '#4a148c'], ['HAMA', '#e65100'], ['NIGHT', '#212121']];
+    g.fillStyle = '#7a1d1d'; g.font = '700 30px Georgia, serif'; g.textAlign = 'center'; g.fillText(sweets.on ? 'LOLLIPOPS' : 'CIGARETTES', w / 2, 38);
+    const brands = sweets.on ? [['QERSHI', '#c4161c'], ['MOLLË', '#3c8f2b'], ['BOROVNICË', '#3b4fb0'], ['LIMON', '#b98d0c'], ['PJESHKË', '#d9692a'], ['RRUSH', '#7a3a9c']] : [['TREPÇA', '#a87414'], ['MINIERA', '#1b5e20'], ['IBRI BLU', '#0d47a1'], ['MJEGULL', '#5b6577'], ['KATUND', '#9c3d16'], ['NATA', '#212121']];
     brands.forEach(([b, c], i) => {
       const x = 22 + (i % 3) * 74;
       const y = 62 + Math.floor(i / 3) * 120;
       g.fillStyle = '#f6f2e8'; g.fillRect(x, y, 62, 96);
       g.fillStyle = c; g.fillRect(x, y, 62, 40);
       g.fillStyle = '#fff'; g.font = '700 12px Georgia, serif'; g.fillText(b, x + 31, y + 25);
-      g.fillStyle = c; g.font = '600 10px Georgia, serif'; g.fillText('20', x + 31, y + 75);
+      g.fillStyle = c; g.font = '600 10px Georgia, serif'; g.fillText(i || sweets.on ? '20' : 'GOLD', x + 31, y + 75);
     });
     g.fillStyle = '#7a1d1d'; g.font = '600 18px Georgia, serif'; g.fillText('PULL KNOB', w / 2, h - 16);
-  });
+  };
+  const cmPanelTex = TX.canvasTex(256, 320, paintPanel);
+  /** Cigarettes or lollipops: painted again when the setting changes. */
+  const paintMachine = () => { const c = cmPanelTex.image; const g = c.getContext('2d'); g.setTransform(c.width / 256, 0, 0, c.height / 320, 0, 0); paintPanel(g, 256, 320); cmPanelTex.needsUpdate = true; };
   const cmPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.75), new THREE.MeshStandardMaterial({ map: cmPanelTex, emissive: '#ffffff', emissiveMap: cmPanelTex, emissiveIntensity: 0.55, roughness: 0.4 }));
   cmPanel.position.set(0, 1.25, 0.265);
   cm.add(cmPanel);
@@ -845,7 +849,7 @@ export function buildRoom(scene, { low = false, theme = 'classic' } = {}) {
     atmosphere: { lamps, moon: sun.moon, fill: sun.fill, glows },
     /** Soft floor areas (footsteps sound muffled there). */
     rugs: [
-      ...[TABLES.monopoly, TABLES.poker].map((t) => ({ x: t.x, z: t.z, hw: 4.3, hd: 3.7 })),
+      ...[TABLES.tycoon, TABLES.poker].map((t) => ({ x: t.x, z: t.z, hw: 4.3, hd: 3.7 })),
       { x: 0, z: HZ - 2.8, r: 2.6 },
     ],
     /**
@@ -875,7 +879,7 @@ export function buildRoom(scene, { low = false, theme = 'classic' } = {}) {
       { x: -HX, z: 0, w: 2.2, d: HZ * 2 + 2, a: 0.55 }, { x: HX, z: 0, w: 2.2, d: HZ * 2 + 2, a: 0.55 },
     ],
     /** The lamps over the game tables: [{ x, z, wide }]. */
-    tableLamps: [{ x: TABLES.monopoly.x, z: TABLES.monopoly.z, wide: false }, { x: TABLES.poker.x, z: TABLES.poker.z, wide: true }],
+    tableLamps: [{ x: TABLES.tycoon.x, z: TABLES.tycoon.z, wide: false }, { x: TABLES.poker.x, z: TABLES.poker.z, wide: true }],
     /** Where ambient sounds come from. */
     sounds: { fire: new THREE.Vector3(0, 0.5, fpZ - 0.4) },
     /** Room lights ([light, base intensity]) — the smoke alarm makes them flicker. */
@@ -883,6 +887,7 @@ export function buildRoom(scene, { low = false, theme = 'classic' } = {}) {
     /** The smoke alarm on the ceiling and its LED. */
     alarm: { pos: alarm.position.clone(), led: alarmLed },
     /** The cigarette machine: walk-up zone, where packs drop out, and its knobs (pulled when you buy). */
+    paintMachine,
     cigMachine: { zone: { minX: -7.3, maxX: -5.0, minZ: -HZ + 0.1, maxZ: -HZ + 2.1 }, tray: new THREE.Vector3(-6.15, 0.44, -HZ + 0.66), knobs: cmKnobs },
     /** The bar: where you can order (walk-up zone), where the bartender stands, the counter top. */
     bar: {

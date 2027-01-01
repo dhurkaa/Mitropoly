@@ -1,8 +1,8 @@
 # The owner's request for the club expansion (word for word)
 
 Everything below is the owner's own text, unchanged. Where the work stands is in `CLAUDE.md`
-("Where the work stands"). Decisions made since that override it: the game is called MAK PUB (only the
-default Monopoly board is still MITROPOLY), and characters generated from a picture were removed.
+("Where the work stands"). Decisions made since that override it: the game is called MakPub and its
+board game Mitro Tycoon, other names and rules changed for the public release (see `README.md`), and characters generated from a picture were removed.
 
 ---
 

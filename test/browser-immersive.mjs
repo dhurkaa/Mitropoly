@@ -2,8 +2,8 @@
  * Browser test for the immersive HUD: two headless Chrome players in one lobby.
  *
  *   No panels on screen; a first-time hint; hold TAB for everything; Esc menu; hold B for the emote wheel;
- *   chat lines fade in; Monopoly action pill only on your turn, money on name tags and in cash piles,
- *   Chance in 3D, property cards fanned in 3D; poker bet strip only on your turn, pot number, action bubbles;
+ *   chat lines fade in; Mitro Tycoon action pill only on your turn, money on name tags and in cash piles,
+ *   the card decks in 3D, property cards fanned in 3D; poker bet strip only on your turn, pot number, action bubbles;
  *   Okey played on the 3D rack (drag to discard, click the pile, drag to re-sort).
  *
  * Needs Google Chrome (set CHROME_PATH if it isn't in the usual place). Run: npm run test:browser
@@ -20,7 +20,7 @@ const CHROME = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Applica
 if (!CHROME) { console.log('SKIP: Chrome not found (set CHROME_PATH).'); process.exit(0); }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const tmp = mkdtempSync(join(tmpdir(), 'mitropoly-immersive-'));
+const tmp = mkdtempSync(join(tmpdir(), 'makpub-immersive-'));
 const PORT = 4300 + Math.floor(Math.random() * 400);
 const DEBUG_PORT = 9960 + Math.floor(Math.random() * 30);
 const BASE = `http://localhost:${PORT}`;
@@ -33,7 +33,7 @@ const ok = (cond, what, detail = '') => {
 };
 
 // ---------- server (with the test hooks) ----------
-const server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_FILE: join(tmp, 'players.json'), DATABASE_URL: '', MITROPOLY_TEST_HOOKS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_FILE: join(tmp, 'players.json'), DATABASE_URL: '', MAKPUB_TEST_HOOKS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let serverLog = '';
 server.stdout.on('data', (d) => { serverLog += d; });
 server.stderr.on('data', (d) => { serverLog += d; });
@@ -69,6 +69,7 @@ async function page(name, url) {
   sessions.set(sessionId, name);
   await send('Runtime.enable', {}, sessionId);
   await send('Page.enable', {}, sessionId);
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('makpub.born', '1990-01')" }, sessionId); // (no question about the age)
   await send('Page.navigate', { url }, sessionId);
   await sleep(1500);
   for (let i = 0; i < 40; i++) { const r = await send('Runtime.evaluate', { expression: 'typeof __app', returnByValue: true }, sessionId); if (r.result.value === 'object') break; await sleep(250); }
@@ -149,7 +150,7 @@ try {
   await B(setName('Bo'));
   await B(`document.querySelector('#btn-join').click()`);
   await until(B, 'Boolean(__app.world && __app.room && __app.room.players.length === 2)');
-  for (const P of [A, B]) await P(`localStorage.setItem('mitropoly.voiceLinesAsked', '1')`);
+  for (const P of [A, B]) await P(`localStorage.setItem('makpub.voiceLinesAsked', '1')`);
 
   // ---------- the screen ----------
   ok(await A(`document.body.classList.contains('immersive')`), 'the immersive HUD is on by default');
@@ -158,8 +159,8 @@ try {
   ok(/Welcome/.test(await A(`document.querySelector('#first-hint').innerText`)), 'a first-time hint welcomes new players');
   await A(`document.querySelector('#first-hint [data-h=ok]').click()`);
   await sleep(400);
-  ok(await A(`JSON.parse(localStorage.getItem('mitropoly.hintsSeen')).includes('room') && document.querySelector('#first-hint').classList.contains('hidden')`), 'a dismissed hint goes away and is remembered');
-  await A(`(() => { const s = __app.world.monopoly.seats[1]; __app.world.me.x = s.x; __app.world.me.z = s.z + 0.5; })()`);
+  ok(await A(`JSON.parse(localStorage.getItem('makpub.hintsSeen')).includes('room') && document.querySelector('#first-hint').classList.contains('hidden')`), 'a dismissed hint goes away and is remembered');
+  await A(`(() => { const s = __app.world.tycoon.seats[1]; __app.world.me.x = s.x; __app.world.me.z = s.z + 0.5; })()`);
   await until(A, `/E\\s*– Sit/.test(document.querySelector('#sit-prompt').innerText)`, 3000, 'sit prompt').catch(() => {});
   ok(/E\s*– Sit/.test(await A(`document.querySelector('#sit-prompt').innerText`)), `looking at a chair shows a short hint ("${(await A(`document.querySelector('#sit-prompt').innerText`)).trim()}")`);
   await A(walkTo(0, 6));
@@ -206,14 +207,14 @@ try {
   ok(await A(`document.activeElement.id === 'chat-input' && document.body.classList.contains('typing') && Number(getComputedStyle(document.querySelector('#chat-input')).opacity) > 0.5`), 'Enter opens the chat line', await A(`getComputedStyle(document.querySelector('#chat-input')).opacity`), await A(`JSON.stringify({ ae: document.activeElement && (document.activeElement.id || document.activeElement.tagName), body: document.body.className, modal: __app.hud.modalKind, float: __app.float && __app.float.kind, table: __app.room.players.find((p) => p.id === __app.session.clientId).table, phase: __app.hud.game && __app.hud.game.phase, dice: __app.hud.game && __app.hud.game.dice, fan: __app.hud.fanOpen, wfan: [__app.world.fan.open, __app.world.fan.cards.length, __app.world.fan.k], toasts: [...document.querySelectorAll('#toast .toast-item')].map((t) => t.innerText) })`));
   await A(`(() => { const i = document.querySelector('#chat-input'); i.blur(); i.style.transition = ''; })()`);
 
-  // ---------- Monopoly ----------
-  ok((await A(emitP('sit', { table: 'monopoly', seat: 0 }))).ok && (await B(emitP('sit', { table: 'monopoly', seat: 4 }))).ok, 'both sit at Monopoly');
-  await until(A, shown('#first-hint'), 3000, 'monopoly hint');
-  ok(/Monopoly/.test(await A(`document.querySelector('#first-hint').innerText`)), 'first time at the table: a Monopoly hint');
-  await until(A, `!document.querySelector('#action-bar').classList.contains('idle') && /Start Monopoly/.test(document.querySelector('#action-bar').innerText)`, 3000, 'start pill');
+  // ---------- Mitro Tycoon ----------
+  ok((await A(emitP('sit', { table: 'tycoon', seat: 0 }))).ok && (await B(emitP('sit', { table: 'tycoon', seat: 4 }))).ok, 'both sit at Mitro Tycoon');
+  await until(A, shown('#first-hint'), 3000, 'tycoon hint');
+  ok(/Mitro Tycoon/.test(await A(`document.querySelector('#first-hint').innerText`)), 'first time at the table: a Mitro Tycoon hint');
+  await until(A, `!document.querySelector('#action-bar').classList.contains('idle') && /Start Mitro Tycoon/.test(document.querySelector('#action-bar').innerText)`, 3000, 'start pill');
   ok(true, 'before the game, the pill offers Start');
-  const started = await A(emitP('startMonopoly', null));
-  ok(started.ok, 'Start Monopoly', JSON.stringify(started));
+  const started = await A(emitP('startTycoon', null));
+  ok(started.ok, 'Start Mitro Tycoon', JSON.stringify(started));
   await until(B, `Boolean(__app.hud.game)`, 10000, 'game (Bo)');
   await until(A, `Boolean(__app.hud.game)`, 10000, 'game (Ana)');
   const curId = await A(`__app.hud.game.current`);
@@ -222,18 +223,18 @@ try {
   await sleep(500);
   ok(await T(`!document.querySelector('#action-bar').classList.contains('idle') && /Roll/.test(document.querySelector('#action-bar').innerText) && Boolean(document.querySelector('#action-bar kbd'))`), 'your turn: the action pill shows Roll with its hotkey');
   ok(await O(`document.querySelector('#action-bar').classList.contains('idle')`), 'not your turn: no pill');
-  ok(await A(`[...__app.world.players.values()].filter((e) => e.table === 'monopoly').every((e) => e.avatar.tagSub === '1,500')`), 'name tags read "name · 1,500"');
-  ok(await A(`__app.world.monopoly.cash.filter((c) => c.g.visible).length === 2`), 'cash piles sit in front of both seats');
+  ok(await A(`[...__app.world.players.values()].filter((e) => e.table === 'tycoon').every((e) => e.avatar.tagSub === '2,000')`), 'name tags read "name · 2,000"');
+  ok(await A(`__app.world.tycoon.cash.filter((c) => c.g.visible).length === 2`), 'cash piles sit in front of both seats');
   await key(T, 'KeyR');
-  await until(T, `Boolean(__app.world.monopoly.game.dice)`, 6000, 'rolled').catch(() => {});
-  ok(await T(`Boolean(__app.world.monopoly.game.dice)`), 'R rolls the dice', await T(`JSON.stringify({ ae: document.activeElement && (document.activeElement.id || document.activeElement.tagName), body: document.body.className, modal: __app.hud.modalKind, float: __app.float && __app.float.kind, table: __app.room.players.find((p) => p.id === __app.session.clientId).table, phase: __app.hud.game && __app.hud.game.phase, dice: __app.hud.game && __app.hud.game.dice, fan: __app.hud.fanOpen, wfan: [__app.world.fan.open, __app.world.fan.cards.length, __app.world.fan.k], toasts: [...document.querySelectorAll('#toast .toast-item')].map((t) => t.innerText) })`));
+  await until(T, `Boolean(__app.world.tycoon.game.dice)`, 6000, 'rolled').catch(() => {});
+  ok(await T(`Boolean(__app.world.tycoon.game.dice)`), 'R rolls the dice', await T(`JSON.stringify({ ae: document.activeElement && (document.activeElement.id || document.activeElement.tagName), body: document.body.className, modal: __app.hud.modalKind, float: __app.float && __app.float.kind, table: __app.room.players.find((p) => p.id === __app.session.clientId).table, phase: __app.hud.game && __app.hud.game.phase, dice: __app.hud.game && __app.hud.game.dice, fan: __app.hud.fanOpen, wfan: [__app.world.fan.open, __app.world.fan.cards.length, __app.world.fan.k], toasts: [...document.querySelectorAll('#toast .toast-item')].map((t) => t.innerText) })`));
   await until(T, `!__app.world.isBusy() && !__app.hudQueue`, 15000, 'dice settle').catch(() => {});
-  await T(`__app.hud.showCard({ deck: 'chance', text: 'Advance to GO', pid: __app.session.clientId })`);
-  ok(await T(`__app.world.monopoly.cards3d.length >= 1 && getComputedStyle(document.querySelector('#card-pop')).display === 'none'`), 'a Chance card is drawn in 3D above the board, not as a popup');
+  await T(`__app.hud.showCard({ deck: 'fati', text: 'Go to PAYDAY', pid: __app.session.clientId })`);
+  ok(await T(`__app.world.tycoon.cards3d.length >= 1 && getComputedStyle(document.querySelector('#card-pop')).display === 'none'`), 'a FATI card is drawn in 3D above the board, not as a popup');
   // Property cards in 3D: give the other player a street in their copy of the state
   // (once their screen has caught up with the roll, so the real update doesn't replace it).
   await front(O);
-  await until(O, `!__app.world.isBusy() && !__app.hudQueue && __app.hud.game.phase === __app.world.monopoly.game.phase`, 20000, 'other screen caught up').catch(() => {});
+  await until(O, `!__app.world.isBusy() && !__app.hudQueue && __app.hud.game.phase === __app.world.tycoon.game.phase`, 20000, 'other screen caught up').catch(() => {});
   await O(`(() => { const g = JSON.parse(JSON.stringify(__app.hud.game)); g.props[1] = { ...(g.props[1] || {}), owner: __app.session.clientId, houses: 0, mortgaged: false }; __app.hud.setGame(g, [], false); })()`);
   await key(O, 'KeyP');
   await until(O, `__app.world.fan.open && __app.world.fan.cards.length === 1 && __app.world.fan.k > 0.9`, 15000, 'fan').catch(async (e) => { console.log('    debug:', await O(`JSON.stringify({ ae: document.activeElement && (document.activeElement.id || document.activeElement.tagName), body: document.body.className, modal: __app.hud.modalKind, float: __app.float && __app.float.kind, table: __app.room.players.find((p) => p.id === __app.session.clientId).table, phase: __app.hud.game && __app.hud.game.phase, dice: __app.hud.game && __app.hud.game.dice, fan: __app.hud.fanOpen, wfan: [__app.world.fan.open, __app.world.fan.cards.length, __app.world.fan.k], toasts: [...document.querySelectorAll('#toast .toast-item')].map((t) => t.innerText) })`)); throw e; });
@@ -247,7 +248,7 @@ try {
   ok(await O(`!__app.world.fan.open && !__app.hud.fanOpen`), 'Esc puts the cards away');
   await A(emitP('action', { type: 'bankrupt' }));
   await until(A, `__app.hud.game && __app.hud.game.phase === 'over'`, 4000, 'game over');
-  await A(emitP('resetMonopoly', null));
+  await A(emitP('resetTycoon', null));
   for (const P of [A, B]) await P(emitP('stand', null));
   await sleep(300);
   for (const P of [A, B]) await P(`__app.hud.closeModal()`);

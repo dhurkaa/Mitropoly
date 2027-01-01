@@ -94,11 +94,11 @@ navigator.hardwareConcurrency = 8;
   assert.equal(q.level, 'ultra');
   run(q, 60, 30);
   assert.equal(q.level, 'ultra', 'a hand-picked level is never changed by Auto');
-  assert.equal(store.get('mitropoly.quality'), 'ultra');
+  assert.equal(store.get('makpub.quality'), 'ultra');
   q.setMode('nonsense');
   assert.equal(q.mode, 'ultra');
   assert.equal(make().q.level, 'ultra'); // restored next visit
-  store.set('mitropoly.quality', 'bogus');
+  store.set('makpub.quality', 'bogus');
   assert.equal(make().q.mode, 'auto');
   assert.deepEqual(applied, ['Ultra']);
 }

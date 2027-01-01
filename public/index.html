@@ -6,21 +6,25 @@
   <meta name="theme-color" content="#0f1220">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="MAK PUB">
+  <meta name="apple-mobile-web-app-title" content="%GAME%">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-  <title>MAK PUB</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎩</text></svg>">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Gochi+Hand&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <title>%GAME%</title>
+  <link rel="icon" type="image/png" href="/icons/favicon-64.png">
+  <script>
+    // Saved settings, lobbies and the player's key from before the game had its name: copied once.
+    for (const box of [localStorage, sessionStorage]) try { Object.keys(box).forEach((k) => { const now = k.replace(/^mitro\w+\./, 'makpub.'); if (now !== k && box.getItem(now) === null) box.setItem(now, box.getItem(k)); }); } catch { /* storage is blocked */ }
+  </script>
+  <link rel="stylesheet" href="/css/fonts.css">
+  <link rel="preload" as="font" type="font/woff2" href="/fonts/fredoka-latin-700-normal.woff2" crossorigin>
   <link rel="stylesheet" href="/css/style.css">
   <link rel="stylesheet" href="/css/progress.css">
   <link rel="stylesheet" href="/css/raid.css">
   <link rel="stylesheet" href="/css/photo.css">
   <link rel="stylesheet" href="/css/menu.css">
   <link rel="stylesheet" href="/css/mobile.css">
+  <link rel="stylesheet" href="/css/legal.css">
   <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.min.js", "three/addons/": "/vendor/three/addons/" } }</script>
   <link rel="modulepreload" href="/vendor/three/three.module.min.js">
   <link rel="modulepreload" href="/js/appShell.js">
@@ -42,7 +46,7 @@
   <link rel="modulepreload" href="/js/main.js">
   <link rel="modulepreload" href="/js/materials.js">
   <link rel="modulepreload" href="/js/mobileHud.js">
-  <link rel="modulepreload" href="/js/monopolyTable.js">
+  <link rel="modulepreload" href="/js/tycoonTable.js">
   <link rel="modulepreload" href="/js/okeyHud.js">
   <link rel="modulepreload" href="/js/okeyTable.js">
   <link rel="modulepreload" href="/js/overlay.js">
@@ -94,6 +98,13 @@
   <link rel="modulepreload" href="/js/venue.js">
   <link rel="modulepreload" href="/js/venueLayout.js">
   <link rel="modulepreload" href="/js/world.js">
+  <link rel="modulepreload" href="/js/brand.js">
+  <link rel="modulepreload" href="/js/boardArt.js">
+  <link rel="modulepreload" href="/js/pieces.js">
+  <link rel="modulepreload" href="/js/liarCards.js">
+  <link rel="modulepreload" href="/js/safety.js">
+  <link rel="modulepreload" href="/js/sweets.js">
+  <link rel="modulepreload" href="/js/legal.js">
 </head>
 <body>
   <canvas id="scene"></canvas>
@@ -101,7 +112,7 @@
   <!-- ===== Main menu (menu.js, menuScene.js) ===== -->
   <section id="menu" data-tab="play">
     <div class="stage-wrap"><canvas id="preview"></canvas><span class="hint">drag to spin</span></div>
-    <header class="mn-head"><h1 class="logo" aria-label="MAK PUB"><span>MAK</span> <span class="b">PUB</span></h1></header>
+    <header class="mn-head"><h1 class="logo" aria-label="%GAME%">%LOGO%</h1></header>
     <nav class="mn-tabs" role="tablist" aria-label="Menu"></nav>
     <div id="mn-top"><div id="mn-me"></div><button id="mn-music" class="btn" aria-label="Music">🎵</button></div>
     <main class="mn-body">
@@ -141,7 +152,7 @@
 
     <aside id="lobby-panel" class="panel"></aside>
     <aside id="players-panel" class="panel hidden"></aside>
-    <div id="mono-map" class="panel hidden"></div>
+    <div id="own-map" class="panel hidden"></div>
     <aside id="poker-panel" class="panel hidden"></aside>
     <aside id="okey-panel" class="panel hidden"></aside>
     <div id="okey-bar" class="hidden"></div>
@@ -178,6 +189,7 @@
     <div id="tab-overlay" class="fx hidden"></div>
     <div id="esc-menu" class="fx hidden"></div>
 
+    <div id="fun-note" class="hidden"></div>
     <div id="perf-overlay" class="hidden" aria-live="off"></div>
     <div id="tooltip" class="hidden"></div>
     <div id="card-pop" class="hidden"></div>
@@ -196,7 +208,7 @@
 
   <div id="overview" class="hidden"></div>
   <div id="fullsheet" class="hidden"></div>
-  <div id="loading" class="hidden" role="status"><div class="logo"><span>MAK</span> <span class="b">PUB</span></div><b>Opening the club…</b><div class="ld-bar"><i></i></div><p class="ld-tip"></p></div>
+  <div id="loading" class="hidden" role="status"><div class="logo">%LOGO%</div><b>Opening the club…</b><div class="ld-bar"><i></i></div><p class="ld-tip"></p></div>
   <div id="tap-start" class="hidden"><img src="/icons/icon-192.png" alt=""><b>Setting the table…</b><span>Sound, voice and fullscreen switch on</span></div>
   <div id="rotate" class="hidden"><div class="rot-phone"></div><b>Turn your phone sideways</b><span>Nothing happens? Switch off rotation lock.</span></div>
 

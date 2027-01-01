@@ -33,8 +33,18 @@ model PokerPlayer {
   updatedAt    DateTime @updatedAt
 }
 
-// Custom Monopoly boards (server/boardStore.js). Created by the server on startup if missing.
-model MonopolyBoard {
+// Reports and bans (server/safety.js). Created by the server on startup if missing.
+model SafetyRecord {
+  id     String @id
+  kind   String // 'board', 'character', 'voice' or 'ban'
+  target String // a share code or a player ID
+  by     String // the player who reported it
+  data   Json // name, reason, lobby
+  at     BigInt // epoch ms
+}
+
+// Custom Mitro Tycoon boards (server/boardStore.js). Created by the server on startup if missing.
+model TycoonBoard {
   code      String   @id // share code, e.g. "BRD-7KQ2"
   owner     String // the player ID that made it (only they can change or delete it)
   spec      Json // the board: names, prices, rents, cards, pictures (server/game/boards.js)

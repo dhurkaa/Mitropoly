@@ -47,6 +47,13 @@ class Fame {
     this.list = this.list.filter((x) => x !== f);
     this.send();
   }
+  /** Somebody deleted their account: their pictures and their stars. */
+  forget(id) {
+    const had = this.list.length;
+    this.list = this.list.filter((f) => f.by !== id);
+    const stars = this.list.filter((f) => f.stars.delete(id)).length;
+    if (stars || this.list.length !== had) this.send();
+  }
 }
 
 module.exports = { Fame, MAX, MAX_CHARS };

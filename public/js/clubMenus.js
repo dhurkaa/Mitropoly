@@ -1,3 +1,4 @@
+import NAMES from '/shared/names.js';
 import { drawPlan } from './venue.js';
 import { ZONES, zoneAt } from './venueLayout.js';
 import { TABLES, CLUB } from './tableList.js';
@@ -5,6 +6,7 @@ import { DEALER_LOOKS } from './dealer.js';
 import { clubLine } from './clubHud.js';
 import { isMobile } from './device.js';
 import { WAIT_SPOT } from './dartsArea.js';
+import { sweeten } from './sweets.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const opt = (vals, cur, f = (v) => v) => vals.map((v) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${f(v)}</option>`).join('');
@@ -23,9 +25,9 @@ export function clubFieldsHtml(s = {}) {
       <label class="check-row"><input type="checkbox" data-club="bjSurrender" ${s.bjSurrender === false ? '' : 'checked'}> Players may surrender</label>
       <label class="check-row"><input type="checkbox" data-club="skipShuffle" ${s.skipShuffle ? 'checked' : ''}> Skip the shuffling</label>
     </div>
-    <div class="host-card m"><div class="hc-title">🔫 Liar's · 🕵️ Spy · 🐺 Werewolf</div>
-      ${sel('liarsFee', "Liar's Table buy-in", [0, 25, 50, 100, 250], 0, maka)}
-      ${sel('spyMinutes', 'Spy: minutes a round', [3, 5, 6, 8, 10, 15], 8)}
+    <div class="host-card m"><div class="hc-title">🌶️ ${NAMES.liars} · 🕵️ ${NAMES.spy} · 🐺 Werewolf</div>
+      ${sel('liarsFee', `${NAMES.liars} buy-in`, [0, 25, 50, 100, 250], 0, maka)}
+      ${sel('spyMinutes', `${NAMES.spy}: minutes a round`, [3, 5, 6, 8, 10, 15], 8)}
       ${sel('wolves', 'Werewolves', [0, 1, 2, 3, 4], 0, (v) => v || 'By number of players')}
       ${sel('wolfMinutes', 'Werewolf: minutes to talk', [1, 2, 3, 4, 6, 8], 4)}
       <label class="check-row"><input type="checkbox" data-club="humanNarrator" ${s.humanNarrator ? 'checked' : ''}> The player who starts is the narrator</label>
@@ -60,17 +62,17 @@ export function readClubFields(root) {
   return out;
 }
 
-// ---------------- the host's own places for the Spy table ----------------
-const PLACES_KEY = 'mitropoly.spyPlaces';
+// ---------------- the host's own places for Spiuni ----------------
+const PLACES_KEY = 'makpub.spyPlaces';
 export const savedPlaces = () => { try { const l = JSON.parse(localStorage.getItem(PLACES_KEY)); return Array.isArray(l) ? l : []; } catch { return []; } };
 /** Kept in the host's browser, and given to each lobby they open. send(list, cb) → { ok, list } */
 export function openPlaces(openFloat, send, say) {
   let list = savedPlaces();
   const f = openFloat('places', `
-    <div class="fp-head"><h3>🕵️ Your own Spy places</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
+    <div class="fp-head"><h3>🕵️ Your own places for ${NAMES.spy}</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
     <p class="muted small">They join the built-in list from the next round on. Give each one a few roles, separated by commas. Up to 20.</p>
     <div class="sp-list"></div>
-    <label class="field"><span>Place</span><input id="sp-name" maxlength="32" placeholder="Hama's kitchen" autocomplete="off"></label>
+    <label class="field"><span>Place</span><input id="sp-name" maxlength="32" placeholder="Grandma's kitchen" autocomplete="off"></label>
     <label class="field"><span>Roles there (2 to 8)</span><input id="sp-roles" maxlength="280" placeholder="Cook, Guest, Neighbour, Cat" autocomplete="off"></label>
     <p class="sp-msg error small"></p>
     <div class="modal-btns"><button class="btn primary" id="sp-add">Add this place</button></div>`);
@@ -99,7 +101,7 @@ export function openPlaces(openFloat, send, say) {
 }
 
 // ---------------- the map and "Go to table…" ----------------
-const MINI_KEY = 'mitropoly.miniMap';
+const MINI_KEY = 'makpub.miniMap';
 /** The small map in the corner (computers only), if you switched it on in the map panel. */
 export const miniMapOn = () => localStorage.getItem(MINI_KEY) === 'on';
 export function setupMiniMap(app) {
@@ -139,11 +141,11 @@ export function placeLine(app, key) {
   const T = TABLES[key];
   const seats = T ? `${here}/${T.seats}` : '';
   if (CLUB.includes(key)) return `${seats} · ${clubLine(key, app.club[key])}`;
-  if (key === 'monopoly') return `${seats}${app.room.monopolyStarted ? ' · playing' : ''}`;
+  if (key === 'tycoon') return `${seats}${app.room.tycoonStarted ? ' · playing' : ''}`;
   if (key === 'poker') { const h = app.poker.state && app.poker.state.hand; return `${seats} · blinds ${app.room.settings.smallBlind}/${app.room.settings.bigBlind}${h ? ' · playing' : ''}`; }
   if (key === 'okey') return `${seats}${app.okeyState && app.okeyState.round ? ' · playing' : ''}`;
   if (key === 'darts') { const g = app.darts && app.darts.game; return g && g.state !== 'over' ? `${g.players.length} ${g.state === 'lobby' ? 'waiting' : 'playing'}` : 'board free'; }
-  return 'drinks and cigarettes';
+  return sweeten('drinks and cigarettes');
 }
 
 /** Walk there by itself, around the furniture and through the doorways. */
@@ -168,7 +170,7 @@ export function openMap(app, openFloat, goThere) {
   const f = openFloat('map', `
     <div class="fp-head"><h3>🗺️ The club</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
     <div class="map-wrap"><canvas id="club-map" width="900" height="650" aria-label="Map of the club"></canvas>
-    <div class="map-list">${list.map((p) => `<button class="map-go" data-go="${p.key}"><span>${p.icon}</span><b>${esc(p.name)}</b><small data-line="${p.key}"></small><i>${isMobile() ? 'Go' : 'Go there'}</i></button>`).join('')}${isMobile() ? '' : `<label class="check-row"><input type="checkbox" id="mini-on" ${miniMapOn() ? 'checked' : ''}> Keep a small map on the screen</label>`}</div></div>`, { wide: true });
+    <div class="map-list">${list.map((p) => `<button class="map-go" data-go="${p.key}"><span>${p.icon}</span><b>${esc(p.name)}</b><small data-line="${p.key}"></small><i>${isMobile() ? 'Go' : 'Go there'}</i></button>`).join('')}${isMobile() ? '' : `<label class="check-row"><input type="checkbox" id="mini-on" ${miniMapOn() ? 'checked' : ''}> Keep a small map on the screen</label>`}<small class="muted">At the windows: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a></small></div></div>`, { wide: true });
   const mini = f.el.querySelector('#mini-on');
   if (mini) mini.onchange = () => localStorage.setItem(MINI_KEY, mini.checked ? 'on' : 'off');
   const canvas = f.el.querySelector('#club-map');

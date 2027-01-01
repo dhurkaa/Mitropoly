@@ -4,35 +4,19 @@ import { mergeRig } from './perf.js';
 import { enhance } from './materials.js';
 import { TABLE_POSES } from './avatarPoses.js';
 import PD from '/shared/progressData.js';
+import LOOKS from '/shared/looks.js';
 
 /**
- * Caricature character (big droopy nose, bushy beard, floppy hood, skinny limbs, big hands,
+ * Caricature character (big head and ears, round nose, curled moustache, felt cap, big hands,
  * chunky sneakers) with a procedural animation system:
  *   - every frame a target pose is computed (idle / walk / run / air / sit + emote overlay)
  *   - joints ease toward it (smooth blending between any two states)
- *   - secondary motion: hood/pompom spring chain, blinking, breathing, lip flap while talking.
+ *   - secondary motion: the sleeping cap's spring chain, blinking, breathing, lip flap while talking.
  * Faces -Z, like an unrotated camera.
  */
 
-export const AVATAR_OPTIONS = {
-  skin: ['#ffe0c7', '#f2c09b', '#e8b08f', '#c98b62', '#8d5a3b', '#5a3825'],
-  hat: ['hood', 'none', 'cap', 'beanie', 'tophat', 'crown', 'cowboy'],
-  nose: ['long', 'round', 'pointy', 'potato', 'hook'],
-  beard: ['full', 'none', 'goatee', 'stubble', 'long'],
-  mustache: ['classic', 'none', 'handlebar', 'walrus'],
-  brows: ['bushy', 'thin', 'angry', 'unibrow'],
-  eyes: ['normal', 'sleepy', 'wide', 'crazy'],
-  ears: ['normal', 'big', 'pointy'],
-  build: ['skinny', 'normal', 'chubby'],
-  glasses: ['none', 'round', 'shades', 'nerd'],
-  token: ['car', 'hat', 'dog', 'ship', 'boot', 'iron', 'thimble', 'cat'],
-};
-
-export const DEFAULT_AVATAR = {
-  skin: '#e8b08f', hair: '#9e9e9e', top: '#c62828', pants: '#b71c1c', shoes: '#d32f2f', hatColor: '#c62828',
-  hat: 'hood', nose: 'long', beard: 'full', mustache: 'classic', brows: 'bushy', eyes: 'normal', ears: 'normal',
-  build: 'skinny', glasses: 'none', token: 'car', noseSize: 1, height: 1,
-};
+export const AVATAR_OPTIONS = { skin: ['#ffe0c7', '#f2c09b', '#e8b08f', '#c98b62', '#8d5a3b', '#5a3825'], ...LOOKS.OPTIONS };
+export const DEFAULT_AVATAR = LOOKS.DEFAULT;
 
 export const EMOTES = {
   wave: { label: '👋 Wave', dur: 2.2 },
@@ -568,35 +552,31 @@ export class Avatar {
     this.hood = null;
     const add = (m, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; head.add(m); return m; };
     switch (c.hat) {
-      case 'hood': {
-        const shell = new THREE.Mesh(
-          cached('hoodShell', () => Ball(0.175, 28, 18, Math.PI * 1.5 + 0.95, Math.PI * 2 - 1.9, 0, Math.PI * 0.66)),
-          M.hat,
-        );
-        shell.material.side = THREE.DoubleSide;
-        shell.scale.set(1.02, 1.12, 1.08);
-        add(shell, 0, 0.005, 0.01);
-        // Floppy tail: chain of tapered segments, simulated with springs in update().
+      case 'plis': { // the white felt cap: a soft dome that sits on top of the head
+        const cap = add(new THREE.Mesh(cached('plis', () => TurnedSmooth([[0.147, 0], [0.155, 0.012], [0.154, 0.05], [0.142, 0.1], [0.112, 0.142], [0.066, 0.166], [0.0001, 0.173]], 30, 26)), M.hat), 0, 0.062, 0.008);
+        cap.rotation.x = 0.1;
+        break;
+      }
+      case 'sleeping': { // a striped sleeping cap: a short soft cone with a tassel, folded to one side
+        const rim = add(new THREE.Mesh(cached('slRim', () => Ring3(0.148, 0.021, 10, 30)), M.white), 0, 0.07, 0.008); rim.rotation.x = Math.PI / 2;
         const chain = [];
         let parent = new THREE.Group();
-        parent.position.set(0, 0.15, 0.06);
+        parent.position.set(0, 0.07, 0.008);
         head.add(parent);
-        const N = 9;
-        for (let k = 0; k < N; k++) {
+        const R = [0.15, 0.139, 0.112, 0.074, 0.03];
+        for (let k = 0; k < 4; k++) {
           const joint = k === 0 ? parent : new THREE.Group();
-          if (k > 0) { joint.position.y = 0.105; chain[k - 1].joint.add(joint); }
-          const r0 = 0.12 * (1 - k / N) + 0.018;
-          const r1 = 0.12 * (1 - (k + 1) / N) + 0.018;
-          const seg = new THREE.Mesh(cached(`hseg${k}`, () => { const g = Cyl(r1, r0, 0.118, 16); g.translate(0, 0.059, 0); return g; }), M.hat);
-          seg.castShadow = true;
-          joint.add(seg);
-          const rest = k === 0 ? 1.15 : k < 5 ? 0.4 : 0.08;
+          if (k > 0) { joint.position.y = 0.072; chain[k - 1].joint.add(joint); }
+          const piece = new THREE.Mesh(cached(`slSeg${k}`, () => { const g = Cyl(R[k + 1], R[k], 0.08, 22); g.translate(0, 0.036, 0); return g; }), k % 2 ? M.white : M.hat);
+          piece.castShadow = true;
+          joint.add(piece);
+          const rest = [0.05, 0.3, 0.62, 0.8][k];
           joint.rotation.x = rest;
           chain.push({ joint, rest, angle: rest, vel: 0, side: 0, sideVel: 0 });
         }
-        const pom = blobs([[0, 0, 0, 0.045], [0.02, 0.02, 0, 0.035], [-0.02, 0.015, 0.01, 0.035], [0, 0.03, -0.02, 0.03]], M.white);
-        pom.position.y = 0.12;
-        chain[N - 1].joint.add(pom);
+        const tassel = blobs([[0, 0, 0, 0.022], [0.006, 0.03, 0, 0.018], [-0.006, 0.05, 0.004, 0.014]], M.white);
+        tassel.position.y = 0.085;
+        chain[3].joint.add(tassel);
         this.hood = chain;
         break;
       }
@@ -613,11 +593,12 @@ export class Avatar {
         head.add(pom);
         break;
       }
-      case 'tophat':
-        add(new THREE.Mesh(cached('thBrim', () => Cyl(0.25, 0.25, 0.015, 24)), M.dark), 0, 0.13, 0);
-        add(new THREE.Mesh(cached('thTop', () => Cyl(0.14, 0.15, 0.3, 24)), M.dark), 0, 0.28, 0);
-        add(new THREE.Mesh(cached('thBand', () => Cyl(0.152, 0.152, 0.04, 24)), M.hat), 0, 0.16, 0);
+      case 'straw': { // the haymaker's hat
+        add(new THREE.Mesh(cached('strBrim', () => TurnedSmooth([[0.12, 0.012], [0.2, 0.004], [0.27, -0.012], [0.275, -0.006], [0.2, 0.014], [0.12, 0.024]], 32, 20)), mat('#e0bb62', 0.95)), 0, 0.115, 0.005);
+        add(new THREE.Mesh(cached('strTop', () => TurnedSmooth([[0.15, 0], [0.147, 0.06], [0.125, 0.105], [0.07, 0.125], [0.0001, 0.128]], 28, 22)), mat('#e8c874', 0.95)), 0, 0.118, 0.005);
+        add(new THREE.Mesh(cached('strBand', () => Cyl(0.1515, 0.1535, 0.03, 28)), M.hat), 0, 0.14, 0.005);
         break;
+      }
       case 'crown': {
         add(new THREE.Mesh(cached('crownRing', () => Cyl(0.14, 0.14, 0.07, 16, 1, true)), M.gold), 0, 0.15, 0).material.side = THREE.DoubleSide;
         for (let k = 0; k < 7; k++) {
@@ -697,6 +678,16 @@ export class Avatar {
   play(name, dur, dir = 0) {
     const d = dur || (EMOTES[name] ? EMOTES[name].dur : 1);
     this.action = { name, t: 0, dur: d, dir };
+  }
+
+  /** Red in the face, 0…1 (somebody found the chili). */
+  blush(v) {
+    const M = this.mats;
+    if (!M || !M.skin) return;
+    [['skin', '#e0301a', 0.75], ['nose', '#ff2a12', 0.9]].forEach(([k, red, most]) => {
+      if (!M[k].userData.cool) M[k].userData.cool = M[k].color.clone();
+      M[k].color.copy(M[k].userData.cool).lerp(new THREE.Color(red), v * most);
+    });
   }
 
   /** Out of the game but still around: see-through and pale, until the game is over. */
@@ -1058,16 +1049,6 @@ export class Avatar {
           mix('neck', -0.35, 0, 0);
           break;
         }
-        case 'faint': { // out like a light: chair and all, backwards
-          const u = k / a.dur;
-          const w = ss(0.02, 0.2, u);
-          const fall = ss(0.1, 0.34, u) ** 1.6;
-          mixW('shL', 0.4, 0, -1.7, w); mixW('shR', 0.4, 0, 1.7, w); mixW('elL', 0.3, 0, 0, w); mixW('elR', 0.3, 0, 0, w);
-          mixW('neck', -0.7, 0, Math.sin(k * 5) * 0.12, w); mixW('spine', -0.1, 0, 0, w);
-          bodyRot = [bodyRot[0] + fall * 1.25, 0, 0];
-          bodyY += fall * 0.42;
-          break;
-        }
         default: if (TABLE_POSES[a.name]) TABLE_POSES[a.name](k / a.dur, k, mixW, bump, a.dir || 0); break;
       }
     }
@@ -1235,54 +1216,3 @@ export class Avatar {
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-// ---------- Board tokens ----------
-export function createToken(kind, color) {
-  const g = new THREE.Group();
-  const m = new THREE.MeshStandardMaterial({ color, metalness: 0.75, roughness: 0.25 });
-  const add = (geo, x = 0, y = 0, z = 0, rx = 0, rz = 0) => {
-    const o = new THREE.Mesh(geo, m);
-    o.position.set(x, y, z); o.rotation.x = rx; o.rotation.z = rz; o.castShadow = true;
-    g.add(o); return o;
-  };
-  switch (kind) {
-    case 'hat':
-      add(Cyl(0.075, 0.075, 0.012, 20), 0, 0.006);
-      add(Cyl(0.045, 0.05, 0.08, 20), 0, 0.05);
-      break;
-    case 'dog':
-      add(Rounded(0.1, 0.045, 0.045, 2, 0.015), 0, 0.05);
-      add(Rounded(0.05, 0.045, 0.045, 2, 0.015), -0.06, 0.085);
-      [-0.035, 0.035].forEach((x) => [-0.015, 0.015].forEach((z) => add(Cyl(0.008, 0.008, 0.035, 6), x, 0.017, z)));
-      add(Cyl(0.005, 0.005, 0.04, 6), 0.065, 0.08, 0, 0, 0.8);
-      break;
-    case 'ship':
-      add(Rounded(0.13, 0.035, 0.06, 2, 0.012), 0, 0.02);
-      add(Cyl(0.006, 0.006, 0.11, 6), 0, 0.09);
-      add(new THREE.ConeGeometry(0.04, 0.08, 3), 0.015, 0.1, 0, 0, -Math.PI / 2);
-      break;
-    case 'boot':
-      add(Rounded(0.05, 0.1, 0.05, 2, 0.012), 0.02, 0.05);
-      add(Rounded(0.1, 0.035, 0.05, 2, 0.012), -0.005, 0.018);
-      break;
-    case 'iron':
-      add(Cyl(0.01, 0.06, 0.05, 3), 0, 0.025);
-      add(Ring3(0.025, 0.007, 6, 12, Math.PI), 0, 0.055, 0);
-      break;
-    case 'thimble':
-      add(Cyl(0.035, 0.045, 0.09, 20), 0, 0.045);
-      break;
-    case 'cat':
-      add(Ball(0.045, 14, 10), 0, 0.045);
-      add(Ball(0.032, 14, 10), 0, 0.105);
-      add(new THREE.ConeGeometry(0.012, 0.03, 4), -0.018, 0.14);
-      add(new THREE.ConeGeometry(0.012, 0.03, 4), 0.018, 0.14);
-      break;
-    case 'car':
-    default:
-      add(Rounded(0.12, 0.035, 0.065, 2, 0.012), 0, 0.03);
-      add(Rounded(0.06, 0.03, 0.055, 2, 0.01), -0.005, 0.06);
-      [-0.04, 0.04].forEach((x) => [-0.035, 0.035].forEach((z) => add(Cyl(0.016, 0.016, 0.012, 12), x, 0.016, z, Math.PI / 2)));
-      break;
-  }
-  return g;
-}

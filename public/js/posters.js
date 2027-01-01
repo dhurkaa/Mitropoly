@@ -1,11 +1,14 @@
+import * as THREE from 'three';
+import NAMES from '/shared/names.js';
+import { capCanvas, phoneCap } from './textures.js';
+import { drawCoin, paintLogo, DISPLAY } from './brand.js';
 /**
- * Canvas painters for the framed posters in the table room.
- * Each returns a <canvas> (portrait, 768 x 1088). The headline names are
- * in-jokes from the players and must stay exactly as written.
+ * The framed posters in the club: painters for each kind, the invented people on them (CAST), and
+ * one shared texture per kind, so the same poster can hang in several rooms.
  */
 
-export const POSTER_W = 768;
-export const POSTER_H = 1088;
+const POSTER_W = 768;
+const POSTER_H = 1088;
 
 function canvas() {
   const c = document.createElement('canvas');
@@ -30,76 +33,64 @@ function fitText(g, text, x, y, maxW, size, font, opts = {}) {
   return s;
 }
 
-/** Cartoon gnome head: hood, long droopy nose, big beard — matches the in-game characters. */
-function drawCharacter(g, cx, cy, scale, { hood = '#c62828', skin = '#f3c39b', beard = '#c9c5bd', mood = 'smug', glasses = false } = {}) {
+/**
+ * A face for the posters: round head, big round nose, a moustache or not, and something on the head.
+ * o: { skin, hair, hat: 'plis'|'none'|'band'|'cap'|'scarf', hatColor, tache, brows, shades, bruise, chin, mood, top }
+ */
+function drawPerson(g, cx, cy, s, o) {
+  const { skin = '#f0bf95', hair = '#3b2a20', hat = 'none', hatColor = '#f4f0e4', tache = true, shades = false, bruise = false, chin = true, mood = 'smug', top = '#39415a' } = o;
+  const E = (x, y, rx, ry, c, r = 0) => { g.fillStyle = c; g.beginPath(); g.ellipse(x, y, rx, ry, r, 0, Math.PI * 2); g.fill(); };
   g.save();
   g.translate(cx, cy);
-  g.scale(scale, scale);
-  // hood tail
-  g.fillStyle = hood;
-  g.beginPath();
-  g.moveTo(-60, -90); g.bezierCurveTo(-20, -260, 120, -250, 170, -120);
-  g.bezierCurveTo(190, -60, 200, 20, 185, 90); g.lineTo(165, 90);
-  g.bezierCurveTo(165, 10, 130, -90, 60, -110); g.closePath(); g.fill();
-  g.fillStyle = '#f4f1ea';
-  g.beginPath(); g.arc(178, 105, 26, 0, Math.PI * 2); g.fill();
-  // hood around face
-  g.fillStyle = hood;
-  g.beginPath(); g.ellipse(0, -10, 118, 130, 0, 0, Math.PI * 2); g.fill();
-  // face
-  g.fillStyle = skin;
-  g.beginPath(); g.ellipse(-8, 0, 84, 100, 0, 0, Math.PI * 2); g.fill();
-  // ears
-  g.beginPath(); g.ellipse(-92, 8, 16, 28, 0, 0, Math.PI * 2); g.fill();
-  // beard
-  g.fillStyle = beard;
-  g.beginPath();
-  g.moveTo(-85, 20);
-  for (let k = 0; k <= 14; k++) {
-    const a = Math.PI * (k / 14);
-    const r = 92 + (k % 2 ? 14 : 0);
-    g.lineTo(-8 - Math.cos(a) * r, 30 + Math.sin(a) * r * 1.35);
-  }
-  g.lineTo(70, 20); g.closePath(); g.fill();
-  // mouth
-  g.fillStyle = '#4a1414';
-  g.beginPath();
-  if (mood === 'shock') g.ellipse(-4, 62, 16, 22, 0, 0, Math.PI * 2);
-  else g.ellipse(-4, 58, 24, 9, 0, 0, Math.PI);
-  g.fill();
-  // brows + eyes
-  g.fillStyle = beard;
-  const browTilt = mood === 'angry' ? 0.35 : mood === 'smug' ? -0.15 : -0.3;
-  [-1, 1].forEach((s) => {
-    g.save(); g.translate(-8 + s * 34, -40); g.rotate(browTilt * s);
-    g.beginPath(); g.ellipse(0, 0, 26, 9, 0, 0, Math.PI * 2); g.fill(); g.restore();
-    g.fillStyle = '#fff';
-    g.beginPath(); g.ellipse(-8 + s * 32, -18, 12, mood === 'shock' ? 14 : 8, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = '#222';
-    g.beginPath(); g.arc(-8 + s * 32 - 3, -17, 5, 0, Math.PI * 2); g.fill();
-    g.fillStyle = beard;
+  g.scale(s, s);
+  // Shoulders and neck
+  g.fillStyle = top; g.beginPath(); g.moveTo(-150, 250); g.quadraticCurveTo(-140, 140, -46, 124); g.lineTo(46, 124); g.quadraticCurveTo(140, 140, 150, 250); g.closePath(); g.fill();
+  g.fillStyle = skin; g.beginPath(); g.roundRect(-30, 70, 60, 74, 18); g.fill();
+  // Ears, head
+  [-1, 1].forEach((k) => { E(k * 92, 0, 23, 30, skin); E(k * 94, 2, 11, 17, 'rgba(150,70,50,.35)'); });
+  if (hat !== 'plis' && hat !== 'scarf') E(0, -38, 92, 76, hair);
+  g.fillStyle = skin; g.beginPath(); g.moveTo(-88, -24); g.bezierCurveTo(-88, -118, 88, -118, 88, -24); g.bezierCurveTo(90, 54, chin ? 62 : 44, 108, 0, 110); g.bezierCurveTo(chin ? -62 : -44, 108, -90, 54, -88, -24); g.fill();
+  if (chin) { g.fillStyle = 'rgba(60,40,30,.16)'; g.beginPath(); g.ellipse(0, 74, 66, 34, 0, 0, Math.PI * 2); g.fill(); }
+  // Eyes
+  const wide = mood === 'shock';
+  [-1, 1].forEach((k) => {
+    if (bruise && k > 0) E(34, -18, 27, 25, 'rgba(96,60,130,.6)');
+    E(k * 33, -18, 17, wide ? 19 : bruise && k > 0 ? 5 : 12, '#fff'); E(k * 33 - 4, -16, 7, bruise && k > 0 ? 4 : 7, '#1d1a22');
   });
-  if (glasses) {
-    g.strokeStyle = '#222'; g.lineWidth = 5;
-    [-1, 1].forEach((s) => { g.beginPath(); g.arc(-8 + s * 32, -18, 20, 0, Math.PI * 2); g.stroke(); });
-  }
-  // the nose — long and droopy, drawn last so it hangs over the beard
-  const ng = g.createLinearGradient(-20, -10, -160, 60);
-  ng.addColorStop(0, skin); ng.addColorStop(1, '#e8907a');
-  g.fillStyle = ng;
-  g.beginPath();
-  g.moveTo(-10, -20);
-  g.bezierCurveTo(-60, -20, -120, 0, -150, 40);
-  g.bezierCurveTo(-170, 66, -140, 86, -118, 70);
-  g.bezierCurveTo(-90, 50, -40, 40, 0, 24);
-  g.closePath(); g.fill();
-  g.fillStyle = 'rgba(255,255,255,0.35)';
-  g.beginPath(); g.ellipse(-130, 44, 9, 5, -0.6, 0, Math.PI * 2); g.fill();
+  if (shades) { g.fillStyle = '#14151c'; [-1, 1].forEach((k) => { g.beginPath(); g.roundRect(k * 36 - 31, -38, 62, 38, 13); g.fill(); }); g.fillRect(-12, -32, 24, 8); g.fillStyle = 'rgba(255,255,255,.28)'; [-1, 1].forEach((k) => { g.beginPath(); g.moveTo(k * 36 - 18, -36); g.lineTo(k * 36 - 4, -36); g.lineTo(k * 36 - 18, -4); g.lineTo(k * 36 - 26, -8); g.fill(); }); }
+  g.strokeStyle = hair; g.lineCap = 'round'; g.lineWidth = 13;
+  const tilt = mood === 'angry' ? 11 : mood === 'shock' ? -10 : -3;
+  [-1, 1].forEach((k) => { g.beginPath(); g.moveTo(k * 16, -50 + tilt); g.quadraticCurveTo(k * 36, -62, k * 56, -50 - tilt * 0.4); g.stroke(); });
+  // Mouth, moustache, nose
+  if (wide) E(0, 76, 16, 20, '#5a1a1a');
+  else { g.strokeStyle = '#7a3026'; g.lineWidth = 7; g.beginPath(); if (mood === 'angry') g.arc(0, 90, 20, Math.PI * 1.15, Math.PI * 1.85); else g.arc(4, 56, 26, 0.35, Math.PI - 0.6); g.stroke(); }
+  if (tache) { g.fillStyle = hair; [-1, 1].forEach((k) => { g.beginPath(); g.moveTo(0, 40); g.bezierCurveTo(k * 26, 34, k * 52, 44, k * 66, 56); g.bezierCurveTo(k * 84, 62, k * 90, 40, k * 78, 30); g.bezierCurveTo(k * 102, 34, k * 100, 78, k * 66, 76); g.bezierCurveTo(k * 40, 74, k * 14, 66, 0, 58); g.fill(); }); }
+  const n = g.createRadialGradient(-9, 4, 4, 0, 14, 34); n.addColorStop(0, '#ffd9bd'); n.addColorStop(1, '#dd8a6c');
+  g.fillStyle = n; g.beginPath(); g.ellipse(0, 14, 29, 25, 0, 0, Math.PI * 2); g.fill();
+  // On the head
+  if (hat === 'plis') { g.fillStyle = hatColor; g.beginPath(); g.moveTo(-87, -50); g.bezierCurveTo(-92, -176, 92, -176, 87, -50); g.quadraticCurveTo(0, -80, -87, -50); g.fill(); g.strokeStyle = 'rgba(90,80,60,.3)'; g.lineWidth = 4; g.beginPath(); g.moveTo(-84, -62); g.quadraticCurveTo(0, -92, 84, -62); g.stroke(); }
+  if (hat === 'band') { g.fillStyle = hatColor; g.beginPath(); g.moveTo(-88, -50); g.quadraticCurveTo(0, -86, 88, -50); g.lineTo(84, -76); g.quadraticCurveTo(0, -112, -84, -76); g.closePath(); g.fill(); g.beginPath(); g.moveTo(84, -62); g.lineTo(124, -86); g.lineTo(116, -58); g.lineTo(128, -38); g.closePath(); g.fill(); }
+  if (hat === 'cap') { g.fillStyle = hatColor; g.beginPath(); g.moveTo(-90, -54); g.bezierCurveTo(-86, -140, 86, -140, 90, -54); g.quadraticCurveTo(0, -84, -90, -54); g.fill(); g.fillStyle = 'rgba(0,0,0,.45)'; g.beginPath(); g.moveTo(-84, -60); g.quadraticCurveTo(0, -92, 84, -60); g.quadraticCurveTo(50, -40, 0, -46); g.quadraticCurveTo(-50, -40, -84, -60); g.fill(); drawCoin(g, 0, -98, 16, 'M'); }
+  if (hat === 'scarf') { g.fillStyle = hatColor; g.beginPath(); g.moveTo(-86, 72); g.bezierCurveTo(-130, -60, -90, -140, 0, -140); g.bezierCurveTo(90, -140, 130, -60, 86, 72); g.bezierCurveTo(104, -20, 74, -74, 0, -76); g.bezierCurveTo(-74, -74, -104, -20, -86, 72); g.fill(); g.fillStyle = 'rgba(255,255,255,.55)'; [[-70, -84], [-34, -112], [6, -116], [46, -106], [78, -76], [-94, -44], [98, -36]].forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 7, 0, 7); g.fill(); }); }
   g.restore();
 }
 
+/**
+ * Who is on the posters. All six are invented. A private lobby can put its own people there with a
+ * Friends Pack (friendsPack.js → setCast).
+ */
+export const CAST = {
+  wanted: { name: 'Dajë Rifati', face: { hat: 'plis', hair: '#8a8580', mood: 'smug', top: '#5b4636' } },
+  movie: { name: 'Agent Qufo', face: { hair: '#1b1512', shades: true, tache: false, mood: 'angry', top: '#14151c' } },
+  fight: { name: 'Bexhet Tornado', face: { hat: 'band', hatColor: '#c4161c', hair: '#3b2a20', bruise: true, mood: 'angry', top: '#f0bf95' } },
+  wanted2: { name: 'Hallë Nurija', face: { hat: 'scarf', hatColor: '#8e2f3c', hair: '#9b958c', tache: false, chin: false, mood: 'smug', top: '#3f5f9a' } },
+  movie2: { name: 'Kapiten Zymber', face: { hat: 'cap', hatColor: '#26344f', hair: '#a5501f', mood: 'angry', top: '#26344f' } },
+  fight2: { name: 'Xhevat Dera', face: { hair: '#14120f', skin: '#d9a172', mood: 'angry', top: '#1f6f78' } },
+};
+
 /** "WANTED" western poster. */
-export function wantedPoster(name) {
+function wanted(who) {
+  const name = who.name.toUpperCase();
   const c = canvas();
   const g = c.getContext('2d');
   const w = c.width, h = c.height;
@@ -130,14 +121,15 @@ export function wantedPoster(name) {
   g.strokeStyle = '#2b180b'; g.lineWidth = 5; g.strokeRect(150, 255, w - 300, 380);
   g.save(); g.beginPath(); g.rect(152, 257, w - 304, 376); g.clip();
   g.globalAlpha = 0.9;
-  drawCharacter(g, w / 2 + 20, 450, 1.2, { hood: '#7a3b1b', skin: '#d9b48a', beard: '#6d655a', mood: 'smug' });
+  drawPerson(g, w / 2, 448, 1.28, who.face);
+  g.globalCompositeOperation = 'color'; g.globalAlpha = 0.75; g.fillStyle = '#9a7340'; g.fillRect(152, 257, w - 304, 376); g.globalCompositeOperation = 'source-over';
   g.restore();
   g.globalAlpha = 1;
 
   g.fillStyle = '#2b180b';
   fitText(g, name, w / 2, 745, w - 110, 104, '900 {s}px "Rockwell", "Georgia", serif');
   g.font = '700 30px Georgia, serif';
-  g.fillText('FOR HOARDING EVERY HOTEL IN TOWN', w / 2, 800);
+  g.fillText('FOR HOARDING EVERY VILLA IN TOWN', w / 2, 800);
   g.fillText('& NEVER PAYING RENT', w / 2, 840);
   g.font = '900 66px "Rockwell", Georgia, serif';
   g.fillText('REWARD', w / 2, 935);
@@ -152,7 +144,8 @@ export function wantedPoster(name) {
 }
 
 /** Retro 80s action-movie poster. */
-export function moviePoster(name) {
+function movie(who) {
+  const name = who.name.toUpperCase();
   const c = canvas();
   const g = c.getContext('2d');
   const w = c.width, h = c.height;
@@ -179,7 +172,7 @@ export function moviePoster(name) {
   for (let k = -12; k <= 12; k++) { g.beginPath(); g.moveTo(w / 2 + k * 18, hy); g.lineTo(w / 2 + k * 160, h); g.stroke(); }
   for (let k = 1; k < 12; k++) { const y = hy + (h - hy) * (k / 12) ** 1.8; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
   // hero
-  drawCharacter(g, w / 2 - 10, 470, 1.25, { hood: '#1e88e5', skin: '#f3c39b', beard: '#3d2b1f', mood: 'angry', glasses: true });
+  drawPerson(g, w / 2, 450, 1.55, who.face);
   // sunglasses shine
   // title
   g.textAlign = 'center';
@@ -200,13 +193,14 @@ export function moviePoster(name) {
   g.fillText('IN CINEMAS NOW', w / 2, 1000);
   g.font = '500 16px "Segoe UI", system-ui, sans-serif';
   g.fillStyle = 'rgba(255,255,255,.6)';
-  g.fillText('A MAK PUB PICTURES PRODUCTION · RATED M FOR MONEY · NO REFUNDS', w / 2, 1050);
+  g.fillText(`A ${NAMES.game} PICTURES PRODUCTION · RATED M FOR MAKA · NO REFUNDS`, w / 2, 1050);
   grain(g, w, h, 0.05);
   return c;
 }
 
 /** Boxing fight-night poster. */
-export function fightPoster(name) {
+function fight(who) {
+  const name = who.name.toUpperCase();
   const c = canvas();
   const g = c.getContext('2d');
   const w = c.width, h = c.height;
@@ -227,7 +221,7 @@ export function fightPoster(name) {
   rays.addColorStop(0, '#ffcf33'); rays.addColorStop(1, '#c4161c');
   g.fillStyle = rays;
   for (let k = 0; k < 24; k++) { g.beginPath(); g.moveTo(w / 2, 470); g.arc(w / 2, 470, 240, (k / 24) * Math.PI * 2, ((k + 0.5) / 24) * Math.PI * 2); g.fill(); }
-  drawCharacter(g, w / 2 + 10, 500, 1.15, { hood: '#2e7d32', skin: '#f0bf95', beard: '#1d1d1d', mood: 'angry' });
+  drawPerson(g, w / 2, 500, 1.3, who.face);
   g.restore();
   g.strokeStyle = '#1d1d1d'; g.lineWidth = 10; g.beginPath(); g.arc(w / 2, 470, 210, 0, Math.PI * 2); g.stroke();
   // gloves
@@ -255,20 +249,97 @@ export function fightPoster(name) {
   return c;
 }
 
-/** The game's own poster (south wall). */
-export function titlePoster(title) {
-  const c = canvas();
-  const g = c.getContext('2d');
-  const w = c.width, h = c.height;
-  g.fillStyle = '#b71c1c'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#fff'; g.fillRect(28, 28, w - 56, h - 56);
-  g.fillStyle = '#c62828'; g.fillRect(52, 52, w - 104, h - 104);
-  g.fillStyle = '#fff';
-  g.textAlign = 'center';
-  fitText(g, title, w / 2, h / 2 - 60, w - 140, 120, '900 {s}px "Fredoka", "Segoe UI", system-ui, sans-serif');
-  g.font = '600 40px "Fredoka", "Segoe UI", system-ui, sans-serif';
-  g.fillText('MITROVICA EDITION', w / 2, h / 2 + 10);
-  drawCharacter(g, w / 2, h / 2 + 260, 0.9, { hood: '#ffc940', mood: 'smug' });
-  grain(g, w, h, 0.04);
+/** A notice on ruled paper: the other kind of "wanted". */
+function wanted2(who) {
+  const c = canvas(), g = c.getContext('2d'), w = c.width, h = c.height;
+  g.fillStyle = '#eaf0e4'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = 'rgba(70,110,150,.28)'; g.lineWidth = 2; for (let y = 60; y < h; y += 40) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+  g.textAlign = 'center'; g.fillStyle = '#1f3a6e'; fitText(g, 'HAVE YOU SEEN', w / 2, 120, w - 90, 92, `700 {s}px ${DISPLAY}`); fitText(g, 'THIS PLAYER?', w / 2, 214, w - 90, 92, `700 {s}px ${DISPLAY}`);
+  g.save(); g.beginPath(); g.roundRect(134, 260, 500, 430, 26); g.clip(); g.fillStyle = '#f3c65b'; g.fillRect(134, 260, 500, 430); drawPerson(g, w / 2, 490, 1.42, who.face); g.restore();
+  g.fillStyle = '#b3202a'; fitText(g, who.name, w / 2, 786, w - 90, 96, `700 {s}px ${DISPLAY}`);
+  g.fillStyle = '#26303c'; g.font = `600 34px ${DISPLAY}`; g.fillText('left the Okey table with four jokers', w / 2, 846); g.fillText('and somebody else’s coffee', w / 2, 890);
+  g.font = `700 42px ${DISPLAY}`; g.fillText('Reward: one burek', w / 2, 964);
+  g.font = '600 24px Inter, "Segoe UI", sans-serif'; for (let k = 0; k < 8; k++) { g.save(); g.translate(48 + k * 96, h - 50); g.rotate(-Math.PI / 2); g.fillText('ask at bar', 0, 8); g.restore(); g.strokeStyle = 'rgba(38,48,60,.5)'; g.setLineDash([6, 6]); g.beginPath(); g.moveTo(k * 96, h - 104); g.lineTo(k * 96, h); g.stroke(); } g.setLineDash([]);
+  grain(g, w, h, 0.05);
   return c;
 }
+
+/** Disaster film on the high sea (or the Ibar). */
+function movie2(who) {
+  const c = canvas(), g = c.getContext('2d'), w = c.width, h = c.height;
+  const sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, '#0e2a3c'); sky.addColorStop(0.55, '#2f7f86'); sky.addColorStop(1, '#0a1d2b'); g.fillStyle = sky; g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#eafcff'; g.lineWidth = 7; g.beginPath(); g.moveTo(610, 0); g.lineTo(560, 130); g.lineTo(612, 140); g.lineTo(540, 300); g.stroke();
+  drawPerson(g, w / 2, 400, 1.75, who.face);
+  const wave = (y, c1, a, k) => { g.fillStyle = c1; g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += 8) g.lineTo(x, y + Math.sin(x / 70 + k) * a + Math.sin(x / 23 + k) * a * 0.3); g.lineTo(w, h); g.fill(); };
+  wave(650, '#1f6f78', 34, 0); wave(716, '#175762', 28, 2); wave(800, '#0c3340', 20, 4);
+  g.textAlign = 'center'; g.fillStyle = '#ffe9a8'; fitText(g, who.name.toUpperCase(), w / 2, 850, w - 70, 116, `700 {s}px ${DISPLAY}`, { stroke: 12, strokeStyle: '#0a1d2b' });
+  g.fillStyle = '#fff'; g.font = `700 46px ${DISPLAY}`; g.fillText('and the River of Doom', w / 2, 918);
+  g.font = `500 30px ${DISPLAY}`; g.fillStyle = '#9fe0e6'; g.fillText('He said the boat was fixed.', w / 2, 972); g.font = '500 18px Inter, "Segoe UI", sans-serif'; g.fillText(`${NAMES.game.toUpperCase()} PICTURES · IN ONE CINEMA, ONCE`, w / 2, 1036);
+  grain(g, w, h, 0.05);
+  return c;
+}
+
+/** Arm wrestling, the other kind of fight night. */
+function fight2(who) {
+  const c = canvas(), g = c.getContext('2d'), w = c.width, h = c.height;
+  g.fillStyle = '#f0b429'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#e29a14'; for (let k = 0; k < 20; k++) { g.beginPath(); g.moveTo(w / 2, 480); g.arc(w / 2, 480, 1100, (k / 20) * Math.PI * 2, ((k + 0.5) / 20) * Math.PI * 2); g.fill(); }
+  g.fillStyle = '#14120f'; g.fillRect(0, 0, w, 150); g.textAlign = 'center'; g.fillStyle = '#f0b429'; fitText(g, 'ARM WRESTLING', w / 2, 106, w - 60, 96, `700 {s}px ${DISPLAY}`);
+  drawPerson(g, w / 2, 420, 1.7, who.face);
+  // Two fists over the table
+  g.fillStyle = '#6b3f22'; g.fillRect(0, 690, w, 60); g.strokeStyle = '#d9a172'; g.lineCap = 'round'; g.lineWidth = 78; g.beginPath(); g.moveTo(170, 700); g.lineTo(350, 590); g.stroke(); g.strokeStyle = '#f0bf95'; g.beginPath(); g.moveTo(600, 700); g.lineTo(420, 590); g.stroke(); g.fillStyle = '#d9a172'; g.beginPath(); g.arc(372, 580, 54, 0, 7); g.fill(); g.fillStyle = '#f0bf95'; [0, 1, 2, 3].forEach((k) => { g.beginPath(); g.roundRect(352 + k * 21, 530, 18, 62, 9); g.fill(); });
+  g.fillStyle = '#14120f'; g.fillRect(0, 750, w, h - 750); g.fillStyle = '#fff'; fitText(g, who.name.toUpperCase(), w / 2, 862, w - 70, 112, `700 {s}px ${DISPLAY}`);
+  g.fillStyle = '#f0b429'; g.font = `600 36px ${DISPLAY}`; g.fillText('“Doors open. I don’t.”', w / 2, 926); g.fillStyle = '#fff'; g.font = `500 28px ${DISPLAY}`; g.fillText('SATURDAY · AFTER THE MARKET · BRING A DOCTOR', w / 2, 990);
+  grain(g, w, h, 0.05);
+  return c;
+}
+
+/** The club's own sign on paper. */
+function title() {
+  const c = canvas(), g = c.getContext('2d'), w = c.width, h = c.height;
+  const bg = g.createRadialGradient(w / 2, 380, 40, w / 2, 480, 760); bg.addColorStop(0, '#4a2440'); bg.addColorStop(1, '#160d1b'); g.fillStyle = bg; g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#f2b51f'; g.lineWidth = 6; g.beginPath(); g.roundRect(30, 30, w - 60, h - 60, 30); g.stroke();
+  const logo = document.createElement('canvas'); logo.width = 1024; logo.height = 400; paintLogo(logo.getContext('2d'), 1024, 400); g.drawImage(logo, 50, 190, 668, 261);
+  [[260, 690, 92, '5'], [508, 704, 84, '1'], [384, 620, 112, 'M']].forEach(([x, y, r, t]) => drawCoin(g, x, y, r, t));
+  g.textAlign = 'center'; g.fillStyle = '#ffe9a8'; g.font = `600 46px ${DISPLAY}`; g.fillText('Cards · dice · darts · pool', w / 2, 890); g.fillStyle = '#e9b9cf'; g.font = `500 34px ${DISPLAY}`; g.fillText('The pub where you play for Maka', w / 2, 946);
+  return c;
+}
+
+/** Card night. */
+function cards() {
+  const c = canvas(), g = c.getContext('2d'), w = c.width, h = c.height;
+  g.fillStyle = '#0f4a38'; g.fillRect(0, 0, w, h); g.strokeStyle = '#f2b51f'; g.lineWidth = 8; g.beginPath(); g.roundRect(30, 30, w - 60, h - 60, 30); g.stroke();
+  g.textAlign = 'center'; g.fillStyle = '#ffe9a8'; fitText(g, 'CARD NIGHT', w / 2, 190, w - 140, 130, `700 {s}px ${DISPLAY}`);
+  ['♠', '♥', '♦', '♣'].forEach((s, i) => { g.save(); g.translate(w / 2 + (i - 1.5) * 112, 520 + Math.abs(i - 1.5) * 26); g.rotate((i - 1.5) * 0.19); g.fillStyle = '#fffaf0'; g.beginPath(); g.roundRect(-88, -140, 176, 280, 18); g.fill(); g.fillStyle = i % 3 ? '#c4302b' : '#1d1a22'; g.font = '150px "Segoe UI Symbol", serif'; g.textBaseline = 'middle'; g.fillText(s, 0, 10); g.restore(); });
+  g.textBaseline = 'alphabetic'; g.fillStyle = '#fff'; g.font = `600 42px ${DISPLAY}`; g.fillText('Hold’em · Blackjack · Gënjeshtari', w / 2, 830); g.fillStyle = '#9fd3c1'; g.font = `500 34px ${DISPLAY}`; g.fillText('All in, or all out of coffee.', w / 2, 890); g.font = '500 20px Inter, "Segoe UI", sans-serif'; g.fillText('Simulated gambling for fun. Maka has no real-world value.', w / 2, 1010);
+  return c;
+}
+
+const PAINT = { wanted, movie, fight, wanted2, movie2, fight2, title, cards };
+
+// ---------------- hanging them ----------------
+const hung = new Map(); // kind → { tex }
+let guests = {};        // kind → a person from a Friends Pack
+const paint = (kind) => PAINT[kind](guests[kind] ? { ...CAST[kind], ...guests[kind] } : CAST[kind]);
+export const RATIO = POSTER_H / POSTER_W;
+
+/** The texture of a poster; every frame that shows this kind shares it. */
+export function posterTexture(kind) {
+  if (!hung.has(kind)) {
+    const tex = new THREE.CanvasTexture(capCanvas(paint(kind), phoneCap(512)));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    hung.set(kind, tex);
+  }
+  return hung.get(kind);
+}
+
+/** Put other people on the posters ({ wanted: { name }, movie: … }), or the usual ones with nothing. */
+export function setCast(people) {
+  const next = people || {};
+  if (JSON.stringify(next) === JSON.stringify(guests)) return;
+  guests = next;
+  hung.forEach((tex, kind) => { if (CAST[kind]) { tex.image = capCanvas(paint(kind), phoneCap(512)); tex.needsUpdate = true; } });
+}
+/** The name on a poster right now (the chalkboard and the TVs joke about them). */
+export const castName = (kind) => (guests[kind] || CAST[kind]).name;

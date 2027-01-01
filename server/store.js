@@ -23,10 +23,11 @@ const STAT_FIELDS = ['chips', 'handsPlayed', 'handsWon', 'biggestPot', 'totalWon
 const EXTRA_FIELDS = ['rebuyStep', 'lastRebuyAt', 'rebuyReadyAt', 'cigarettes', 'packs', 'darts21Best', 'darts21Points', 'darts21Marks'];
 const ALL_FIELDS = [...STAT_FIELDS, ...EXTRA_FIELDS];
 const SAVE_DELAY_MS = 250;
+const OLD = require('./old');
 
-function hashKey(secret) {
-  return crypto.createHash('sha256').update(`mitropoly-player:${secret}`).digest('hex');
-}
+const hashKey = (secret, salt = 'makpub-player:') => crypto.createHash('sha256').update(`${salt}${secret}`).digest('hex');
+/** Saved before the game got its name: the same key, hashed with the old one in front of it. */
+const oldKey = (rec, secret) => Boolean(OLD.keySalt) && rec.keyHash === hashKey(secret, OLD.keySalt);
 
 function blank(id, keyHash, name, chips) {
   return {
@@ -35,11 +36,24 @@ function blank(id, keyHash, name, chips) {
   };
 }
 
+/** Things that went by another name in what somebody has played and counted. */
+function renameOld(p) {
+  // The penalty at the liars' table was something else once; the same number counts for the cups.
+  if (p.stat && p.stat['li.pulls'] !== undefined) { p.stat['li.cups'] = Math.max(Number(p.stat['li.cups']) || 0, Number(p.stat['li.pulls']) || 0); delete p.stat['li.pulls']; }
+  const was = OLD.tycoonKey;
+  if (!was) return;
+  const swap = (list) => (Array.isArray(list) && list.includes(was) ? [...new Set(list.map((k) => (k === was ? 'tycoon' : k)))] : list);
+  if (p.played) p.played = swap(p.played);
+  ['day', 'week'].forEach((k) => { if (p[k] && p[k].kinds) p[k].kinds = swap(p[k].kinds); });
+  if (Array.isArray(p.recent)) p.recent.forEach((r) => { if (r && r.g === was) r.g = 'tycoon'; });
+}
+
 /** Records saved before a field existed get its default. */
 function upgrade(rec) {
   if (!rec) return rec;
   EXTRA_FIELDS.forEach((k) => { if (!Number.isFinite(Number(rec[k]))) rec[k] = 0; else rec[k] = Number(rec[k]); });
   if (!rec.progress || typeof rec.progress !== 'object') rec.progress = {};
+  renameOld(rec.progress);
   return rec;
 }
 
@@ -80,6 +94,10 @@ class FileBackend {
   }
 
   async get(id) { return upgrade(this.all.get(id) || null); }
+
+  async remove(id) { if (this.all.delete(id)) await this.save([]); }
+  /** Players whose saved rivals include this one. */
+  async whoMet(id) { return [...this.all.values()].filter((r) => r.progress && r.progress.riv && r.progress.riv[id]).map((r) => r.id); }
 
   /** Writes the whole file (tiny) via a temp file + rename, one write at a time. */
   async save(records) {
@@ -146,6 +164,9 @@ class PrismaBackend {
     }));
   }
 
+  async remove(id) { await this.db.pokerPlayer.deleteMany({ where: { id } }); }
+  async whoMet(id) { return (await this.db.$queryRawUnsafe('SELECT "id" FROM "PokerPlayer" WHERE jsonb_exists("progress"->\'riv\', $1)', id)).map((r) => r.id); }
+
   async close() { if (this.db) await this.db.$disconnect(); }
 }
 
@@ -165,6 +186,7 @@ class PlayerStore {
     this.timer = null;
     this.flushing = null;
     this.active = new Map();  // id -> lobby code where they're seated at a poker table
+    this.gone = new Set();    // being deleted right now
     this.backend = null;
   }
 
@@ -205,6 +227,7 @@ class PlayerStore {
       if (rec) this.cache.set(id, rec);
     }
     if (!rec) return null;
+    if (oldKey(rec, secret)) { rec.keyHash = hashKey(secret); this.markDirty(id); }
     if (rec.keyHash !== hashKey(secret)) {
       const err = new Error('That player ID is saved with a different key');
       err.code = 'KEY_MISMATCH';
@@ -244,7 +267,7 @@ class PlayerStore {
     if (!this.dirty.size || !this.backend) return;
     const ids = [...this.dirty];
     this.dirty.clear();
-    const records = ids.map((id) => this.cache.get(id)).filter(Boolean).map((r) => ({ ...r }));
+    const records = ids.filter((id) => !this.gone.has(id)).map((id) => this.cache.get(id)).filter(Boolean).map((r) => ({ ...r }));
     this.flushing = this.backend.save(records)
       .catch((err) => {
         console.error(`[store] save failed (${err.message.split('\n')[0]}); will retry`);
@@ -260,6 +283,29 @@ class PlayerStore {
     const rec = await this.load(id, secret);
     if (rec) return rec;
     return this.cache.get(id) || this.create(id, secret, name, chips);
+  }
+
+  /**
+   * Delete a player for good: their record, and their name in what was saved about other players'
+   * games against them. Whoever calls this has checked the key and taken them out of every lobby.
+   */
+  async forget(id) {
+    this.gone.add(id); // (a save that is under way must not bring them back)
+    await this.flush();
+    const met = new Set(await this.backend.whoMet(id));
+    this.cache.forEach((r) => { if (r.progress && r.progress.riv && r.progress.riv[id]) met.add(r.id); });
+    for (const other of met) {
+      const rec = this.cache.get(other) || await this.backend.get(other);
+      if (!rec || !rec.progress || !rec.progress.riv) continue;
+      delete rec.progress.riv[id];
+      if (this.cache.has(other)) this.markDirty(other); else await this.backend.save([rec]);
+    }
+    this.cache.delete(id);
+    this.dirty.delete(id);
+    this.active.delete(id);
+    await this.backend.remove(id);
+    await this.flush();
+    this.gone.delete(id);
   }
 
   // ---- one money table at a time, across lobbies (poker, or Okey played for Maka) ----

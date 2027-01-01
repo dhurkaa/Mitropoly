@@ -172,6 +172,13 @@ class Raid {
     this.room.broadcastRoom();
   }
 
+  /** Somebody deleted their account: no mugshot either. */
+  forget(id) {
+    if (!this.wall.some((m) => m.id === id)) return;
+    this.wall = this.wall.filter((m) => m.id !== id);
+    this.send({ t: 'wall', wall: this.wall });
+  }
+
   /** Where a player may be: in the cell, the walls are the limit. */
   hold(p, t) {
     if (!p.jail) return t;

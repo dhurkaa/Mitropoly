@@ -8,8 +8,18 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const NAMES = require('./game/names');
 
 const TYPES = { '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' };
+
+/** Pages and the manifest carry the game's names as %GAME%, %TYCOON%, %CITY%… (names.js). */
+const PAGES = new Set(['.html', '.webmanifest']);
+/** The sign as text: "Mak" + "Pub", the town under it, its first i dotted with a coin. */
+const LOGO = (() => {
+  const cut = Math.max(1, NAMES.game.search(/[A-Z](?=[^A-Z]*$)/)) || NAMES.game.length;
+  return `<span>${NAMES.game.slice(0, cut)}</span><span class="b">${NAMES.game.slice(cut)}</span><small aria-hidden="true">${NAMES.city.replace('i', '<i>ı</i>')}</small>`;
+})();
+const fill = (raw) => Buffer.from(raw.toString('utf8').replace(/%([A-Z]+)%/g, (all, k) => (k === 'LOGO' ? LOGO : NAMES[k.toLowerCase()]) || all));
 
 /** Serves text files from `dir` with Brotli or gzip (compressed once, kept in memory until the file changes). */
 function compressed(dir, maxAge) {
@@ -23,23 +33,26 @@ function compressed(dir, maxAge) {
     const type = TYPES[path.extname(rel)];
     const accept = String(req.headers['accept-encoding'] || '');
     const enc = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null;
-    if (!type || !enc) return next();
+    const page = PAGES.has(path.extname(rel));
+    if (!type || (!enc && !page)) return next();
     const file = path.resolve(root, `.${path.posix.normalize(rel)}`);
     if (!file.startsWith(root + path.sep)) return next();
     fs.stat(file, (err, st) => {
-      if (err || !st.isFile() || st.size < 1024) return next();
+      if (err || !st.isFile() || (st.size < 1024 && !page)) return next();
       const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
       res.set({ 'Content-Type': type, Vary: 'Accept-Encoding', ETag: etag, 'Cache-Control': type.startsWith('text/html') ? 'no-cache' : `public, max-age=${maxAge}` });
       if (req.fresh) return res.status(304).end();
       const id = `${file}|${enc}`;
       const hit = cache.get(id);
-      const send = (buf) => { res.set('Content-Encoding', enc); res.send(buf); };
+      const send = (buf) => { if (enc) res.set('Content-Encoding', enc); res.send(buf); };
       if (hit && hit.key === etag) return send(hit.buf);
-      return fs.readFile(file, (e, raw) => {
+      return fs.readFile(file, (e, text) => {
         if (e) return next();
+        const raw = page ? fill(text) : text;
         const done = (e2, buf) => { if (e2) return next(e2); cache.set(id, { key: etag, buf }); return send(buf); };
         if (enc === 'br') zlib.brotliCompress(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 7, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }, done);
-        else zlib.gzip(raw, { level: 8 }, done);
+        else if (enc) zlib.gzip(raw, { level: 8 }, done);
+        else done(null, raw);
       });
     });
   };
@@ -53,7 +66,7 @@ function walk(dir, base = '') {
  * GET /sw.js: the service worker with the current file list and a version made from the files
  * themselves. Any change to a file gives a new version, and phones pick it up on the next visit.
  */
-function serviceWorker({ root, shared, bundles = {} }) {
+function serviceWorker({ root, shared }) {
   const template = fs.readFileSync(path.join(__dirname, 'sw.template.js'), 'utf8');
   const three = path.join(root, 'node_modules/three');
   // The add-ons the game imports, and what those import in turn.
@@ -75,9 +88,7 @@ function serviceWorker({ root, shared, bundles = {} }) {
     vendor = vendor || [{ url: '/vendor/three/three.module.min.js', file: path.join(three, 'build/three.module.min.js') }, ...addons()];
     const files = [
       ...walk(path.join(root, 'public')).filter((f) => f.url !== '/index.html'),
-      ...Object.entries(shared).map(([name, rel]) => ({ url: `/shared/${name}`, file: path.join(__dirname, rel) })),
-      // A bundle is one address made of several files: a change in any of them counts.
-      ...Object.entries(bundles).flatMap(([name, b]) => Object.values(b.files).map((rel) => ({ url: `/shared/${name}`, file: path.join(__dirname, rel) }))),
+      ...shared,
       { url: '/', file: path.join(root, 'public/index.html') },
       ...vendor,
     ];

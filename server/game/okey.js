@@ -116,7 +116,7 @@ class OkeyTable {
     this.winner = null;
     this.game = { mode, bet, scores: {}, roundNo: 0, starter: seated[Math.floor(this.rng() * seated.length)] };
     seated.forEach((s) => { this.game.scores[this.seats[s].id] = START_POINTS; });
-    this.addLog(mode === 'maka' ? `New Okey Plus table: ${this.money(bet)} a round.` : 'New Okey game: everyone starts on 20 points.');
+    this.addLog(mode === 'maka' ? `New Okey 101 table: ${this.money(bet)} a round.` : 'New Okey game: everyone starts on 20 points.');
     this.startRound();
   }
 

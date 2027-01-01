@@ -1,3 +1,5 @@
+import NAMES from '/shared/names.js';
+import { houseHtml } from './boardArt.js';
 import * as sfx from './sfx.js';
 import { isMobile, haptic } from './device.js';
 import { openKeypad } from './keypad.js';
@@ -14,8 +16,12 @@ const $ = (sel, root = document) => root.querySelector(sel);
  * All DOM UI for the room and the game. Re-renders panels from state;
  * anything with text inputs (trade) is built once per open so typing isn't clobbered.
  */
+/** The buildings on a property as small pictures. */
+const buildings = (n) => (n === 5 ? houseHtml(true) : houseHtml(false).repeat(n || 0));
+
 export class Hud {
-  constructor({ board, me, act, emit, onEditCharacter, onLeave, onSitAny, onGift, onDarts, onHouseRules, onChangeBoard, onGoTo, clubState }) {
+  constructor({ board, me, act, emit, onEditCharacter, onLeave, onSitAny, onGift, onDarts, onHouseRules, onChangeBoard, onGoTo, onReport, clubState }) {
+    this.onReport = onReport || (() => {});
     this.onGoTo = onGoTo || (() => {});
     this.clubState = clubState || (() => null);
     this.board = board;
@@ -54,10 +60,10 @@ export class Hud {
       hint: $('#click-hint'),
       decisions: $('#decision-cards'),
       fanActions: $('#fan-actions'),
-      map: $('#mono-map'),
+      map: $('#own-map'),
     };
     // Ownership minimap: hovering a space shows its card; the header folds it away (remembered).
-    this.mapFolded = localStorage.getItem('mitropoly.mapFolded') === '1';
+    this.mapFolded = localStorage.getItem('makpub.mapFolded') === '1';
     this.el.map.addEventListener('mousemove', (e) => {
       const cell = e.target.closest('[data-i]');
       this.mapHover = true;
@@ -68,12 +74,12 @@ export class Hud {
     this.el.map.addEventListener('click', (e) => {
       if (e.target.closest('.mm-fold')) {
         this.mapFolded = !this.mapFolded;
-        localStorage.setItem('mitropoly.mapFolded', this.mapFolded ? '1' : '0');
+        localStorage.setItem('makpub.mapFolded', this.mapFolded ? '1' : '0');
         this.renderMap();
       }
     });
     this.onLine = null;    // (html, kind, src) => void: every feed line (the immersive HUD flashes some)
-    this.onCard3D = null;  // (event, name) => void: Chance / Community Chest drawn in 3D
+    this.onCard3D = null;  // (event, name) => void: the Fati and Kasa cards drawn in 3D
     this.onFan = null;     // (cards | null) => void: your property cards fanned out in 3D
     this.fanOpen = false;
     this.fanSel = -1;
@@ -95,6 +101,10 @@ export class Hud {
   money(n) { return `${n} ${this.board.currency}`; }
   space(i) { return this.board.spaces[i]; }
   label(i) { return this.space(i).name; }
+  /** The name of the corner where you are held ("STACIONI"). */
+  jailName() { return this.space(10).name.split('/')[0].trim(); }
+  /** What a mortgage pays ('value') or costs to take back ('redeem'); the same sums as the server. */
+  mortgage(i, what) { const x = this.space(i).price * this.board.mortgage[what]; return what === 'value' ? Math.floor(x / 100) : Math.ceil(x / 100); }
   groupColor(i) { const s = this.space(i); return s.group ? this.board.groups[s.group].color : '#555'; }
   gp(id) { return this.game && this.game.players.find((p) => p.id === id); }
   nameOf(id) {
@@ -153,7 +163,7 @@ export class Hud {
 
   // ---------------- lobby / room panel ----------------
   myRoomPlayer() { return this.room && this.room.players.find((p) => p.id === this.me); }
-  atMonopoly() { const p = this.myRoomPlayer(); return Boolean(p && p.table === 'monopoly'); }
+  atTycoon() { const p = this.myRoomPlayer(); return Boolean(p && p.table === 'tycoon'); }
 
   setRoom(room) {
     this.room = room;
@@ -167,16 +177,16 @@ export class Hud {
     $('#btn-stand').classList.toggle('hidden', !seated);
     if (!this.lobbyPinned) this.el.lobby.classList.toggle('hidden', seated);
 
-    const LOC = { monopoly: 'm', poker: 'p', okey: 'o' };
+    const LOC = { tycoon: 'm', poker: 'p', okey: 'o' };
     const where = (p) => `<span class="loc ${LOC[p.table] || (p.table ? 'c' : '')}">${whereText(p.table)}</span>`;
     const go = (t) => `<button class="btn small ghost" data-go="${t}">Go there</button>`;
     const atO = room.players.filter((p) => p.table === 'okey').length;
     const darts = this.dartsState && this.dartsState.game;
-    const atM = room.players.filter((p) => p.table === 'monopoly' && p.connected).length;
+    const atM = room.players.filter((p) => p.table === 'tycoon' && p.connected).length;
     const atP = room.players.filter((p) => p.table === 'poker').length;
     const S = room.settings;
     this.el.lobby.innerHTML = `
-      <div class="lp-head"><div><h3>${esc(S.lobbyName)}</h3><div class="muted small">Code <b class="code">${room.code}</b> · ${room.players.length} in the room</div></div>
+      <div class="lp-head"><div><h3>${esc(S.lobbyName)}</h3><div class="muted small">${S.public ? '🌍 Public' : '🔒 Private'} · Code <b class="code">${room.code}</b> · ${room.players.length} in the room</div></div>
         ${seated ? '<button class="x" id="lp-close" title="Hide">✕</button>' : ''}</div>
       <ul class="lobby-list">
         ${room.players.map((p) => `
@@ -188,16 +198,17 @@ export class Hud {
             ${p.smoke ? '<span title="Smoking">🚬</span>' : ''}
             ${where(p)}
             ${p.id !== this.me && p.connected ? `<button class="x gift" data-gift="${p.id}" title="Offer ${esc(p.name)} a cigarette or a pack">🤝</button>` : ''}
+            ${p.id !== this.me ? `<button class="x gift" data-report="${p.id}" title="Report ${esc(p.name)}" aria-label="Report ${esc(p.name)}">🚩</button>` : ''}
             ${isHost && p.id !== this.me ? `<button class="x" data-kick="${p.id}" title="Remove from lobby">✕</button>` : ''}
           </li>`).join('')}
       </ul>
       <div class="tables">
         <div class="tcard m">
-          <div class="tt">🎲 Monopoly <span class="muted small">${atM}/8 seated</span></div>
-          <div class="muted small">${room.monopolyStarted ? 'Game in progress' : `Start money ${this.money(S.startingCash)} · GO +${S.goSalary || this.board.goSalary || 200}`} · board: ${esc(this.board.name || this.board.title)} <button class="linkish" data-board-pick>change</button></div>
-          ${me && me.table === 'monopoly'
-            ? (room.monopolyStarted ? '' : `<button class="btn small primary" id="lp-start" ${atM < 2 ? 'disabled' : ''}>▶ Start Monopoly${atM < 2 ? ' (need 2)' : ` (${atM})`}</button>`)
-            : (room.monopolyStarted ? '' : `<div class="tc-btns"><button class="btn small" data-sit="monopoly">Take a seat</button>${go('monopoly')}</div>`)}
+          <div class="tt">🎲 ${NAMES.tycoon} <span class="muted small">${atM}/8 seated</span></div>
+          <div class="muted small">${room.tycoonStarted ? 'Game in progress' : `Start money ${this.money(S.startingCash)} · ${esc(this.space(0).name)} +${S.goSalary || this.board.goSalary}`} · board: ${esc(this.board.name || this.board.title)} <button class="linkish" data-board-pick>change</button></div>
+          ${me && me.table === 'tycoon'
+            ? (room.tycoonStarted ? '' : `<button class="btn small primary" id="lp-start" ${atM < 2 ? 'disabled' : ''}>▶ Start ${NAMES.tycoon}${atM < 2 ? ' (need 2)' : ` (${atM})`}</button>`)
+            : (room.tycoonStarted ? '' : `<div class="tc-btns"><button class="btn small" data-sit="tycoon">Take a seat</button>${go('tycoon')}</div>`)}
         </div>
         <div class="tcard p">
           <div class="tt">♠ Texas Hold'em <span class="muted small">${atP}/8 seated</span></div>
@@ -230,10 +241,11 @@ export class Hud {
     const close = $('#lp-close', this.el.lobby);
     if (close) close.onclick = () => { this.lobbyPinned = false; this.el.lobby.classList.add('hidden'); };
     const start = $('#lp-start', this.el.lobby);
-    if (start) start.onclick = () => this.emit('startMonopoly', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
+    if (start) start.onclick = () => this.emit('startTycoon', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
     this.el.lobby.querySelectorAll('[data-sit]').forEach((b) => { b.onclick = () => this.onSitAny(b.dataset.sit); });
     this.el.lobby.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => this.onGoTo(b.dataset.go); });
     this.el.lobby.querySelectorAll('[data-gift]').forEach((b) => { b.onclick = () => this.onGift(b.dataset.gift); });
+    this.el.lobby.querySelectorAll('[data-report]').forEach((b) => { b.onclick = () => this.onReport(b.dataset.report); });
     this.el.lobby.querySelectorAll('[data-darts]').forEach((b) => { b.onclick = () => this.onDarts(); });
     const rules = $('#btn-rules', this.el.lobby);
     if (rules) rules.onclick = () => this.onHouseRules();
@@ -241,7 +253,7 @@ export class Hud {
     this.el.lobby.querySelectorAll('[data-kick]').forEach((b) => {
       b.onclick = () => this.confirm(`Remove ${esc(this.nameOf(b.dataset.kick))}?`, 'They will be removed from the lobby.', () => this.emit('kick', { id: b.dataset.kick }, (res) => !res.ok && this.toast(esc(res.error), 'err')));
     });
-    this.refreshMonopolyVisibility();
+    this.refreshTycoonVisibility();
   }
 
   /** What one of the newer tables is doing, in the lobby panel. */
@@ -253,9 +265,9 @@ export class Hud {
 
   okeyLine() {
     const o = this.okeyState;
-    if (!o || !o.game || o.phase === 'idle') return 'Classic or Okey Plus (for Maka) · 2–4 players';
+    if (!o || !o.game || o.phase === 'idle') return 'Classic or Okey 101 (for Maka) · 2–4 players';
     if (o.phase === 'over') return 'Game over · start a new one';
-    return o.game.mode === 'maka' ? `Okey Plus · ${o.game.bet} Maka a round` : `Classic · round ${o.game.roundNo}`;
+    return o.game.mode === 'maka' ? `Okey 101 · ${o.game.bet} Maka a round` : `Classic · round ${o.game.roundNo}`;
   }
 
   /** The lobby panel lists the Okey table and the darts board too. */
@@ -271,8 +283,8 @@ export class Hud {
     this.lobbyPinned = !hidden;
   }
 
-  refreshMonopolyVisibility() {
-    const show = this.atMonopoly();
+  refreshTycoonVisibility() {
+    const show = this.atTycoon();
     this.el.players.classList.toggle('hidden', !show || !this.game);
     this.el.actions.classList.toggle('hidden', !show);
     this.el.auction.classList.toggle('hidden', !show || !this.game || !this.game.auction);
@@ -285,24 +297,24 @@ export class Hud {
 
   setSpeaking(set) {
     this.speaking = set;
-    if (this.game && this.atMonopoly()) this.renderPlayers();
+    if (this.game && this.atTycoon()) this.renderPlayers();
   }
 
   // ---------------- game ----------------
   setGame(game, fresh, initial) {
-    if (!game) { this.resetGame(); this.refreshMonopolyVisibility(); return; }
+    if (!game) { this.resetGame(); this.refreshTycoonVisibility(); return; }
     this.game = game;
     this.gameReceived = performance.now();
     if (game.auction) this.auctionReceived = performance.now();
-    game.log.filter((l) => l.seq > this.lastLogSeq).forEach((l) => this.addFeed(`🎲 ${esc(l.text)}`, 'log', 'monopoly'));
+    game.log.filter((l) => l.seq > this.lastLogSeq).forEach((l) => this.addFeed(`🎲 ${esc(l.text)}`, 'log', 'tycoon'));
     if (game.log.length) this.lastLogSeq = Math.max(this.lastLogSeq, game.log[game.log.length - 1].seq);
-    const here = this.atMonopoly();
+    const here = this.atTycoon();
     if (!initial && here) {
       // Card popups wait until the dice have landed and the token has moved.
       const delay = Math.max(0, (this.animEndsAt || 0) - performance.now());
       fresh.forEach((ev) => (ev.t === 'card' ? setTimeout(() => this.onEvent(ev), Math.min(delay, 4500)) : this.onEvent(ev)));
     }
-    this.refreshMonopolyVisibility();
+    this.refreshTycoonVisibility();
     if (!here) return;
     this.renderPlayers();
     this.renderMap();
@@ -326,7 +338,7 @@ export class Hud {
         if (mine) { sfx.play('turn'); haptic('turn'); this.toast('🎲 Your turn!', 'good'); }
         break;
       case 'pay': if (ev.from === this.me || ev.to === this.me) sfx.play(ev.to === this.me ? 'coin' : 'pay'); break;
-      case 'jail': if (mine) this.toast('⛓️ You went to Jail!', 'err'); break;
+      case 'jail': if (mine) this.toast(`⛓️ You were taken to ${esc(this.jailName())}!`, 'err'); break;
       case 'trade': if (ev.to === this.me) { sfx.play('turn'); this.toast(`🤝 ${esc(this.nameOf(ev.from))} sent you a trade offer`); } break;
       case 'win': sfx.play('win'); break;
       case 'rentAsk':
@@ -341,10 +353,9 @@ export class Hud {
 
   showCard(ev) {
     if (isImmersive() && this.onCard3D) { this.onCard3D(ev, this.nameOf(ev.pid)); return; }
-    const chance = ev.deck === 'chance';
     const el = this.el.card;
-    el.className = `card-pop ${chance ? 'chance' : 'chest'}`;
-    el.innerHTML = `<div class="card-title">${chance ? '❓ CHANCE' : '💰 COMMUNITY CHEST'}</div>
+    el.className = `card-pop ${ev.deck === 'fati' ? 'fati' : 'kasa'}`;
+    el.innerHTML = `<div class="card-title">${ev.deck === 'fati' ? '🍀' : '🫙'} ${esc((this.board.decks || {})[ev.deck] || '')}</div>
       <div class="card-who">${this.dot(ev.pid)}${esc(this.nameOf(ev.pid))} drew:</div>
       <div class="card-text">${esc(ev.text)}</div>`;
     clearTimeout(this.cardTimer);
@@ -372,14 +383,14 @@ export class Hud {
             ${rp && !rp.connected ? '<span class="muted" title="Disconnected">📴</span>' : ''}
             ${from.length ? `<span class="badge-free" title="Free rent from ${esc(from.join(', '))}">🤝</span>` : ''}
           </div>
-          <div class="pmeta">${p.bankrupt ? 'Bankrupt' : `🏠 ${props}${p.inJail ? ' · ⛓️ Jail' : ''}${p.goojf.length ? ` · 🃏${p.goojf.length}` : ''}`}</div>
+          <div class="pmeta">${p.bankrupt ? 'Bankrupt' : `🏠 ${props}${p.inJail ? ` · ⛓️ ${esc(this.jailName())}` : ''}${p.passes.length ? ` · 🃏${p.passes.length}` : ''}`}</div>
         </div>
         <div class="cash">${p.bankrupt ? '—' : this.money(p.cash)}</div>
         ${canToggle ? `<button class="free-rent ${on ? 'on' : ''}" data-free="${p.id}" title="${on ? `${esc(p.name)} stays on your properties for free. Click to charge rent again.` : `Free rent for ${esc(p.name)}: never charge them (no prompt)`}">🤝</button>` : ''}
         ${turn ? '<span class="turn-tag">🎲</span>' : ''}
       </div>`;
     }).join('')}
-    <div class="bank muted small">Bank: ${g.housesLeft} houses · ${g.hotelsLeft} hotels</div>
+    <div class="bank muted small">Bank: ${g.housesLeft} houses · ${g.villasLeft} villas</div>
     ${this.room && this.room.hostId === this.me && g.phase !== 'over' ? '<button class="btn tiny ghost" id="btn-host-tools">Host tools</button>' : ''}`;
     this.el.players.querySelectorAll('[data-assets]').forEach((row) => {
       row.onclick = () => this.openAssets(row.dataset.assets);
@@ -406,9 +417,9 @@ export class Hud {
     const TRADE = ['trade', M ? '🤝' : '🤝 Trade', M ? 'icon' : ''];
     if (!g) {
       this.actionsHtml = null;
-      const atM = this.room ? this.room.players.filter((p) => p.table === 'monopoly' && p.connected).length : 0;
-      bar.innerHTML = `<div class="status">🎲 ${isImmersive() ? '' : "You're at the Monopoly table. "}${atM < 2 ? 'Waiting for at least one more player to sit down…' : `${atM} players seated.`}</div>
-        <div class="btns"><button class="btn primary" data-a="startMonopoly" ${atM < 2 ? 'disabled' : ''}>▶ Start Monopoly</button><button class="btn ghost" data-a="board" title="Change board">🎨 ${esc(this.board.name || 'Board')}</button><button class="btn ghost" data-a="stand">🚶 Stand up <kbd>Q</kbd></button></div>`;
+      const atM = this.room ? this.room.players.filter((p) => p.table === 'tycoon' && p.connected).length : 0;
+      bar.innerHTML = `<div class="status">🎲 ${isImmersive() ? '' : `You're at the ${NAMES.tycoon} table. `}${atM < 2 ? 'Waiting for at least one more player to sit down…' : `${atM} players seated.`}</div>
+        <div class="btns"><button class="btn primary" data-a="startTycoon" ${atM < 2 ? 'disabled' : ''}>▶ Start ${NAMES.tycoon}</button><button class="btn ghost" data-a="board" title="Change board">🎨 ${esc(this.board.name || 'Board')}</button><button class="btn ghost" data-a="stand">🚶 Stand up <kbd>Q</kbd></button></div>`;
       bar.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => this.handle(b.dataset.a); });
       bar.classList.remove('idle');
       this.renderDecisions();
@@ -453,10 +464,10 @@ export class Hud {
     } else if (myTurn) {
       if (g.phase === 'roll') {
         if (meP.inJail) {
-          status = `You're in Jail (attempt ${meP.jailTurns + 1}/3).`;
+          status = `You're held at ${this.jailName()} (attempt ${meP.jailTurns + 1}/3).`;
           buttons.push(['roll', '🎲 Roll for doubles', 'primary']);
           buttons.push(['payJail', `Pay ${this.money(this.board.jailFine)}`, '', meP.cash < this.board.jailFine]);
-          if (meP.goojf.length) buttons.push(['useCard', '🃏 Use Get Out of Jail card']);
+          if (meP.passes.length) buttons.push(['useCard', '🃏 Use your way-out card']);
         } else {
           status = g.extraRoll ? 'Doubles! Roll again.' : 'Your turn — roll the dice.';
           buttons.push(['roll', M ? '🎲 Roll' : '🎲 Roll dice', 'primary']);
@@ -499,7 +510,7 @@ export class Hud {
     const el = this.el.decisions;
     const g = this.game;
     const r = g && g.rent;
-    const want = Boolean(isImmersive() && this.atMonopoly() && g && g.phase === 'rent' && r && r.owner === this.me);
+    const want = Boolean(isImmersive() && this.atTycoon() && g && g.phase === 'rent' && r && r.owner === this.me);
     const key = want ? `${r.space}:${r.payer}:${r.amount}` : null;
     if (key === this.decisionKey) return;
     this.decisionKey = key;
@@ -520,8 +531,8 @@ export class Hud {
       case 'collectRent': return this.act('rent', { collect: true });
       case 'waiveRent': return this.act('rent', { collect: false });
       case 'trade': return this.openTrade();
-      case 'restart': return this.emit('resetMonopoly', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
-      case 'startMonopoly': return this.emit('startMonopoly', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
+      case 'restart': return this.emit('resetTycoon', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
+      case 'startTycoon': return this.emit('startTycoon', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
       case 'board': return this.onChangeBoard();
       case 'stand': return this.emit('stand', null, (res) => !res.ok && this.toast(esc(res.error), 'err'));
       case 'bankrupt':
@@ -558,7 +569,7 @@ export class Hud {
 
   refreshFan() {
     const g = this.game;
-    if (!g || !this.atMonopoly() || !this.gp(this.me)) { this.toggleFan(false); return; }
+    if (!g || !this.atTycoon() || !this.gp(this.me)) { this.toggleFan(false); return; }
     const owned = g.props.map((x, i) => (x && x.owner === this.me ? i : -1)).filter((i) => i >= 0);
     if (!owned.length) { this.toggleFan(false); return; }
     const order = Object.keys(this.board.groups);
@@ -569,9 +580,9 @@ export class Hud {
       const rent = this.rentNow(i);
       const info = this.board.groups[s.group] || {};
       const lines = s.type === 'street'
-        ? [`House ${this.money(info.houseCost)}`, `Mortgage ${this.money(Math.floor(s.price / 2))}`]
-        : [s.type === 'station' ? 'Station' : 'Utility', `Mortgage ${this.money(Math.floor(s.price / 2))}`];
-      return { space: i, name: s.name, color: this.groupColor(i), kind: s.type === 'street' ? 'TITLE DEED' : s.type.toUpperCase(), rent: typeof rent === 'number' ? this.money(rent) : rent, houses: p.houses, mortgaged: p.mortgaged, lines };
+        ? [`House ${this.money(info.houseCost)}`, `Mortgage ${this.money(this.mortgage(i, 'value'))}`]
+        : [s.type === 'station' ? 'Station' : 'Utility', `Mortgage ${this.money(this.mortgage(i, 'value'))}`];
+      return { space: i, name: s.name, color: this.groupColor(i), group: s.group, kind: s.type === 'street' ? info.label : s.type === 'station' ? 'Station' : 'Utility', rent: typeof rent === 'number' ? this.money(rent) : rent, houses: p.houses, mortgaged: p.mortgaged, lines };
     });
     if (this.onFan) this.onFan(cards);
     this.renderFanActions();
@@ -604,11 +615,11 @@ export class Hud {
     const canBuild = s.type === 'street' && full && !p.mortgaged && p.houses < 5;
     el.innerHTML = `<div class="fa-name"><span class="chip-color" style="background:${this.groupColor(i)}"></span><b>${esc(s.name)}</b> <span class="muted small">cash ${this.money(meP.cash)}</span></div>
       <div class="fa-btns">
-        ${s.type === 'street' ? `<button class="btn tiny" data-m="build" ${canBuild ? '' : 'disabled'} title="${full ? '' : 'You need the whole colour set'}">+${p.houses === 4 ? 'Hotel' : 'House'} (−${this.money(info.houseCost)})</button>
+        ${s.type === 'street' ? `<button class="btn tiny" data-m="build" ${canBuild ? '' : 'disabled'} title="${full ? '' : 'You need the whole colour set'}">+${p.houses === 4 ? 'Villa' : 'House'} (−${this.money(info.houseCost)})</button>
         <button class="btn tiny ghost" data-m="sell" ${p.houses ? '' : 'disabled'}>Sell (+${this.money(Math.floor(info.houseCost / 2))})</button>` : ''}
         ${p.mortgaged
-          ? `<button class="btn tiny" data-m="unmortgage">Unmortgage (−${this.money(Math.ceil(s.price * 0.55))})</button>`
-          : `<button class="btn tiny ghost" data-m="mortgage" ${p.houses ? 'disabled' : ''}>Mortgage (+${this.money(Math.floor(s.price / 2))})</button>`}
+          ? `<button class="btn tiny" data-m="unmortgage">Unmortgage (−${this.money(this.mortgage(i, 'redeem'))})</button>`
+          : `<button class="btn tiny ghost" data-m="mortgage" ${p.houses ? 'disabled' : ''}>Mortgage (+${this.money(this.mortgage(i, 'value'))})</button>`}
       </div>`;
     el.querySelectorAll('[data-m]').forEach((b) => { b.onclick = () => this.act(b.dataset.m, { space: i }); });
     fade(el, true);
@@ -736,7 +747,7 @@ export class Hud {
         <div class="t-col">
           <h4>${key === 'offer' ? 'You give' : `${esc(p.name)} gives`}</h4>
           <label class="field"><span>Cash (has ${this.money(p.cash)})</span><input type="number" min="0" max="${p.cash}" value="0" data-cash="${key}"></label>
-          ${p.goojf.length ? `<label class="field"><span>Jail cards (has ${p.goojf.length})</span><input type="number" min="0" max="${p.goojf.length}" value="0" data-cards="${key}"></label>` : ''}
+          ${p.passes.length ? `<label class="field"><span>Way-out cards (has ${p.passes.length})</span><input type="number" min="0" max="${p.passes.length}" value="0" data-cards="${key}"></label>` : ''}
           <div class="t-props">${owned.length ? owned.map((i) => `
             <label class="t-prop ${this.tradable(i) ? '' : 'dis'}" title="${this.tradable(i) ? '' : 'Sell buildings in this set first'}">
               <input type="checkbox" data-prop="${key}" value="${i}" ${this.tradable(i) ? '' : 'disabled'}>
@@ -750,7 +761,7 @@ export class Hud {
         <select id="t-target">${others.map((p) => `<option value="${p.id}" ${p.id === target.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
       </label>
       <div class="t-grid">${side(meP, 'offer')}${side(target, 'request')}</div>
-      <p class="muted small">Receiving a mortgaged property costs 10% interest. Properties in a set with buildings can't be traded.</p>
+      <p class="muted small">Receiving a mortgaged property costs ${this.board.mortgage.transfer}% of its price. Properties in a set with buildings can't be traded.</p>
       <div class="modal-btns"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="t-send">Send offer</button></div>`);
     const box = this.el.modalBox;
     if (isMobile()) {
@@ -763,7 +774,7 @@ export class Hud {
         input.onclick = () => {
           input.blur();
           openKeypad({
-            title: cash ? 'Cash in the trade' : 'Jail cards', value: input.value, step: cash ? 10 : 1,
+            title: cash ? 'Cash in the trade' : 'Way-out cards', value: input.value, step: cash ? 10 : 1,
             chips: cash ? [['0', 0], ['50', Math.min(50, max)], ['100', Math.min(100, max)], ['500', Math.min(500, max)]] : [['0', 0], ['All', max]],
             check: (t) => ((Number(t) || 0) > max ? { ok: false, error: `At most ${cash ? this.money(max) : max}`, label: 'OK' } : { ok: true, label: 'OK' }),
             onOk: (v) => { input.value = v; },
@@ -818,17 +829,17 @@ export class Hud {
         ${list.map((i) => {
           const s = this.space(i);
           const p = g.props[i];
-          const houses = p.houses === 5 ? '🏨' : '🏠'.repeat(p.houses);
+          const houses = buildings(p.houses);
           const canBuild = s.type === 'street' && full && !p.mortgaged && p.houses < 5;
           return `<div class="m-row ${p.mortgaged ? 'mort' : ''}" style="--c:${info.color}">
             <div class="m-name">${esc(s.name)} <span class="houses">${houses}</span>${p.mortgaged ? ' <span class="tag">MORTGAGED</span>' : ''}</div>
             <div class="m-rent muted small">Rent: ${typeof this.rentNow(i) === 'number' ? this.money(this.rentNow(i)) : this.rentNow(i)}</div>
             <div class="m-btns">
-              ${s.type === 'street' ? `<button class="btn tiny" data-m="build" data-i="${i}" ${canBuild ? '' : 'disabled'}>+${p.houses === 4 ? 'Hotel' : 'House'}</button>
+              ${s.type === 'street' ? `<button class="btn tiny" data-m="build" data-i="${i}" ${canBuild ? '' : 'disabled'}>+${p.houses === 4 ? 'Villa' : 'House'}</button>
               <button class="btn tiny ghost" data-m="sell" data-i="${i}" ${p.houses ? '' : 'disabled'}>Sell (+${this.money(Math.floor(info.houseCost / 2))})</button>` : ''}
               ${p.mortgaged
-                ? `<button class="btn tiny" data-m="unmortgage" data-i="${i}">Unmortgage (−${this.money(Math.ceil(s.price * 0.55))})</button>`
-                : `<button class="btn tiny ghost" data-m="mortgage" data-i="${i}" ${p.houses ? 'disabled' : ''}>Mortgage (+${this.money(Math.floor(s.price / 2))})</button>`}
+                ? `<button class="btn tiny" data-m="unmortgage" data-i="${i}">Unmortgage (−${this.money(this.mortgage(i, 'redeem'))})</button>`
+                : `<button class="btn tiny ghost" data-m="mortgage" data-i="${i}" ${p.houses ? 'disabled' : ''}>Mortgage (+${this.money(this.mortgage(i, 'value'))})</button>`}
             </div>
           </div>`;
         }).join('')}
@@ -839,7 +850,7 @@ export class Hud {
     this.el.modalBox.innerHTML = `
       <h2>🏠 Your properties <span class="muted small">Cash ${this.money(meP ? meP.cash : 0)}</span></h2>
       <div class="m-list">${body}</div>
-      <p class="muted small">Build evenly across a full colour set. Mortgage = half the price; unmortgage costs +10%.</p>
+      <p class="muted small">Build evenly across a full colour set. A mortgage pays ${this.board.mortgage.value}% of the price; taking it back costs ${this.board.mortgage.redeem}%.</p>
       <div class="modal-btns"><button class="btn" data-close>Close</button></div>`;
     $('.m-list', this.el.modalBox).scrollLeft = at; // stay on the card you were looking at
     this.el.modalBox.querySelectorAll('[data-m]').forEach((b) => { b.onclick = () => this.act(b.dataset.m, { space: Number(b.dataset.i) }); });
@@ -858,10 +869,10 @@ export class Hud {
     if (!p) return;
     const owned = g.props.map((x, i) => (x && x.owner === id ? i : -1)).filter((i) => i >= 0);
     this.el.modalBox.innerHTML = `
-      <h2>${this.dot(id)}${esc(p.name)} <span class="muted small">${this.money(p.cash)}${p.goojf.length ? ` · 🃏×${p.goojf.length}` : ''}</span></h2>
+      <h2>${this.dot(id)}${esc(p.name)} <span class="muted small">${this.money(p.cash)}${p.passes.length ? ` · 🃏×${p.passes.length}` : ''}</span></h2>
       <div class="assets">${owned.length ? owned.map((i) => `<div class="asset ${g.props[i].mortgaged ? 'mort' : ''}">
         <span class="chip-color" style="background:${this.groupColor(i)}"></span>${esc(this.label(i))}
-        <span class="houses">${g.props[i].houses === 5 ? '🏨' : '🏠'.repeat(g.props[i].houses)}</span>
+        <span class="houses">${buildings(g.props[i].houses)}</span>
         ${g.props[i].mortgaged ? '<span class="tag">M</span>' : ''}</div>`).join('') : '<p class="muted">No properties.</p>'}</div>
       <div class="modal-btns">
         ${id !== this.me && !p.bankrupt && !this.gp(this.me)?.bankrupt && g.phase !== 'over' ? '<button class="btn" id="a-trade">🤝 Trade with them</button>' : ''}
@@ -886,7 +897,7 @@ export class Hud {
   }
 
   // ---------------- ownership minimap ----------------
-  /** Where space i sits on an 11×11 board grid (GO bottom-right, as on the printed board). */
+  /** Where space i sits on an 11×11 board grid (payday bottom-right, as on the table). */
   static mapCell(i) {
     if (i <= 10) return [10, 10 - i];
     if (i <= 20) return [20 - i, 0];
@@ -895,14 +906,14 @@ export class Hud {
   }
 
   /**
-   * The top-right minimap at the Monopoly table: every space, owned ones filled with the owner's
+   * The top-right minimap at the Mitro Tycoon table: every space, owned ones filled with the owner's
    * colour, yours outlined in gold with a star, houses as dots, mortgaged ones faded, tokens on top,
    * and how many properties each player holds. The 3D board looks the same from far away for every
    * owner; this is the at-a-glance answer to "which ones are mine?".
    */
   renderMap() {
     const el = this.el.map, g = this.game;
-    if (!g || !this.atMonopoly()) return;
+    if (!g || !this.atTycoon()) return;
     const mine = (i) => g.props[i] && g.props[i].owner === this.me;
     const alive = g.players.filter((p) => !p.bankrupt);
     const owned = (id) => g.props.reduce((n, p) => n + (p && p.owner === id ? 1 : 0), 0);
@@ -917,9 +928,9 @@ export class Hud {
       const owner = p && p.owner ? this.gp(p.owner) : null;
       const cls = ['mm-c', `s-${side}`, i % 10 === 0 ? 'corner' : '', s.price ? 'buy' : '', owner ? 'owned' : '', mine(i) ? 'mine' : '', p && p.mortgaged ? 'mort' : ''].filter(Boolean).join(' ');
       const band = s.group && this.board.groups[s.group] && s.type === 'street' ? `<i class="mm-band" style="background:${this.board.groups[s.group].color}"></i>` : '';
-      const houses = p && p.houses ? `<i class="mm-h">${p.houses === 5 ? 'H' : '•'.repeat(p.houses)}</i>` : '';
+      const houses = p && p.houses ? `<i class="mm-h">${p.houses === 5 ? 'V' : '•'.repeat(p.houses)}</i>` : '';
       const tokens = alive.filter((x) => x.pos === i).map((x) => `<i class="mm-tok${x.id === this.me ? ' me' : ''}" style="background:${x.color}"></i>`).join('');
-      const icon = { go: 'GO', jail: '⛓', parking: 'P', gotojail: '➜', chance: '?', chest: '▣', tax: '$', station: '🚉', utility: '⚡' }[s.type] || '';
+      const icon = { payday: 'M', jail: '⛓', cafe: '☕', police: '🚓', fati: '🍀', kasa: '🫙', tax: '%', station: '🚉', utility: '⚡' }[s.type] || '';
       cells += `<div class="${cls}" data-i="${i}" style="grid-row:${r + 1};grid-column:${c + 1};${owner ? `--o:${owner.color}` : ''}" aria-label="${esc(s.name)}${owner ? `, ${esc(owner.name)}` : ''}">${band}${icon && s.type !== 'street' ? `<b class="mm-i">${icon}</b>` : ''}${mine(i) ? '<b class="mm-star">★</b>' : ''}${houses}${tokens ? `<span class="mm-toks">${tokens}</span>` : ''}</div>`;
     }
     const legend = alive.map((x) => `<div class="mm-p${x.id === this.me ? ' me' : ''}"><i class="dot" style="background:${x.color}"></i>${esc(x.id === this.me ? 'You' : x.name)}<b>${owned(x.id)}</b></div>`).join('');
@@ -939,26 +950,26 @@ export class Hud {
         <tr><td>Rent</td><td>${C(s.rent[0])}</td></tr>
         <tr><td>With colour set</td><td>${C(s.rent[0] * 2)}</td></tr>
         ${[1, 2, 3, 4].map((h) => `<tr><td>With ${h} house${h > 1 ? 's' : ''}</td><td>${C(s.rent[h])}</td></tr>`).join('')}
-        <tr><td>With hotel</td><td>${C(s.rent[5])}</td></tr>
-      </table><div class="pc-foot">Houses ${C(hc)} each · Hotel ${C(hc)} + 4 houses<br>Mortgage ${C(Math.floor(s.price / 2))}</div>`;
+        <tr><td>With a villa</td><td>${C(s.rent[5])}</td></tr>
+      </table><div class="pc-foot">Houses ${C(hc)} each · Villa ${C(hc)} + 4 houses<br>Mortgage ${C(this.mortgage(i, 'value'))}</div>`;
     } else if (s.type === 'station') {
-      body = `<table>${[1, 2, 3, 4].map((n) => `<tr><td>${n} station${n > 1 ? 's' : ''} owned</td><td>${C(this.board.stationRent[n])}</td></tr>`).join('')}</table><div class="pc-foot">Mortgage ${C(Math.floor(s.price / 2))}</div>`;
+      body = `<table>${[1, 2, 3, 4].map((n) => `<tr><td>${n} station${n > 1 ? 's' : ''} owned</td><td>${C(this.board.stationRent[n])}</td></tr>`).join('')}</table><div class="pc-foot">Mortgage ${C(this.mortgage(i, 'value'))}</div>`;
     } else if (s.type === 'utility') {
-      body = `<p>One utility owned: rent is ${this.board.utilityMult[1]}× the dice roll.<br>Both owned: ${this.board.utilityMult[2]}× the dice roll.</p><div class="pc-foot">Mortgage ${C(Math.floor(s.price / 2))}</div>`;
+      body = `<p>One utility owned: rent is ${this.board.utilityMult[1]}× the dice roll.<br>Both owned: ${this.board.utilityMult[2]}× the dice roll.</p><div class="pc-foot">Mortgage ${C(this.mortgage(i, 'value'))}</div>`;
     } else {
-      const text = { go: `Collect ${C(this.board.goSalary ?? 200)} every time you pass.`, chance: 'Draw a Chance card.', chest: 'Draw a Community Chest card.', tax: `Pay ${C(s.amount)} to the bank.`, jail: `Just visiting — or pay ${C(this.board.jailFine)}, use a card or roll doubles to get out.`, parking: 'Nothing happens. Take a break.', gotojail: 'Go directly to Jail. Do not pass GO.' }[s.type];
+      const text = { payday: `Collect ${C((this.room && this.room.settings && this.room.settings.goSalary) || this.board.goSalary)} every time you pass.`, fati: `Draw a card from ${esc((this.board.decks || {}).fati)}.`, kasa: `Draw a card from ${esc((this.board.decks || {}).kasa)}.`, tax: `Pay ${C(s.amount)} to the bank.`, jail: `Visitors just pass by. If you're held here: pay ${C(this.board.jailFine)}, use a card or roll doubles to get out.`, cafe: 'A coffee on the house. Nothing happens here.', police: `They take you straight to ${esc(this.jailName())}, with no salary on the way.` }[s.type];
       body = `<p>${text}</p>`;
     }
     let status = '';
     if (p) {
       if (p.owner) {
-        status = `<div class="pc-owner">${this.dot(p.owner)}Owned by <b>${esc(this.nameOf(p.owner))}</b>${p.mortgaged ? ' · <span class="tag">MORTGAGED</span>' : ''}${p.houses ? ` · ${p.houses === 5 ? '🏨 Hotel' : `🏠×${p.houses}`}` : ''}</div>`;
+        status = `<div class="pc-owner">${this.dot(p.owner)}Owned by <b>${esc(this.nameOf(p.owner))}</b>${p.mortgaged ? ' · <span class="tag">MORTGAGED</span>' : ''}${p.houses ? ` · ${p.houses === 5 ? `${houseHtml(true)} Villa` : `${houseHtml(false)}×${p.houses}`}` : ''}</div>`;
       } else status = '<div class="pc-owner muted">Unowned</div>';
     }
     const here = g ? g.players.filter((x) => !x.bankrupt && x.pos === i) : [];
     return `<div class="pc-head" style="--c:${this.groupColor(i)}"><span>${s.price ? C(s.price) : ''}</span><b>${esc(s.name)}</b></div>
       ${this.board.photos && this.board.photos[i] && /^data:image\/(png|jpeg|webp);base64,/.test(this.board.photos[i]) ? `<img class="pc-photo" src="${this.board.photos[i]}" alt="">` : ''}
-      <div class="pc-body">${body}${status}${here.length ? `<div class="pc-here">${here.map((x) => `${this.dot(x.id)}${esc(x.name)}${x.inJail ? ' (in jail)' : ''}`).join(' ')}</div>` : ''}</div>`;
+      <div class="pc-body">${body}${status}${here.length ? `<div class="pc-here">${here.map((x) => `${this.dot(x.id)}${esc(x.name)}${x.inJail ? ' (held)' : ''}`).join(' ')}</div>` : ''}</div>`;
   }
 
   /** The 3D board's hover, every frame: the minimap's card wins while the mouse is on the map. */
@@ -1038,22 +1049,24 @@ export class Hud {
         <h4>The screen</h4>
         <p>The HUD stays out of the way: a dot in the middle, a short hint when you look at something you can use (<kbd>E</kbd> – Sit), and buttons only when you have a decision to make. <kbd>Esc</kbd> opens the menu (invite code, voice, settings, stand up, leave); the game keeps running behind it. Hold <kbd>TAB</kbd> for everything: players, your table's scores and money, your wallet and the chat history. <kbd>Enter</kbd> opens the chat line. Prefer the old panels? ⚙️ Settings → Immersive HUD off (and a HUD opacity slider).</p>
         <h4>Emotes</h4>
-        <p>Hold <kbd>B</kbd> for the emote wheel: move the mouse to pick, let go to play it. Or <kbd>1</kbd> wave · <kbd>2</kbd> dance · <kbd>3</kbd> laugh · <kbd>4</kbd> facepalm · <kbd>5</kbd> cheer · <kbd>6</kbd> clap. Characters also react by themselves when they buy, pay big rent, go to jail or win a pot.</p>
+        <p>Hold <kbd>B</kbd> for the emote wheel: move the mouse to pick, let go to play it. Or <kbd>1</kbd> wave · <kbd>2</kbd> dance · <kbd>3</kbd> laugh · <kbd>4</kbd> facepalm · <kbd>5</kbd> cheer · <kbd>6</kbd> clap. Characters also react by themselves when they buy, pay big rent, get arrested or win a pot.</p>
         <h4>The club</h4>
-        <p><kbd>M</kbd> (or 🧭 in the menu) opens the map: you, your friends and every table. <b>Go there</b> walks you to a table by itself. You come in through the Entrance; the Main Hall is on the right, the Games Room, the Back Room (Spy, Werewolf) and Liar's Corner are on the left. Voices and sounds are quieter and duller through walls, and clear through open doorways.</p>
+        <p><kbd>M</kbd> (or 🧭 in the menu) opens the map: you, your friends and every table. <b>Go there</b> walks you to a table by itself. You come in through the Entrance; the Main Hall is on the right, the Games Room, the Back Room (${NAMES.spy}, Werewolf) and Liar's Corner are on the left. Voices and sounds are quieter and duller through walls, and clear through open doorways.</p>
         <p><b>Levels and challenges:</b> every game earns XP. 🏅 Profile (in the menu) has your level, achievements with titles, three daily and three weekly challenges, and the locker with card backs, dice, cues and victory moves. The <b>wheel</b> right of the bar gives one free spin a day; the <b>VIP Lounge</b> opens at Diamond, or as a guest of a Diamond member. The <b>cat</b> likes to be petted (<kbd>E</kbd>).</p>
         <p><b>Police raids:</b> when the siren sounds, press <kbd>H</kbd> and then the key it shows (on a phone: tap HIDE, then swipe). Most are false alarms. Get caught and your Maka is locked in the evidence locker for a few minutes: you keep it, you just can't spend it, and you sit a minute in the cell by the front door. A friend can pay your bail at the locker in the Entrance (10 %). Every game stands still meanwhile.</p>
         <p><b>📸 Photo mode:</b> <kbd>P</kbd> on your feet, or from the menu. Fly the camera, pick a look and a pose, take the picture, then save it or pin it to the <b>Wall of Fame</b> in the hallway. Star the ones you like: the favourite hangs in the frame of honour.</p>
         <p><b>Bounties and bets:</b> look at a friend, press <kbd>F</kbd> and put a bounty on them: whoever takes their last chips at poker collects it. While a darts or pool match starts, everyone watching may bet on who wins; the match is on the TVs above the bar.</p>
         <p>After three drinks you sway a little (coffee helps; switch it off in Settings). Three minutes without touching anything and you fall asleep. The windows show the real time of day and weather in Mitrovica. The host picks the interior and everything else under 🏠 House rules.</p>
+        <p><b>Together with others:</b> a lobby is private (only with the code) or public (listed on the start screen), as the host picked. Look at a player and press <kbd>F</kbd> (on a phone, tap them) to mute, block or report them; 🚩 in the lobby list reports too. Three reports hide a character. Under 16 there is no voice with strangers. Who you have blocked, lollipops instead of cigarettes, and the Legal pages are in ⚙️ Settings.</p>
+        <p><b>Friends Pack:</b> in a private lobby the host can load a file with your own board and your own names on the posters (🏠 House rules).</p>
         ${CLUB.map((t) => `<details class="rules-fold"><summary>${CLUB_RULES[t].title}: rules</summary>${CLUB_RULES[t].tabs.map((x) => `<h5>${x.label}</h5>${x.html}`).join('')}</details>`).join('')}
         <h4>At a table</h4>
         <p>Hold <kbd>right mouse</kbd> and drag to look around · <kbd>scroll</kbd> to zoom · <kbd>V</kbd> overhead view.</p>
         <p>When anyone rolls the dice, the camera swings over the board so you can watch where the token lands (switch off with 🎥 at the top).</p>
-        <p><b>Who owns what</b> (top right at the Monopoly table): every space in its owner's colour, yours starred in gold, houses as dots, mortgaged ones faded, and how many each player holds. Hover a space for its card; click the header to fold it.</p>
-        <p>Monopoly: <kbd>R</kbd> roll · <kbd>B</kbd> buy (a quick tap) · <kbd>E</kbd> end turn · <kbd>P</kbd> your property cards (fanned out in front of you: click one to build, sell or mortgage) · <kbd>T</kbd> trade · <kbd>Y</kbd> / <kbd>N</kbd> collect rent or let it slide. Hover a space to see its card. Everyone's cash sits in front of their seat and on their name tag.</p>
+        <p><b>Who owns what</b> (top right at the ${NAMES.tycoon} table): every space in its owner's colour, yours starred in gold, houses as dots, mortgaged ones faded, and how many each player holds. Hover a space for its card; click the header to fold it.</p>
+        <p>${NAMES.tycoon}: <kbd>R</kbd> roll · <kbd>B</kbd> buy (a quick tap) · <kbd>E</kbd> end turn · <kbd>P</kbd> your property cards (fanned out in front of you: click one to build, sell or mortgage) · <kbd>T</kbd> trade · <kbd>Y</kbd> / <kbd>N</kbd> collect rent or let it slide. Hover a space to see its card. Everyone's cash sits in front of their seat and on their name tag.</p>
         <p>Poker: <kbd>F</kbd> fold · <kbd>C</kbd> check / call. Type an amount in the box and press <kbd>Enter</kbd> to bet or raise (Min / ½ Pot / Pot / Max fill it in). Your cards sit face down in the bottom-left corner in every view: hold <kbd>Space</kbd> (or press and hold them) to peek; ⚙️ Settings → Poker can keep them face up. Your chips are saved and follow you to any poker table.</p>
-        <p>A live dealer plays every hand; your time starts when they are done. 🎩 Tip them from the menu if you like. The host sets their speed under 🏠 House rules.</p>
+        <p>A live dealer plays every hand; your time starts when they are done. 🪙 Tip them from the menu if you like. The host sets their speed under 🏠 House rules.</p>
         <p>The chalkboard next to the poker table keeps score for this lobby (also under 📋 Scoreboard). Record your own “Check / Call / Raise / All-in / Fold / Win” lines under 🎙️ My voice lines or ⚙️.</p>
         <h4>The bar &amp; cigarettes</h4>
         <p>Walk up to the bar and press <kbd>E</kbd> for a drink (free). <kbd>G</kbd> takes a sip, <kbd>X</kbd> puts it down (on the bar) or throws it away. Sit at a table and it waits in front of you.</p>
@@ -1067,17 +1080,18 @@ export class Hud {
         <p><b>Around the Clock:</b> hit 1, 2, 3 … 20 in order, then the bull.</p>
         <h4>Okey</h4>
         <p>The table in the corner by the bookshelves, 2–4 players. Turns go to the right: take the top of the pile or the tile your left neighbour just threw away, then discard one to your right. Finish with 14 tiles in runs (same colour, in a row; 12-13-1 is fine, 13-1-2 isn't) and sets (same number, different colours), or seven identical pairs; the okey (one above the face-up indicator, same colour) is wild, the ★ tiles count as the okey. Drag tiles to sort your rack (gaps split groups), or use <b>Arrange runs</b> / <b>Arrange pairs</b>. Click the pile or drag your left neighbour's tile to draw; drag a tile to <b>Discard</b> to throw it, or onto 🏁 to finish. Holding the indicator's twin? Show it on your first turn. 20 seconds a turn.</p>
-        <p><b>Classic:</b> 20 points each; a finish costs the others 2 (okey finish or pairs 4, pairs with the okey 8); first to 0 ends it. <b>Okey Plus:</b> every round is played for Maka: the winner takes the bets, special finishes pay ×2 / ×4, showing the indicator earns 25% of the bet from each player.</p>
+        <p><b>Classic:</b> 20 points each; a finish costs the others 2 (okey finish or pairs 4, pairs with the okey 8); first to 0 ends it. <b>Okey 101:</b> every round is played for Maka: the winner takes the bets, special finishes pay ×2 / ×4, showing the indicator earns 25% of the bet from each player.</p>
         <p><b>Your Okey view:</b> just above your rack, angled down at the table; your hands come up at the screen edge when you draw, place or throw. Anything in the way (heads, noses, hoods, arms, glasses, smoke) fades to see-through. <kbd>V</kbd> looks straight down (tiles can still be dragged); hold <kbd>right mouse</kbd> to look around, and the view eases back when you let go.</p>
-        <h4>Monopoly boards</h4>
-        <p><b>🎨 Board editor</b> (main menu, or <b>🎨 Board</b> at the Monopoly table before a game): change names, colours, photos, icons, corners, taxes, the GO salary, the currency, card texts and amounts, and (Prices &amp; rents) every price and rent. Click a space on the 3D preview to edit it. Start from MITROPOLY, Classic or Blank, or duplicate one of yours. Boards are saved under your player and have a share code (BRD-…): <b>Import by code</b> makes your own copy; <b>Export</b>/<b>Import file</b> use a .json file. At the table the host (or anyone seated, if the host allows it in House rules) picks the board; it's locked once the game starts.</p>
+        <h4>${NAMES.tycoon} boards</h4>
+        <p><b>🎨 Board editor</b> (main menu, or <b>🎨 Board</b> at the ${NAMES.tycoon} table before a game): change names, colours, photos, icons, corners, taxes, the payday salary, the currency, card texts and amounts, and (Prices &amp; rents) every price and rent. Click a space on the 3D preview to edit it. Start from ${NAMES.tycoon}, The Village or Blank, or duplicate one of yours. Boards are saved under your player and have a share code (BRD-…): <b>Import by code</b> makes your own copy; <b>Export</b>/<b>Import file</b> use a .json file. At the table the host (or anyone seated, if the host allows it in House rules) picks the board; it's locked once the game starts.</p>
         <h4>Graphics</h4>
         <p><b>⚙️ Settings → Graphics:</b> Auto (picks a level after 10 seconds and lowers the resolution down to 70% when it gets busy), Ultra, High, Medium, Low, Potato; switches for shadows, glow, reflections, smoke particles, character detail and render resolution; an FPS counter. <kbd>F3</kbd> shows fps, frame time, draw calls, triangles, textures, memory and network messages per second.</p>
         <h4>Voice</h4>
         <p>Click <b>Join voice</b> and allow your microphone. Voices are positional: people closer to you are louder. <kbd>K</kbd> mutes. Mouths move when people talk!</p>
         <h4>Rules</h4>
-        <p><b>Monopoly:</b> classic rules. Doubles roll again (three in a row = Jail), unbought property is auctioned, rent doubles on a full colour set, build evenly, mortgage for half, unmortgage +10%.</p>
-        <p><b>Monopoly rent:</b> when someone lands on your property you get 8 seconds to <b>Collect</b> or <b>Let it slide</b> (doing nothing collects). 🤝 next to a player in the list means they never pay you rent.</p>
+        <p><b>${NAMES.tycoon}</b> is a property-trading game. Go round the board, buy what you land on and charge rent. Passing PAYDAY pays your salary. Doubles roll again (the third in a row takes you to STACIONI), a property nobody buys is auctioned, rent doubles on a full colour set, you build evenly (four houses, then a villa), a mortgage pays ${this.board.mortgage.value}% of the price and costs ${this.board.mortgage.redeem}% to take back.</p>
+        <p><b>The spaces:</b> FATI and KASA E LAGJES draw a card, TATIMI and GJOBA cost money, PUSHIM KAFE is a free rest, KONTROLL POLICIE takes you to STACIONI. To get out: pay ${this.money(this.board.jailFine)}, use a way-out card, or roll doubles (three tries).</p>
+        <p><b>${NAMES.tycoon} rent:</b> when someone lands on your property you get 8 seconds to <b>Collect</b> or <b>Let it slide</b> (doing nothing collects). 🤝 next to a player in the list means they never pay you rent.</p>
         <p><b>Texas Hold'em:</b> no-limit, blinds rotate, side pots for all-ins, 30 seconds per decision. Run out of chips? Rebuy, but each rebuy makes you wait longer for the next one (5, 15, 30 minutes, then doubling up to 24 h; back to 5 after a day without one).</p>
       </div>
       <div class="modal-btns"><button class="btn primary" data-close>Got it</button></div>`);

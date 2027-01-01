@@ -1,5 +1,5 @@
 /*
- * Browser benchmark: 16 players in the room (15 bots: 8 at poker, 4 at Okey, 2 at Monopoly, 1
+ * Browser benchmark: 16 players in the room (15 bots: 8 at poker, 4 at Okey, 2 at Mitro Tycoon, 1
  * walking), every table populated. From the usual views, on each graphics level:
  *   - draw calls and triangles of a whole frame (shadow and bloom passes included),
  *   - the budget: at most 600k triangles a frame on Low, 2.5M on Medium and 4M on High (high-poly
@@ -16,9 +16,9 @@ import { startKit } from './browserKit.mjs';
 
 const kit = await startKit('perf');
 const { ok, until } = kit;
-const SETUP = `localStorage.setItem('mitropoly.voiceLinesAsked', '1');
-  localStorage.setItem('mitropoly.hud', JSON.stringify({ immersive: true, opacity: 1 }));
-  localStorage.setItem('mitropoly.hintsSeen', JSON.stringify(['room', 'okey', 'poker', 'monopoly', 'darts']));`;
+const SETUP = `localStorage.setItem('makpub.voiceLinesAsked', '1');
+  localStorage.setItem('makpub.hud', JSON.stringify({ immersive: true, opacity: 1 }));
+  localStorage.setItem('makpub.hintsSeen', JSON.stringify(['room', 'okey', 'poker', 'tycoon', 'darts']));`;
 const setName = (n) => `(() => { const i = document.querySelector('#cz-name'); i.value = '${n}'; i.dispatchEvent(new Event('input')); })()`;
 
 const BOTS = `(async () => {
@@ -27,7 +27,7 @@ const BOTS = `(async () => {
   // they're rounded to 0.01), so new random looks would grow that cache, which isn't a leak.
   const looks = window.__looks || (window.__looks = Array.from({ length: 15 }, () => randomAvatar()));
   const fake = []; let k = 0;
-  for (const [t, n] of [['poker', 8], ['okey', 4], ['monopoly', 2]]) for (let s = 0; s < n; s++) fake.push({ id: 'bot' + k, name: 'Bot ' + (k + 1), avatar: looks[k++], table: t, seat: s, connected: true });
+  for (const [t, n] of [['poker', 8], ['okey', 4], ['tycoon', 2]]) for (let s = 0; s < n; s++) fake.push({ id: 'bot' + k, name: 'Bot ' + (k + 1), avatar: looks[k++], table: t, seat: s, connected: true });
   fake.push({ id: 'bot' + k, name: 'Walker', avatar: looks[k++], table: null, seat: null, connected: true });
   window.__bots = fake;
   __app.world.setRoomPlayers([...__app.room.players, ...fake]);
@@ -58,7 +58,7 @@ try {
   const A = await kit.page('Ana', `${kit.BASE}/`, SETUP);
   // Shapes are built for the level the page starts on, so every level gets its own fresh page load.
   const start = async (level) => {
-    await A(`localStorage.setItem('mitropoly.quality', ${JSON.stringify(level)}); setTimeout(() => location.reload(), 50); true`);
+    await A(`localStorage.setItem('makpub.quality', ${JSON.stringify(level)}); setTimeout(() => location.reload(), 50); true`);
     await new Promise((r) => setTimeout(r, 1500));
     await until(A, `typeof __app === 'object' && !__app.world && Boolean(document.querySelector('#cz-name'))`, 20000, 'page');
     await A(setName('Ana'));

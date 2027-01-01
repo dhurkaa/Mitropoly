@@ -172,7 +172,7 @@ assert.strictEqual(weekKey(utc('2027-01-10T23:00:00')), '2027-01-11');
   for (const id of ids) { join(room, id); await room.loadWallet(id); }
   const stat = (id, k) => room.progress.of(id).stat[k] || 0;
   const xp = (id) => room.progress.of(id).xp;
-  // No challenge may pay out by chance below.
+  // No challenge may pay out by accident below.
   ids.forEach((id) => { const p = room.progress.of(id); p.day.list = []; p.week.list = []; });
 
   // Newcomers are announced one by one, 5 seconds apart.
@@ -192,7 +192,7 @@ assert.strictEqual(weekKey(utc('2027-01-10T23:00:00')), '2027-01-11');
   assert(!sent.some((s) => JSON.stringify(s[2] || '').includes('"hole":[[') || (s[1] === 'progress' && JSON.stringify(s[2]).includes('hole'))));
   room.stand(ids[0]); room.stand(ids[1]);
 
-  // Okey, darts, Monopoly, Blackjack, Liar's, Spy, Werewolf, pool: each reports who played and who won.
+  // Okey, darts, Mitro Tycoon, Blackjack, Liar's, Spy, Werewolf, pool: each reports who played and who won.
   const played = (id) => room.progress.of(id).played;
   const before = xp(ids[0]);
   room.okey.round = { ids: { 0: ids[0], 1: ids[1] } }; room.okey.onRoundEnd({ mode: 'classic', deltas: {}, result: { winnerId: ids[0], kind: 'pairs', okeyFinish: true } }); room.okey.round = null;
@@ -203,17 +203,17 @@ assert.strictEqual(weekKey(utc('2027-01-10T23:00:00')), '2027-01-11');
   da.emit({ t: 'dart', id: ids[0], dart: { where: 'board', score: 60, mult: 3, seg: 20 } }); da.emit({ t: 'bull', id: ids[0] }); da.game.darts = [{ score: 60 }, { score: 40 }]; da.win([da.game.players[0]], 'finish');
   assert.deepStrictEqual(['points', 'treble', 'bull', 'wins', 'checkout'].map((k) => stat(ids[0], `da.${k}`)), [60, 1, 1, 1, 100]); assert.strictEqual(stat(ids[1], 'da.games'), 1);
 
-  await room.sit(ids[0], 'monopoly', 0); await room.sit(ids[1], 'monopoly', 1); room.startMonopoly(ids[0]);
-  const m = room.monopoly; const [a, b] = [m.player(ids[0]), m.player(ids[1])];
+  await room.sit(ids[0], 'tycoon', 0); await room.sit(ids[1], 'tycoon', 1); room.startTycoon(ids[0]);
+  const m = room.tycoon; const [a, b] = [m.player(ids[0]), m.player(ids[1])];
   m.pay(a, b, 40, 'rent for Somewhere'); m.pay(a, null, 10, 'Tax'); m.moveTo(a, 20); m.props[1].houses = 5; m.emit({ t: 'build', pid: ids[0], space: 1 });
   assert.deepStrictEqual([stat(ids[1], 'mo.rent'), stat(ids[0], 'mo.parking'), stat(ids[0], 'mo.hotel')], [40, 1, 1]);
   m.declareBankrupt(a); assert.strictEqual(stat(ids[1], 'mo.wins'), 1); assert(room.progress.of(ids[1]).ach.mo1);
-  room.resetMonopoly(ids[1]); ids.slice(0, 2).forEach((id) => room.stand(id));
+  room.resetTycoon(ids[1]); ids.slice(0, 2).forEach((id) => room.stand(id));
 
   const wait = () => { clock.t = Math.max(clock.t, ...Object.values(room.club).map((g) => g.readyAt)) + 1; };
   for (let i = 0; i < 2; i++) await room.sit(ids[i], 'liars', i);
   room.clubAct(ids[0], 'liars', 'start', { mode: 'dice' }); const L = room.club.liars; const G = L.game;
-  G.players.forEach((p) => { p.bullet = p.id === ids[0] ? 5 : 0; p.dice = [2, 3, 4, 5, 6]; });
+  G.players.forEach((p) => { p.hot = p.id === ids[0] ? 5 : 0; p.dice = [2, 3, 4, 5, 6]; });
   wait(); const t = G.players.find((p) => p.seat === G.turn).id; room.clubAct(t, 'liars', 'bid', { count: 10, face: 6 }); wait();
   const caller = ids.find((x) => x !== t && ids.indexOf(x) < 2); room.clubAct(caller, 'liars', 'liar'); assert.strictEqual(stat(caller, 'li.caught'), 1);
   for (let i = 0; i < 400 && L.phase !== 'over'; i++) { wait(); clock.t += 31000; room.tickClub(); }

@@ -5,7 +5,7 @@
  * ("Controls": auto / desktop / mobile). Everything asks isMobile() at the moment it needs to
  * know, so switching works without a reload.
  */
-const KEY = 'mitropoly.device';
+const KEY = 'makpub.device';
 const DEFAULTS = {
   controls: 'auto',     // auto | desktop | mobile
   hudSize: 'normal',    // small | normal | large

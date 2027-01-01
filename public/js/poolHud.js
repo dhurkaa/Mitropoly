@@ -6,7 +6,7 @@ import { Stroke, MOUSE_FULL, TOUCH_FULL } from './poolStroke.js';
 import * as sfx from './sfx.js';
 
 const $ = (s, r = document) => r.querySelector(s);
-const FOLLOW_KEY = 'mitropoly.poolFollow';
+const FOLLOW_KEY = 'makpub.poolFollow';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 /**

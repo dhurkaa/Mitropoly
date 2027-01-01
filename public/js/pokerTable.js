@@ -1,3 +1,4 @@
+import NAMES from '/shared/names.js';
 import * as THREE from 'three';
 import { Cyl, Ball, TurnedSmooth, Rounded, Cushion } from './geo.js';
 import * as TX from './textures.js';
@@ -82,7 +83,7 @@ export class PokerTable extends ClubTable {
     base.castShadow = base.receiveShadow = true;
     st.add(base);
     // Felt with printed logo
-    const feltTex = TX.felt('#1d7a3a', 'MAK PUB', "TEXAS HOLD'EM");
+    const feltTex = TX.felt('#1d7a3a', NAMES.game, "TEXAS HOLD'EM");
     const felt = new THREE.Mesh(new THREE.ShapeGeometry(oval(A - 0.05, B - 0.05, CUT), 64), new THREE.MeshStandardMaterial({ map: feltTex, roughness: 1 }));
     // ShapeGeometry UVs are in shape units; remap to 0..1
     const uv = felt.geometry.attributes.uv;
@@ -458,7 +459,7 @@ export class PokerTable extends ClubTable {
     if (color === this.feltColor) return;
     this.feltColor = color;
     const old = this.feltMat.map;
-    this.feltMat.map = TX.felt(color, 'MAK PUB', "TEXAS HOLD'EM");
+    this.feltMat.map = TX.felt(color, NAMES.game, "TEXAS HOLD'EM");
     this.feltMat.needsUpdate = true;
     if (old) old.dispose();
   }

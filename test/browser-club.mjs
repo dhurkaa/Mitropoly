@@ -31,7 +31,7 @@ if (!group) {
 }
 
 const kit = await startKit(`club-${group}`);
-const A = await kit.page('Ana', `${kit.BASE}/`, `localStorage.setItem('mitropoly.quality', '${process.env.LEVEL || 'low'}'); localStorage.setItem('mitropoly.voiceLinesAsked', '1');`);
+const A = await kit.page('Ana', `${kit.BASE}/`, `localStorage.setItem('makpub.quality', '${process.env.LEVEL || 'low'}'); localStorage.setItem('makpub.voiceLinesAsked', '1');`);
 const key = (type, code, k) => A(`window.dispatchEvent(new KeyboardEvent('${type}', { code: '${code}', key: '${k}' }))`);
 const D = {
   P: A,
@@ -142,7 +142,7 @@ async function soundTest() {
   const SPOTS = { main: [0, 1.5], fire: [0, 9], window: [13.2, 7], games: [-24, -8], back: [-24, 5], liars: [-22, 17], entrance: [-9, 20], hall: [0, 17], rest: [0, 22.5], vip: [13, 18.1] };
   const left = Object.entries(SPOTS); const LANES = 6; // the last one is for the rain
   const lane = async (k) => {
-    const P = await kit.page(`Ana${k}`, `${kit.BASE}/`, `${EARS} localStorage.setItem('mitropoly.quality', 'potato'); localStorage.setItem('mitropoly.voiceLinesAsked', '1'); localStorage.setItem('mitropoly.menuMusic', '${k ? 'off' : 'on'}');`);
+    const P = await kit.page(`Ana${k}`, `${kit.BASE}/`, `${EARS} localStorage.setItem('makpub.quality', 'potato'); localStorage.setItem('makpub.voiceLinesAsked', '1'); localStorage.setItem('makpub.menuMusic', '${k ? 'off' : 'on'}');`);
     await P(`(() => { const i = document.querySelector('#cz-name'); i.value = 'Ana'; i.dispatchEvent(new Event('input')); document.querySelector('#btn-create').click(); })()`);
     await kit.until(P, `Boolean(document.querySelector('#h-go'))`, 8000);
     if (!k) { await P(`import('/js/audio.js').then((a) => a.unlock())`); kit.ok(await kit.until(P, '__live.size > 2', 8000).catch(() => false), 'the menu plays its music'); }
@@ -200,7 +200,7 @@ async function menuTest() {
   await until(A, `document.querySelector('#menu-error').innerText.length > 5 && !/name/.test(document.querySelector('#menu-error').innerText)`, 6000);
   ok(true, 'a code nobody uses gets an answer');
   await A(`document.querySelector('#mn-music').click()`);
-  ok(await A(`localStorage.getItem('mitropoly.menuMusic') === 'off' && document.querySelector('#mn-music').getAttribute('aria-pressed') === 'false'`), 'the music can be switched off');
+  ok(await A(`localStorage.getItem('makpub.menuMusic') === 'off' && document.querySelector('#mn-music').getAttribute('aria-pressed') === 'false'`), 'the music can be switched off');
   await A(`document.querySelector('#tab-settings').click()`); await A(`document.querySelector('[data-access=four]').click()`);
   ok(await A(`document.documentElement.classList.contains('four-suits')`), 'four suit colours');
   await A(`document.querySelector('[data-lang=sq]').click()`); await sleep(1500);

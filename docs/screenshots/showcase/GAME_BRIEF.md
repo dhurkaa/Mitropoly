@@ -1,4 +1,4 @@
-# MITROPOLY — brief for brainstorming
+# MITRO TYCOON — brief for brainstorming
 
 **What it is.** A 3D first-person clubhouse that runs in the browser, made for a group of friends.
 You walk around one big room as a caricature character (big nose, bushy beard, gnome hood, chunky
@@ -6,11 +6,11 @@ sneakers), sit down at any table, and talk with proximity voice chat. Up to 20 p
 joined with a 5-letter code. No install, no account.
 
 **Setting and tone.** An underground Balkan gaming lounge: dark wood, leather, brass, green felt,
-a pink neon "MITROPOLY" sign over the bar, a fireplace, joke posters of the regulars ("WANTED",
+a pink neon "MITRO TYCOON" sign over the bar, a fireplace, joke posters of the regulars ("WANTED",
 fight-night and movie posters). Funny on purpose; the room takes itself seriously, the people don't.
 
 **What you can do today**
-- **Monopoly-style board game** (2–8): auctions, trades, physics dice, a dice camera, and the
+- **Mitro Tycoon-style board game** (2–8): auctions, trades, physics dice, a dice camera, and the
   owner can "let it slide" instead of charging rent. Board uses local place names and "Maka".
 - **Texas Hold'em** (2–8): side pots, hold Space to peek at your cards, typed bets, recordable
   voice lines ("All-in!"), a chalkboard on the wall that keeps the night's score.

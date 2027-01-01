@@ -19,11 +19,11 @@ Browser (ES modules, no build)                Node 18+ (CommonJS)
 - **index.js** — HTTP (static files, `/shared/:file`, `/api/config`, `/api/voice`, `/health`,
   `/ready`), socket events wrapped in `safe()` (errors go back through the ack), identity
   admission (`admit`), per-connection rate limits, graceful shutdown (`rooms.saveAll`).
-- **rooms.js** — `Room`: players, seats (Monopoly 8, poker 8, Okey 4), host, reconnect grace
+- **rooms.js** — `Room`: players, seats (Mitro Tycoon 8, poker 8, Okey 4), host, reconnect grace
   (60 s), wallet access (`record`, `walletOf`, `spend`, `adjustWallet`), drinks, cigarettes,
   gifts, voice lines, and the hooks that connect each rules engine to wallets and broadcasts.
   `RoomManager`: codes, 1 s tick, empty lobbies removed after 30 min, `admit`, `saveAll`.
-- **game/** — engines with no I/O: `engine.js` (Monopoly state machine), `poker.js` +
+- **game/** — engines with no I/O: `engine.js` (Mitro Tycoon state machine), `poker.js` +
   `pokerEval.js`, `okey.js` + `okeyRules.js`, `darts.js` + `dartsBoard.js`, `board.js`/`cards.js`
   data, `roomSpots.js`. `dartsBoard.js`, `okeyRules.js`, `roomSpots.js` are also served to the
   browser wrapped as ES modules, so client and server can't disagree on scoring.

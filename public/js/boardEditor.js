@@ -1,22 +1,25 @@
+import NAMES from '/shared/names.js';
 import * as THREE from 'three';
 import BOARDS from '/shared/boards.js';
+import { picturesOk, askPictures, askBoardReport } from './safety.js';
 import { paintBoard, loadBoardImages, spaceRect, TEX } from './boardLayout.js';
 
 /**
- * The Monopoly board editor: a live 3D preview on the left (click a space to edit it), tabs on the
+ * The Mitro Tycoon board editor: a live 3D preview on the left (click a space to edit it), tabs on the
  * right. Boards are checked with the same code the server uses (/shared/boards.js), saved on the
  * server under your player ID, shared by code ("BRD-7KQ2"), exported and imported as .json.
  *
  *   openBoardEditor({ socket, auth: () => ({ clientId, secret, name }), toast, start, onUse })
- *     start: { code } | { template } to open first (default: the MITROPOLY template)
+ *     start: { code } | { template } to open first (default: the MITRO TYCOON template)
  *     onUse(from): when set (you're at a lobby), a "Put on the table" button calls it
  */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
 const TABS = [['general', 'General'], ['props', 'Properties'], ['stations', 'Stations & Utilities'], ['corners', 'Corners & Taxes'], ['cards', 'Cards'], ['prices', 'Prices & rents']];
-const GROUP_LABEL = { brown: 'Brown', lightblue: 'Light blue', pink: 'Pink', orange: 'Orange', red: 'Red', yellow: 'Yellow', green: 'Green', darkblue: 'Dark blue' };
-const CORNER_LABEL = { 0: 'GO', 10: 'Jail (box / strip, split with "/")', 20: 'Free Parking', 30: 'Go to Jail' };
-const CARD_KIND = { advance: 'moves you', nearest: 'nearest', collect: 'you collect', pay: 'you pay', goojf: 'get out of jail', back: 'back 3', jail: 'to jail', repairs: 'repairs', payEach: 'pay each player', collectEach: 'collect from each' };
+const GROUP_LABEL = Object.fromEntries(BOARDS.STREET_GROUPS.map((g) => [g, BOARDS.DEFAULT.client.groups[g].label]));
+const DECK = BOARDS.DEFAULT.client.decks;
+const CORNER_LABEL = { 0: 'Payday', 10: 'Police station (inside / visitors, split with "/")', 20: 'Coffee break', 30: 'Police stop (takes you to the station)' };
+const CARD_KIND = { advance: 'moves you', nearest: 'nearest', collect: 'you collect', pay: 'you pay', pass: 'a way out of the station', back: 'moves you back', forward: 'moves you on', jail: 'to the station', repairs: 'repairs', payEach: 'pay each player', collectEach: 'collect from each' };
 
 /** Shrink a picture to a JPEG data URL under the board limit (200 KB). */
 function compressImage(file, maxSide) {
@@ -51,7 +54,7 @@ function setPath(o, path, v) {
 /** Whole numbers are stored as numbers; anything else stays text so the check can say what's wrong. */
 const asValue = (raw) => (/^\s*-?\d+(\.\d+)?\s*$/.test(raw) ? Number(raw) : raw);
 
-export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' }, onUse = null, onClose = null }) {
+export function openBoardEditor({ socket, auth, start = { template: 'tycoon' }, onUse = null, onClose = null }) {
   const old = $('#board-editor');
   if (old) old.remove();
   const root = document.createElement('div');
@@ -60,7 +63,7 @@ export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' 
   root.setAttribute('aria-label', 'Board editor');
   document.body.appendChild(root);
 
-  const st = { spec: BOARDS.mitropoly(), code: null, mine: true, source: 'template:mitropoly', tab: 'general', sel: -1, errors: [], dirty: false, list: { mine: [], templates: [] } };
+  const st = { spec: BOARDS.tycoon(), code: null, mine: true, source: 'template:tycoon', tab: 'general', sel: -1, errors: [], dirty: false, list: { mine: [], templates: [] } };
   const call = (op, data = {}) => new Promise((res) => socket.emit('boards', { op, ...auth(), ...data }, res));
 
   root.innerHTML = `
@@ -74,7 +77,7 @@ export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' 
       <button class="btn tiny ghost danger" id="be-del">🗑 Delete</button>
       <span class="be-grow"></span>
       <span class="be-code" id="be-share"></span>
-      ${onUse ? '<button class="btn tiny" id="be-use" title="Put this board on the Monopoly table">🎲 Put on the table</button>' : ''}
+      ${onUse ? `<button class="btn tiny" id="be-use" title="Put this board on the ${NAMES.tycoon} table">🎲 Put on the table</button>` : ''}
       <button class="btn primary" id="be-save">Save</button>
       <button class="x" id="be-close" aria-label="Close the board editor">✕</button>
     </div>
@@ -193,7 +196,7 @@ export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' 
   function selectSpace(i) {
     st.sel = i;
     const type = BOARDS.LAYOUT[i].type;
-    st.tab = type === 'street' ? 'props' : type === 'station' || type === 'utility' ? 'stations' : type === 'chance' || type === 'chest' ? 'cards' : 'corners';
+    st.tab = type === 'street' ? 'props' : type === 'station' || type === 'utility' ? 'stations' : type === 'fati' || type === 'kasa' ? 'cards' : 'corners';
     render();
     const field = $(`[data-path="spaces.${i}.name"]`, root);
     if (field) { field.focus(); field.select(); field.scrollIntoView({ block: 'center' }); }
@@ -223,7 +226,7 @@ export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' 
       ${field('name', 'Board name (how it\'s listed)', { max: 24 })}
       ${field('title', 'Title in the middle of the board', { max: 24 })}
       ${photoField('logo', 'Centre logo (optional)')}
-      <div class="be-row">${field('currency', 'Currency', { max: 12 })}${field('goSalary', 'GO salary', { type: 'int' })}${field('background', 'Board colour', { type: 'color' })}</div>
+      <div class="be-row">${field('currency', 'Currency', { max: 12 })}${field('goSalary', 'Payday salary', { type: 'int' })}${field('background', 'Board colour', { type: 'color' })}</div>
       <p class="muted small">Names: 24 characters at most. Long names shrink and wrap on the board by themselves. Pictures: JPG, PNG or WebP, made small automatically (200 KB each, 2 MB for the whole board).</p>`,
     props: () => BOARDS.STREET_GROUPS.map((g) => `
       <fieldset class="be-group"><legend><input type="color" data-path="groups.${g}.color" value="${esc(st.spec.groups[g].color)}" aria-label="${GROUP_LABEL[g]} colour"> ${GROUP_LABEL[g]}</legend>
@@ -235,17 +238,17 @@ export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' 
     corners: () => `
       <h4>Corners</h4>${[0, 10, 20, 30].map((i) => `<div class="${st.sel === i ? 'sel' : ''}">${field(`spaces.${i}.name`, CORNER_LABEL[i], { max: 24 })}</div>`).join('')}
       <h4>Taxes</h4>${BOARDS.TAXES.map((i) => `<div class="be-row ${st.sel === i ? 'sel' : ''}">${field(`spaces.${i}.name`, `Space ${i}`, { max: 24 })}${field(`spaces.${i}.amount`, 'Amount', { type: 'int', cls: 'narrow' })}</div>`).join('')}
-      <h4>Chance and Community Chest spaces</h4>${BOARDS.LAYOUT.map((l, i) => (l.type === 'chance' || l.type === 'chest' ? `<div class="${st.sel === i ? 'sel' : ''}">${field(`spaces.${i}.name`, `Space ${i} (${l.type === 'chance' ? 'Chance' : 'Community Chest'})`, { max: 24 })}</div>` : '')).join('')}`,
-    cards: () => `<p class="muted small">Every card keeps what it does; change the words and, on money cards, the amounts. In the text, <code>{GO}</code>, <code>{jail}</code>, <code>{property:39}</code> (any space by its number), <code>{amount}</code>, <code>{house}</code>, <code>{hotel}</code> and <code>{salary}</code> fill in this board's names and money.</p>
-      ${['chance', 'chest'].map((deck) => `<h4>${deck === 'chance' ? 'Chance' : 'Community Chest'}</h4>${st.spec[deck].map((c, k) => `
+      <h4>Card spaces</h4>${BOARDS.LAYOUT.map((l, i) => (l.type === 'fati' || l.type === 'kasa' ? `<div class="${st.sel === i ? 'sel' : ''}">${field(`spaces.${i}.name`, `Space ${i} (${DECK[l.type]})`, { max: 24 })}</div>` : '')).join('')}`,
+    cards: () => `<p class="muted small">Every card keeps what it does; change the words and, on money cards, the amounts. In the text, <code>{payday}</code>, <code>{jail}</code>, <code>{property:39}</code> (any space by its number), <code>{amount}</code>, <code>{house}</code>, <code>{villa}</code> and <code>{salary}</code> fill in this board's names and money.</p>
+      ${['fati', 'kasa'].map((deck) => `<h4>${DECK[deck]}</h4>${st.spec[deck].map((c, k) => `
         <div class="be-card"><div class="be-card-k muted small">${k + 1} · ${CARD_KIND[cardKind(deck, k)] || ''}</div>${field(`${deck}.${k}.text`, 'Text', { type: 'textarea', max: 160 })}
-        <div class="be-row">${c.amount !== undefined ? field(`${deck}.${k}.amount`, 'Amount', { type: 'int', cls: 'narrow' }) : ''}${c.house !== undefined ? field(`${deck}.${k}.house`, 'Per house', { type: 'int', cls: 'narrow' }) + field(`${deck}.${k}.hotel`, 'Per hotel', { type: 'int', cls: 'narrow' }) : ''}</div>
+        <div class="be-row">${c.amount !== undefined ? field(`${deck}.${k}.amount`, 'Amount', { type: 'int', cls: 'narrow' }) : ''}${c.house !== undefined ? field(`${deck}.${k}.house`, 'Per house', { type: 'int', cls: 'narrow' }) + field(`${deck}.${k}.villa`, 'Per villa', { type: 'int', cls: 'narrow' }) : ''}</div>
         <div class="be-card-out muted small" data-card="${deck}.${k}"></div></div>`).join('')}`).join('')}`,
     prices: () => `<details class="be-adv"><summary>Prices &amp; rents (advanced)</summary>
-      <p class="muted small">Classic values unless you change them. Rents must go up with every house; nothing negative or over 99,999.</p>
-      <button class="btn tiny ghost" id="be-reset">Reset to classic values</button>
+      <p class="muted small">The usual values unless you change them. Rents must go up with every house; nothing negative or over 99,999.</p>
+      <button class="btn tiny ghost" id="be-reset">Reset to the usual values</button>
       ${BOARDS.STREET_GROUPS.map((g) => `<fieldset class="be-group"><legend>${GROUP_LABEL[g]}</legend>${field(`groups.${g}.houseCost`, 'House cost', { type: 'int', cls: 'narrow' })}
-        <table class="be-rents"><thead><tr><th></th><th>Price</th><th>Base</th><th>1</th><th>2</th><th>3</th><th>4</th><th>Hotel</th></tr></thead><tbody>
+        <table class="be-rents"><thead><tr><th></th><th>Price</th><th>Base</th><th>1</th><th>2</th><th>3</th><th>4</th><th>Villa</th></tr></thead><tbody>
         ${BOARDS.STREETS.filter((i) => BOARDS.LAYOUT[i].group === g).map((i) => `<tr><th>${esc(st.spec.spaces[i].name)}</th><td>${num(`spaces.${i}.price`)}</td>${[0, 1, 2, 3, 4, 5].map((k) => `<td>${num(`spaces.${i}.rent.${k}`)}</td>`).join('')}</tr>
           <tr class="be-err-row"><td colspan="8"><em class="be-err" data-err="spaces.${i}.rent"></em></td></tr>`).join('')}</tbody></table></fieldset>`).join('')}
       <fieldset class="be-group"><legend>Stations</legend><div class="be-row">${BOARDS.STATIONS.map((i) => field(`spaces.${i}.price`, `${esc(st.spec.spaces[i].name)} price`, { type: 'int', cls: 'narrow' })).join('')}</div>
@@ -256,7 +259,7 @@ export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' 
   };
   function num(path) { return `<input class="be-num" data-path="${path}" data-int="1" inputmode="numeric" value="${esc(getPath(st.spec, path))}" aria-label="${path}"><em class="be-err" data-err="${path}"></em>`; }
   function cardKind(deck, k) {
-    const defs = deck === 'chance' ? BOARDS.DEFAULT.CHANCE : BOARDS.DEFAULT.CHEST;
+    const defs = deck === 'fati' ? BOARDS.DEFAULT.FATI : BOARDS.DEFAULT.KASA;
     return defs[k] && defs[k].kind;
   }
 
@@ -268,7 +271,7 @@ export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' 
     pane.scrollTop = top;
     const reset = $('#be-reset', root);
     if (reset) reset.onclick = () => {
-      const c = BOARDS.classic();
+      const c = BOARDS.tycoon();
       BOARDS.STREET_GROUPS.forEach((g) => { st.spec.groups[g].houseCost = c.groups[g].houseCost; });
       BOARDS.LAYOUT.forEach((l, i) => { if (c.spaces[i].price !== undefined) st.spec.spaces[i].price = c.spaces[i].price; if (c.spaces[i].rent) st.spec.spaces[i].rent = [...c.spaces[i].rent]; });
       st.spec.stationRent = [...c.stationRent];
@@ -304,14 +307,19 @@ export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' 
       : `<span class="good">✓ Ready to play</span>${st.dirty ? ' <span class="muted small">· not saved yet</span>' : ''}`;
     $('#be-save', root).disabled = n > 0;
     $('#be-del', root).disabled = !(st.code && st.mine);
-    $('#be-share', root).innerHTML = st.code ? `Share code <b>${esc(st.code)}</b>${st.mine ? '' : ' <span class="muted small">(someone else\'s: Save makes your own copy)</span>'}` : '<span class="muted small">Not saved yet</span>';
+    $('#be-share', root).innerHTML = st.code ? `Share code <b>${esc(st.code)}</b>${st.mine ? '' : ' <span class="muted small">(someone else\'s: Save makes your own copy)</span> <button class="linkish" id="be-report">🚩 Report board</button>'}` : '<span class="muted small">Not saved yet</span>';
+    if ($('#be-report', root)) $('#be-report', root).onclick = async () => {
+      const reason = await askBoardReport(st.spec.name);
+      if (reason === null) return;
+      socket.emit('report', { kind: 'board', code: st.code, reason, ...auth() }, (r) => say(r.ok ? '🚩 Thank you. Your report was sent.' : `⚠️ ${esc(r.error)}`, r.ok ? 'good' : 'err'));
+    };
     const use = $('#be-use', root);
     if (use) use.disabled = n > 0 || st.dirty;
   }
   function tabOf(path) {
     const [a, b, c] = path.split('.');
     if (['name', 'title', 'logo', 'currency', 'goSalary', 'background'].includes(a)) return 'general';
-    if (a === 'chance' || a === 'chest') return 'cards';
+    if (a === 'fati' || a === 'kasa') return 'cards';
     if (a === 'groups') return c === 'houseCost' ? 'prices' : 'props';
     if (a === 'stationRent' || a === 'utilityMult') return 'prices';
     if (a === 'spaces') {
@@ -347,6 +355,15 @@ export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' 
         changed(true);
       } catch (err) { say(`⚠️ ${esc(err.message)}`, 'err'); }
     }
+  });
+  // The rule about pictures comes before the first file is picked. (A click on a label arrives once more on
+  // the input inside it, which is the one that opens the window for files.)
+  root.addEventListener('click', async (e) => {
+    const label = e.target.closest('label');
+    const input = e.target.matches('[data-photo]') ? e.target : label && label.querySelector('input[data-photo]');
+    if (!input || picturesOk()) return;
+    e.preventDefault();
+    if (await askPictures() && input.isConnected) input.click();
   });
   root.addEventListener('click', (e) => {
     const t = e.target.closest('[data-tab],[data-unphoto]');
@@ -398,7 +415,8 @@ export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' 
     if (!r.saved) { st.errors = r.errors; say(`⚠️ ${esc(r.errors[0].msg)}`, 'err'); return; }
     load(r.spec, { code: r.code, mine: true });
     await refreshList(`c:${r.code}`);
-    say(`💾 Saved <b>${esc(r.spec.name)}</b> · share code <b>${esc(r.code)}</b>`, 'good');
+    if (r.blocked.length) say(`💾 Saved <b>${esc(r.spec.name)}</b>. It says “${esc(r.blocked[0])}”, which belongs to somebody else: this board only works in private lobbies and can't be copied with its code.`, 'err');
+    else say(`💾 Saved <b>${esc(r.spec.name)}</b> · share code <b>${esc(r.code)}</b>`, 'good');
   };
   $('#be-dup', root).onclick = async () => {
     if (st.dirty || !st.code) {
@@ -452,8 +470,8 @@ export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' 
     const r = await call('delete', { code: st.code });
     if (!r.ok) { say(`⚠️ ${esc(r.error)}`, 'err'); return; }
     say(`🗑 Deleted ${esc(st.code)}`);
-    await openFrom({ template: 'mitropoly' });
-    await refreshList('t:mitropoly');
+    await openFrom({ template: 'tycoon' });
+    await refreshList('t:tycoon');
   };
   if (onUse) $('#be-use', root).onclick = () => onUse(st.code ? { code: st.code } : { template: st.source.replace('template:', '') });
   function close() {
@@ -469,6 +487,6 @@ export function openBoardEditor({ socket, auth, start = { template: 'mitropoly' 
 
   render();
   repaint();
-  refreshList(start.code ? `c:${start.code}` : `t:${start.template || 'mitropoly'}`).then(() => openFrom(start));
+  refreshList(start.code ? `c:${start.code}` : `t:${start.template || 'tycoon'}`).then(() => openFrom(start));
   return { close, state: st, select: selectSpace };
 }

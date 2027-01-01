@@ -1,3 +1,4 @@
+import NAMES from '/shared/names.js';
 import PD from '/shared/progressData.js';
 import { renderCustomizer, saveProfile, randomAvatar } from './customizer.js';
 import { mountProfile, badgeHtml, challengesHtml } from './profileView.js';
@@ -7,13 +8,14 @@ import { ACCESS, access, setAccess } from './a11y.js';
 import { LEVELS, ORDER } from './perf.js';
 import { isMobile } from './device.js';
 import { NEWS } from './news.js';
+import { FUN_NOTE } from './legal.js';
 import * as sfx from './sfx.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const TAB_KEY = 'mitropoly.menuTab';
-const RECENT_KEY = 'mitropoly.recent';
-const QUALITY_KEY = 'mitropoly.quality';
+const TAB_KEY = 'makpub.menuTab';
+const RECENT_KEY = 'makpub.recent';
+const QUALITY_KEY = 'makpub.quality';
 export const TABS = [['play', '🎲', 'Play'], ['character', '🧍', 'Character'], ['boards', '🎨', 'Boards'], ['profile', '🏅', 'Profile'], ['settings', '⚙️', 'Settings'], ['news', '📰', "What's new"]];
 
 export function recentLobbies() { try { const l = JSON.parse(localStorage.getItem(RECENT_KEY)); return Array.isArray(l) ? l.filter((r) => r && /^[A-Z0-9]{5}$/.test(r.code)) : []; } catch { return []; } }
@@ -101,7 +103,10 @@ export class Menu {
         <div class="join-row"><div class="code-boxes"><input id="join-code" maxlength="5" aria-label="Join with a code" autocomplete="off" autocapitalize="characters" autocorrect="off" inputmode="text" enterkeyhint="go" spellcheck="false">${'<i></i>'.repeat(5)}</div><button id="btn-join" class="btn big">Join</button></div></div>
       <p id="menu-error" class="error" role="alert"></p>
       <section id="mn-recent" class="hidden"><h3>Recent lobbies</h3><ul></ul></section>
-      <section id="mn-today" class="hidden"><h3>Today's challenges <button class="btn tiny ghost" id="mn-all">All of them</button></h3><div id="mn-challenges"></div></section>`;
+      <section id="mn-open" class="mn-open hidden"><h3>🌍 <span>Open lobbies</span></h3><ul class="mn-list"></ul></section>
+      <section id="mn-today" class="hidden"><h3>Today's challenges <button class="btn tiny ghost" id="mn-all">All of them</button></h3><div id="mn-challenges"></div></section>
+      <footer class="mn-legal"><p>${FUN_NOTE}</p><nav class="linkish-row" aria-label="Legal"><button data-legal="terms">Terms of Use</button><button data-legal="privacy">Privacy Policy</button><button data-legal="credits">Credits & Licences</button></nav></footer>`;
+    $('#pane-play').querySelectorAll('[data-legal]').forEach((b) => { b.onclick = () => this.api.legal(b.dataset.legal); });
     const name = $('#cz-name');
     name.addEventListener('input', () => { this.app.profile.name = name.value; saveProfile(this.app.profile); this.steps(); if (this.data) this.badge(this.data); });
     $('#mn-random').onclick = () => { this.app.profile.avatar = randomAvatar(); this.save(); this.looked = true; this.stage.play('cheer'); this.steps(); };
@@ -131,6 +136,7 @@ export class Menu {
   }
   /** Lobbies you were in: which are still open, and whether your game is running. */
   lobbies() {
+    this.openOnes();
     const list = recentLobbies();
     if (!list.length) return;
     this.app.socket.emit('lobbies', { codes: list.map((r) => r.code), clientId: this.app.session.clientId }, (r) => {
@@ -147,6 +153,17 @@ export class Menu {
     });
   }
 
+  /** Public lobbies that anybody may join. */
+  openOnes() {
+    this.app.socket.emit('openLobbies', null, (r) => {
+      const box = $('#mn-open');
+      if (!box || !r.ok) return;
+      box.classList.toggle('hidden', !r.list.length);
+      $('ul', box).innerHTML = r.list.map((l) => `<li><span><b>${esc(l.name)}</b><small>${esc(l.host)} · 👥 ${l.players}/${l.max}</small></span><button class="btn" data-code="${esc(l.code)}">Join</button></li>`).join('');
+      box.querySelectorAll('[data-code]').forEach((x) => { x.onclick = () => this.api.join(x.dataset.code); });
+    });
+  }
+
   // ---------------- character ----------------
   save() { saveProfile(this.app.profile); this.stage.set(this.app.profile.avatar, this.app.profile.image); }
   character(pane) {
@@ -157,7 +174,7 @@ export class Menu {
 
   // ---------------- boards ----------------
   boards(pane) {
-    pane.innerHTML = '<div class="mn-card mn-host"><div><h2>Monopoly boards</h2><p>Make your own board: names, prices, rents, cards and pictures. Everyone at your table plays on it.</p></div><button id="btn-boards" class="btn primary big">🎨 <span>Open the board editor</span></button></div><section><h3>Your boards</h3><ul class="mn-list"><li><span>Loading…</span></li></ul></section>';
+    pane.innerHTML = `<div class="mn-card mn-host"><div><h2>${NAMES.tycoon} boards</h2><p>Make your own board: names, prices, rents, cards and pictures. Everyone at your table plays on it.</p></div><button id="btn-boards" class="btn primary big">🎨 <span>Open the board editor</span></button></div><section><h3>Your boards</h3><ul class="mn-list"><li><span>Loading…</span></li></ul></section>`;
     $('#btn-boards').onclick = () => this.api.boards();
     this.app.socket.emit('boards', { op: 'list', clientId: this.app.session.clientId, secret: this.app.session.secret, name: this.app.profile.name }, (r) => {
       const ul = $('.mn-list', pane);
@@ -180,8 +197,11 @@ export class Menu {
       <h4>Easier to see</h4>${Object.entries(ACCESS).map(([k, l]) => check(`data-access="${k}"`, l, access[k])).join('')}
       <h4>In the games</h4>${S.checks.map(([label, get], i) => check(`data-check="${i}"`, label, get())).join('')}
       ${S.device()}
+      <h4>Blocked players</h4><div id="mn-blocked"></div>
+      <h4>Legal</h4><div class="linkish-row">${[['credits', 'Credits & Licences'], ['terms', 'Terms of Use'], ['privacy', 'Privacy Policy'], ['privacy', 'Delete my account and data']].map(([k, l]) => `<button data-legal="${k}">${l}</button>`).join(' &nbsp; ')}</div>
       <p class="muted">More settings are in ⚙️ once you are in the club.</p>`;
-    S.bindVolumes(pane); S.bindDevice(pane);
+    S.bindVolumes(pane); S.bindDevice(pane); S.blocked($('#mn-blocked', pane));
+    pane.querySelectorAll('[data-legal]').forEach((b) => { b.onclick = () => this.api.legal(b.dataset.legal); });
     pane.querySelectorAll('[data-lang]').forEach((b) => { b.onclick = () => { if (b.dataset.lang !== lang()) setLang(b.dataset.lang); }; });
     $('#mn-gfx', pane).onchange = (e) => localStorage.setItem(QUALITY_KEY, e.target.value);
     pane.querySelectorAll('[data-access]').forEach((c) => { c.onchange = () => setAccess(c.dataset.access, c.checked); });

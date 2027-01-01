@@ -7,13 +7,13 @@ npm run test:browser   # headless Chrome, a few minutes, local only for now
 
 | Suite | Covers |
 |---|---|
-| test/rules.js | Monopoly rule cases incl. rent mercy, free rent, card-driven rent |
-| test/simulate.js | 400 random bot Monopoly games, engine invariants |
+| test/rules.js | Mitro Tycoon rule cases incl. rent mercy, free rent, card-driven rent |
+| test/simulate.js | 400 random bot Mitro Tycoon games, engine invariants |
 | test/poker.js | hand ranking, ~14k simulated hands, chip conservation, side pots, hidden cards |
 | test/persist.js | bankroll save/reload, mid-hand disconnect, other lobbies, rebuys, key check, restart |
 | test/scoreboard.js | Profit / Rebuys / Total Loss arithmetic |
 | test/okey.js | rules, scoring modes, private racks, 3000 bot rounds |
-| test/extras.js | rebuy cooldown, darts server throws, cigarettes, Okey Plus wallets, shutdown refunds |
+| test/extras.js | rebuy cooldown, darts server throws, cigarettes, Okey 101 wallets, shutdown refunds |
 | test/darts.js | marks, 301/501, Cricket, Cricket-Style 21, personal bests |
 | test/bets.mjs | the poker bet box |
 | test/quality.mjs | **new** graphics presets, auto stepping, throttled windows ignored, Ultra by hand |
@@ -30,6 +30,11 @@ npm run test:browser   # headless Chrome, a few minutes, local only for now
 | test/browser-games.mjs | cigarettes, gifts, flick, darts turn, rent waiver, full Okey round |
 | test/browser-immersive.mjs | the immersive HUD |
 | test/browser-darts.mjs | darts menu, Cricket, Cricket-Style 21 |
+| test/safety.js | word filter, private and public lobbies, pictures, reports, bans, voice under 16, deleting an account (a real server) |
+| test/database.js | the same upgrade on PostgreSQL, and deleted things stay deleted; only by hand, with `TEST_DATABASE_URL` of an empty database |
+| test/legacy.js | wallets and boards from before the game had its name |
+| test/build.js | the public build: banned words, names, assets, licences; it starts by itself |
+| test/browser-safety.mjs | the age question, Legal pages, public lobbies, reporting, blocking, deleting an account |
 | test/colours.mjs | match my colours: whole body, cut-out, head and shoulders, empty picture |
 | test/diff.mjs | phone state patches rebuild the exact state |
 | test/mobile.mjs | every game by touch on an emulated phone and iPad, screens checked for covered or tiny controls |

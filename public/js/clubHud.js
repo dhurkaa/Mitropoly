@@ -2,15 +2,16 @@ import * as sfx from './sfx.js';
 import { isMobile, haptic } from './device.js';
 import { TABLES } from './tableList.js';
 import { ROLES } from './backRoomTables.js';
-import { RANK } from './liarsTable.js';
+import NAMES from '/shared/names.js';
+import { LIAR_CARDS, liarCardUrl } from './liarCards.js';
 import { poolBar, poolScore } from './poolHud.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
 const clock = (ms) => { const t = Math.ceil(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
-const HINT_KEY = 'mitropoly.bjHint';
-const AUTOTIP_KEY = 'mitropoly.autoTip';
+const HINT_KEY = 'makpub.bjHint';
+const AUTOTIP_KEY = 'makpub.autoTip';
 export const bjHint = () => localStorage.getItem(HINT_KEY) === 'on';
 export const setBjHint = (on) => localStorage.setItem(HINT_KEY, on ? 'on' : 'off');
 export const autoTip = () => localStorage.getItem(AUTOTIP_KEY) === 'on';
@@ -21,7 +22,7 @@ const K = (key) => (isMobile() ? '' : ` <kbd>${key}</kbd>`);
 export function clubLine(name, s) {
   if (!s) return '';
   if (name === 'blackjack') return s.phase === 'idle' ? `Bets ${fmt(s.min)}–${fmt(s.max)} Maka` : s.phase === 'betting' ? 'Placing bets' : 'Playing a hand';
-  if (name === 'liars') return s.game && s.phase !== 'idle' ? `${s.game.mode === 'deck' ? "Liar's Deck" : "Liar's Dice"} · round ${s.game.round}` : s.buyIn ? `Buy-in ${fmt(s.buyIn)} Maka` : '2–4 players, no buy-in';
+  if (name === 'liars') return s.game && s.phase !== 'idle' ? `${s.game.mode === 'deck' ? 'Cards' : "Liar's Dice"} · round ${s.game.round}` : s.buyIn ? `Buy-in ${fmt(s.buyIn)} Maka` : '2–4 players, no buy-in';
   if (name === 'pool') return s.game && s.phase !== 'idle' ? (s.game.mode === 'practice' ? 'Practice' : `${s.game.mode === '2v2' ? '2 against 2' : '1 against 1'} · ${s.game.teams.map((t) => t.wins).join('–')}`) : s.fee ? `Stake ${fmt(s.fee)} Maka` : '1–4 players';
   if (name === 'spy') return s.round && s.phase !== 'idle' ? `Round ${s.round.no}` : '3–8 players';
   return s.game && s.phase !== 'idle' ? (s.night ? `Night ${s.game.n}` : `Day ${s.game.n}`) : '5–16 players';
@@ -37,7 +38,7 @@ export class ClubHud {
     Object.assign(this, { app, me, toast, act, tip, rules, onView });
     this.el = { bar: $('#club-bar'), cap: $('#club-caption'), panel: $('#club-panel'), dark: $('#club-dark') };
     this.active = null;
-    this.pick = new Set();       // chosen cards at the Liar's Table
+    this.pick = new Set();       // chosen cards at Gënjeshtari
     this.bid = { count: 1, face: 2 };
     this.crossed = new Set();    // places you have ruled out
     this.logSeq = {};
@@ -89,7 +90,7 @@ export class ClubHud {
     if (!v) return false;
     const seat = v.seats.findIndex((s) => s && s.id === this.me);
     if (this.active === 'blackjack') return Boolean(v.me && (v.me.can || v.me.needInsurance || (v.phase === 'cut' && v.cut === seat)));
-    if (this.active === 'liars') return Boolean(v.game && ((v.phase === 'turn' && v.game.turn === seat) || (v.phase === 'roulette' && v.game.shooter === seat)));
+    if (this.active === 'liars') return Boolean(v.game && ((v.phase === 'turn' && v.game.turn === seat) || (v.phase === 'drink' && v.game.drinker === seat)));
     if (this.active === 'pool') return Boolean(v.game && ['shoot', 'choose'].includes(v.phase) && v.game.turn === seat);
     if (this.active === 'spy') return Boolean(v.round && ((v.phase === 'playing' && v.round.asker === this.me) || (v.phase === 'vote' && v.me && v.round.vote.target !== this.me && v.round.vote.votes[this.me] === undefined) || (v.phase === 'final' && v.me && !v.round.final.includes(this.me))));
     return Boolean(v.me && (v.me.yourTurn || (v.phase === 'vote' && v.me.alive && v.me.role !== 'narrator' && v.game.votes[this.me] === undefined)));
@@ -146,10 +147,10 @@ export class ClubHud {
   // ---------------- words ----------------
   caption(name, text, ev = {}) {
     if (this.active ? this.active !== name : false) return;
-    const who = { poker: '🎩 Dealer', blackjack: '🎩 Dealer', werewolf: '📖 Narrator', spy: '🕵️ Spy table', liars: '🔫', pool: '🎱' }[name];
+    const who = { poker: '🤵 Dealer', blackjack: '🤵 Dealer', werewolf: '📖 Narrator', spy: `🕵️ ${NAMES.spy}`, liars: '🌶️', pool: '🎱' }[name];
     const seat = name === 'liars' && ev.seat !== undefined && this.tables[name].state.seats[ev.seat];
     const speaker = name === 'liars' && seat && ['play', 'bid', 'liar'].includes(ev.t) ? esc(seat.name) : who;
-    this.el.cap.innerHTML = `<b>${speaker}</b> ${esc(text)}`;
+    this.el.cap.innerHTML = `<b>${speaker}</b> ${ev.t === 'liar' ? 'GËNJESHTAR! <span class="muted">(Liar!)</span>' : esc(text)}`;
     this.el.cap.className = ev.big || ev.t === 'liar' ? 'big' : '';
     this.capUntil = performance.now() + Math.max(1700, 1100 + text.length * 45);
   }
@@ -209,7 +210,7 @@ export class ClubHud {
     const k = v.seats.findIndex((s) => s && s.id === this.me);
     const btn = (c, label, key, cls = '', on = true) => `<button class="btn big ${cls} ${v.me && v.me.hint === c && bjHint() ? 'hinted' : ''}" data-c="${c}" ${on ? '' : 'disabled'}>${label}${key ? K(key) : ''}</button>`;
     const tipping = this.sub === 'tip' ? `<div class="cb-row">Tip the dealer: ${[5, 10, 25].map((n) => `<button class="btn small" data-c="tip:${n}">${n}</button>`).join('')}</div>` : '';
-    const tip = '<button class="btn icon" data-c="sub:tip" title="Tip the dealer" aria-label="Tip the dealer">🎩</button>';
+    const tip = '<button class="btn icon" data-c="sub:tip" title="Tip the dealer" aria-label="Tip the dealer">🪙</button>';
     const rules = '<button class="btn icon" data-c="rules" title="Rules" aria-label="Rules">📜</button>';
     if (v.phase === 'idle' || v.phase === 'betting') {
       const bet = v.bets[k] || 0;
@@ -258,29 +259,29 @@ export class ClubHud {
       const w = g && v.phase === 'over' ? g.players.find((p) => p.id === g.winner) : null;
       return {
         status: w ? `🏆 <b class="gold">${esc(w.name)}</b> is the last one sitting!` : n < 2 ? 'Waiting for one more player…' : `Ready when you are.${v.buyIn ? ` Everybody puts in <b>${fmt(v.buyIn)} Maka</b>.` : ''}`,
-        main: v.phase === 'over' ? '' : `<button class="btn big primary" data-c="start:deck" ${n < 2 ? 'disabled' : ''}>🃏 Liar's Deck</button><button class="btn big" data-c="start:dice" ${n < 2 ? 'disabled' : ''}>🎲 Liar's Dice</button>${rules}`,
+        main: v.phase === 'over' ? '' : `<button class="btn big primary" data-c="start:deck" ${n < 2 ? 'disabled' : ''}>🃏 ${NAMES.liars}</button><button class="btn big" data-c="start:dice" ${n < 2 ? 'disabled' : ''}>🎲 Liar's Dice</button>${rules}`,
       };
     }
     const me = v.me;
     const seat = v.seats.findIndex((s) => s && s.id === this.me);
     const at = (k) => { const p = g.players.find((x) => x.seat === k); return p ? esc(p.name) : '…'; };
-    if (v.phase === 'roulette') {
-      if (g.shooter !== seat) return { status: `😰 ${at(g.shooter)} has to pull the trigger…` };
-      const p = g.players.find((x) => x.seat === seat);
-      return { status: `Your turn with the revolver. <span class="muted">Survived ${p.pulls} of 6.</span>`, main: '<button class="btn big danger" data-c="pull">🔫 Pull the trigger</button>' };
+    if (v.phase === 'drink') {
+      const p = g.players.find((x) => x.seat === g.drinker);
+      if (g.drinker !== seat) return { status: `😰 ${at(g.drinker)} has to drink cup ${p.cups + 1} of 6…` };
+      return { status: `Cup ${p.cups + 1} of 6. One of the ${6 - p.cups} left is the chili.`, main: '<button class="btn big danger" data-c="drink">🌶️ Drink it</button>' };
     }
     if (!me) return { status: 'A game is running. You can play in the next one.' };
-    if (!me.alive) return { status: '👻 You are out. Watch the others sweat.' };
+    if (!me.alive) return { status: '🥛 You are out. Sip your milk and watch the others sweat.' };
     const mine = g.turn === seat;
-    const claim = g.mode === 'deck' && g.last ? `${at(g.last.seat)} says: ${g.last.count} ${RANK[g.table]}${g.last.count > 1 ? 's' : ''}.` : g.bid ? `${at(g.bid.seat)} says: ${g.bid.count} × ${'⚀⚁⚂⚃⚄⚅'[g.bid.face - 1]}.` : '';
-    const liar = me.canCall && mine ? `<button class="btn big danger" data-c="liar">🫵 LIAR!${K('L')}</button>` : '';
+    const claim = g.mode === 'deck' && g.last ? `${at(g.last.seat)} says: ${g.last.count} ${LIAR_CARDS[g.table].name}.` : g.bid ? `${at(g.bid.seat)} says: ${g.bid.count} × ${'⚀⚁⚂⚃⚄⚅'[g.bid.face - 1]}.` : '';
+    const liar = me.canCall && mine ? `<button class="btn big danger" data-c="liar">🫵 GËNJESHTAR!${K('L')}</button>` : '';
     if (g.mode === 'deck') {
       // Your cards are in your hands (Space). The bar shows them when you have to choose.
-      const cards = !mine && !this.app.peeking ? this.peekButton('🂠 My cards') : `<div class="lc-hand ${mine && !me.mustCall ? '' : 'idle'}">${me.hand.map((c) => `<button class="lc ${c.k === 'Q' ? 'red' : ''} ${c.k === 'J' ? 'joker' : ''} ${this.pick.has(c.c) ? 'on' : ''}" data-c="card:${c.c}" ${mine && !me.mustCall ? '' : 'disabled'} aria-label="${c.k === 'J' ? 'Joker' : RANK[c.k]}">${c.k === 'J' ? '🃏' : c.k}</button>`).join('')}</div>`;
+      const cards = !mine && !this.app.peeking ? this.peekButton('🂠 My cards') : `<div class="lc-hand ${mine && !me.mustCall ? '' : 'idle'}">${me.hand.map((c) => `<button class="lc pic ${this.pick.has(c.c) ? 'on' : ''}" style="background-image:url(${liarCardUrl(c.k)})" data-c="card:${c.c}" ${mine && !me.mustCall ? '' : 'disabled'} aria-label="${LIAR_CARDS[c.k].name}" title="${LIAR_CARDS[c.k].name}"></button>`).join('')}</div>`;
       const s = this.pick.size;
       return {
-        status: mine ? (me.mustCall ? `${claim} <b>You have to call.</b>` : `${claim} <b>Your turn: ${RANK[g.table]}s.</b>`) : `${claim} <span class="muted">${at(g.turn)} is thinking…</span>`,
-        main: `${cards}${mine && !me.mustCall ? `<button class="btn big primary" data-c="playCards" ${s ? '' : 'disabled'}>${s ? `Play ${s} as ${RANK[g.table]}${s > 1 ? 's' : ''}` : 'Pick 1–3 cards'}${s ? K('P') : ''}</button>` : ''}${liar}`,
+        status: mine ? (me.mustCall ? `${claim} <b>You have to call.</b>` : `${claim} <b>Your turn: ${LIAR_CARDS[g.table].name}.</b>`) : `${claim} <span class="muted">${at(g.turn)} is thinking…</span>`,
+        main: `${cards}${mine && !me.mustCall ? `<button class="btn big primary" data-c="playCards" ${s ? '' : 'disabled'}>${s ? `Play ${s} as ${LIAR_CARDS[g.table].name}` : 'Pick 1–3 cards'}${s ? K('P') : ''}</button>` : ''}${liar}`,
       };
     }
     const ok = !g.bid || this.bid.count > g.bid.count || (this.bid.count === g.bid.count && this.bid.face > g.bid.face);
@@ -301,9 +302,9 @@ export class ClubHud {
     const rules = '<button class="btn icon" data-c="rules" title="Rules" aria-label="Rules">📜</button>';
     if (!r || v.phase === 'idle' || v.phase === 'reveal') {
       const w = r && r.result;
-      const text = { caught: 'The spy was caught!', innocent: 'You convicted an innocent player. The spy wins!', guessed: 'The spy named the place!', wrong: 'The spy guessed wrong!', undecided: 'Nobody was convicted. The spy gets away!', void: 'The round was called off.' };
+      const text = { caught: 'The spy was caught!', innocent: 'You convicted an innocent player. The spy wins!', guessed: 'The spy named the place!', wrongGuess: 'The spy named the wrong place!', undecided: 'Nobody was convicted. The spy gets away!', void: 'The round was called off.' };
       return {
-        status: w ? `<b class="gold">${text[w.how] || 'The round is over.'}</b> ${this.name(w.spy)} was the spy at <b>${esc(w.location)}</b>.` : n < 3 ? `Waiting for ${3 - n} more player${n === 2 ? '' : 's'}…` : 'Everybody here? One of you will be the spy.',
+        status: w ? `<b class="gold">${text[w.how] || 'The round is over.'}</b> ${this.name(w.spy)} was the spy at <b>${esc(w.location)}</b>${r.en && r.en[w.location] ? ` (${esc(r.en[w.location])})` : ''}.` : n < 3 ? `Waiting for ${3 - n} more player${n === 2 ? '' : 's'}…` : 'Everybody here? One of you will be the spy.',
         main: v.phase === 'idle' ? `<button class="btn big primary" data-c="start" ${n < 3 ? 'disabled' : ''}>🕵️ Start a round</button>${this.app.room.hostId === this.me ? '<button class="btn" data-c="ownPlaces">➕ Own places</button>' : ''}${rules}` : '',
       };
     }
@@ -319,7 +320,7 @@ export class ClubHud {
     if (v.phase === 'final') return { status: '⏱️ <b>Time is up. Who is the spy?</b>', main: r.final.includes(this.me) ? '<span class="muted">Waiting for the others…</span>' : this.people('suspect', others) };
     const asking = r.asker === this.me;
     const me = r.players.find((p) => p.id === this.me);
-    const list = this.sub === 'places' || this.sub === 'guess' ? `<div class="cb-places ${this.sub}">${this.sub === 'guess' ? '<p>Where are they? Tap the place.</p>' : ''}${r.list.map((l, i) => `<button data-c="place:${i}" data-name="${esc(l)}" class="${this.sub === 'places' && this.crossed.has(l) ? 'off' : ''}">${esc(l)}</button>`).join('')}</div>` : '';
+    const list = this.sub === 'places' || this.sub === 'guess' ? `<div class="cb-places ${this.sub}">${this.sub === 'guess' ? '<p>Where are they? Tap the place.</p>' : ''}${r.list.map((l, i) => `<button data-c="place:${i}" data-name="${esc(l)}" class="${this.sub === 'places' && this.crossed.has(l) ? 'off' : ''}">${esc(l)}${r.en && r.en[l] ? `<small>${esc(r.en[l])}</small>` : ''}</button>`).join('')}</div>` : '';
     return {
       status: asking ? '🔦 <b>You ask the next question.</b> Say it out loud, then tap who you asked:' : `🔦 ${this.name(r.asker)} asks the next question.`,
       main: `${this.sub === 'accuse' ? `<span>Who is the spy?</span>${this.people('accuse', others)}<button class="btn ghost" data-c="sub:accuse">Cancel</button>` : `${asking ? this.people('ask', others.filter((p) => p.id !== r.before || others.length === 1)) : ''}
@@ -376,11 +377,11 @@ export class ClubHud {
     }
     if (name === 'blackjack') {
       const net = new Map(v.session.map((s) => [s.name, s.net]));
-      return `<table class="score-table"><thead><tr><th>Player</th><th class="num">Bet</th><th class="num">Tonight</th></tr></thead><tbody>${here.map((p) => { const h = v.round && v.round.hands.filter((x) => x.id === p.id); const bet = h && h.length ? h.reduce((a, x) => a + x.bet, 0) : v.bets[p.seat] || 0; const n = net.get(p.name) || 0; return `<tr class="${p.id === this.me ? 'me' : ''}"><td>${esc(p.name)}</td><td class="num">${bet || ''}</td><td class="num">${n > 0 ? '+' : n < 0 ? '−' : ''}${fmt(Math.abs(n))}</td></tr>`; }).join('')}</tbody></table><p class="muted small">🎩 Dealer tips tonight: <b>${fmt(v.tips)} Maka</b></p>`;
+      return `<table class="score-table"><thead><tr><th>Player</th><th class="num">Bet</th><th class="num">Tonight</th></tr></thead><tbody>${here.map((p) => { const h = v.round && v.round.hands.filter((x) => x.id === p.id); const bet = h && h.length ? h.reduce((a, x) => a + x.bet, 0) : v.bets[p.seat] || 0; const n = net.get(p.name) || 0; return `<tr class="${p.id === this.me ? 'me' : ''}"><td>${esc(p.name)}</td><td class="num">${bet || ''}</td><td class="num">${n > 0 ? '+' : n < 0 ? '−' : ''}${fmt(Math.abs(n))}</td></tr>`; }).join('')}</tbody></table><p class="muted small">🪙 Dealer tips tonight: <b>${fmt(v.tips)} Maka</b></p>`;
     }
     if (name === 'spy') return `<table class="score-table"><thead><tr><th>Player</th><th class="num">Points</th></tr></thead><tbody>${here.map((p) => `<tr class="${p.id === this.me ? 'me' : ''}"><td>${esc(p.name)}</td><td class="num">${(v.scores.find((s) => s.id === p.id) || {}).points || 0}</td></tr>`).join('')}</tbody></table>`;
     const wins = new Map(v.session.map((s) => [s.name, s.wins || 0]));
-    return `<table class="score-table"><thead><tr><th>Player</th><th></th><th class="num">Wins</th></tr></thead><tbody>${here.map((p) => { const q = v.game && v.phase !== 'idle' ? v.game.players.find((x) => x.id === p.id) : null; const note = !q ? '' : !q.alive ? '👻 out' : name === 'liars' ? `🔫 ${q.pulls}/6` : ''; return `<tr class="${p.id === this.me ? 'me' : ''}"><td>${esc(p.name)}${q && q.role && (!q.alive || q.id === this.me || v.phase === 'over' || (v.me && v.me.ghost)) ? ` ${q.alive && q.id === this.me ? '' : ROLES[q.role].icon}` : ''}</td><td>${note}</td><td class="num">${wins.get(p.name) || 0}</td></tr>`; }).join('')}</tbody></table>`;
+    return `<table class="score-table"><thead><tr><th>Player</th><th></th><th class="num">Wins</th></tr></thead><tbody>${here.map((p) => { const q = v.game && v.phase !== 'idle' ? v.game.players.find((x) => x.id === p.id) : null; const note = !q ? '' : !q.alive ? '👻 out' : name === 'liars' ? `🌶️ ${q.cups}/6` : ''; return `<tr class="${p.id === this.me ? 'me' : ''}"><td>${esc(p.name)}${q && q.role && (!q.alive || q.id === this.me || v.phase === 'over' || (v.me && v.me.ghost)) ? ` ${q.alive && q.id === this.me ? '' : ROLES[q.role].icon}` : ''}</td><td>${note}</td><td class="num">${wins.get(p.name) || 0}</td></tr>`; }).join('')}</tbody></table>`;
   }
 
   renderPanel(v) {

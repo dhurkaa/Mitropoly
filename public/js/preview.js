@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { Avatar, createToken, EMOTES } from './avatar.js';
+import { Avatar, EMOTES } from './avatar.js';
+import { createToken } from './pieces.js';
 
 /** Spotlit turntable stage for the character editor. */
 export class AvatarStage {

@@ -45,7 +45,7 @@ function hookPoker(room, g) {
   };
 }
 
-function hookMonopoly(room, g) {
+function hookTycoon(room, g) {
   const pr = room.progress;
   tap(g, 'emit', (e) => {
     if (e.t === 'buy') { pr.add(e.pid, 'mo.buy'); if (e.auction) pr.add(e.pid, 'mo.auction'); }
@@ -54,12 +54,12 @@ function hookMonopoly(room, g) {
     else if (e.t === 'waive') pr.add(e.owner, 'mo.waive');
     else if (e.t === 'build' && g.props[e.space].houses === 5) pr.add(e.pid, 'mo.hotel');
     else if (e.t === 'jail') pr.add(e.pid, 'mo.jail');
-    else if (e.t === 'move' && g.B.SPACES[e.to].type === 'parking') pr.add(e.pid, 'mo.parking');
+    else if (e.t === 'move' && g.B.SPACES[e.to].type === 'cafe') pr.add(e.pid, 'mo.parking');
     else if (e.t === 'tradeDone') { pr.add(e.from, 'mo.trades'); pr.add(e.to, 'mo.trades'); }
     else if (e.t === 'win') {
       pr.add(e.pid, 'mo.wins');
       g.players.forEach((p) => pr.add(p.id, 'mo.games'));
-      pr.game('monopoly', g.players.map((p) => ({ id: p.id, won: p.id === e.pid })));
+      pr.game('tycoon', g.players.map((p) => ({ id: p.id, won: p.id === e.pid })));
       room.celebrate(e.pid);
     }
   });
@@ -148,7 +148,7 @@ function hookClub(room) {
     const seat = (k) => (liars.game.players.find((p) => p.seat === k) || {}).id;
     if (e.t === 'liar') liars.caller = seat(e.seat);
     else if ((e.t === 'reveal' || e.t === 'revealDice') && e.lied) pr.add(liars.caller, 'li.caught', 1, liars.readyAt);
-    else if (e.t === 'click') { pr.add(seat(e.seat), 'li.survived', 1, liars.readyAt); pr.best(seat(e.seat), 'li.pulls', e.pulls, liars.readyAt); }
+    else if (e.t === 'water') { pr.add(seat(e.seat), 'li.survived', 1, liars.readyAt); pr.best(seat(e.seat), 'li.cups', e.cups, liars.readyAt); }
   });
   liars.onOver = ({ winner, players }) => {
     if (!winner) return;
@@ -199,4 +199,4 @@ function hookProgress(room) {
   hookClub(room);
 }
 
-module.exports = { hookProgress, hookMonopoly, D };
+module.exports = { hookProgress, hookTycoon, D };

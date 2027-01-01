@@ -23,7 +23,7 @@ export const ZONES = {
   main: { name: 'Main Hall', x0: -15, x1: 15, z0: -11, z1: 11, icon: '🎲' },
   games: { name: 'Games Room', x0: -35, x1: -15.3, z0: -11, z1: 1.85, icon: '🎱' },
   back: { name: 'Back Room', x0: -35, x1: -15.3, z0: 2.15, z1: 12.85, icon: '🕵️' },
-  liars: { name: "Liar's Corner", x0: -35, x1: -15.3, z0: 13.15, z1: 25, icon: '🔫' },
+  liars: { name: "Liar's Corner", x0: -35, x1: -15.3, z0: 13.15, z1: 25, icon: '🌶️' },
   entrance: { name: 'Entrance', x0: -15, x1: -3.15, z0: 11.3, z1: 25, icon: '🚪' },
   hall: { name: 'Hallway', x0: -2.85, x1: 2.85, z0: 11.3, z1: 19.85, icon: '🖼️' },
   rest: { name: 'Restroom', x0: -2.85, x1: 2.85, z0: 20.15, z1: 25, icon: '🚻' },

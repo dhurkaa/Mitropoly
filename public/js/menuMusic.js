@@ -1,7 +1,7 @@
 import * as A from './audio.js';
 
 /** Soft lounge music for the menu: an electric piano, a walking bass and brushes, made up as it goes. */
-const KEY = 'mitropoly.menuMusic';
+const KEY = 'makpub.menuMusic';
 export const musicOn = () => localStorage.getItem(KEY) !== 'off';
 const BEAT = 60 / 84;
 // Chords as notes above C3, and where the bass walks.

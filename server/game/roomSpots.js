@@ -1,5 +1,7 @@
 'use strict';
 
+const NAMES = require('./names');
+
 /**
  * Fixed spots in the club room the server needs to know about (for cigarette butts): every
  * ashtray, the fireplace, the smoke alarm, the tables a butt can roll under. Shared: the browser
@@ -8,8 +10,8 @@
  */
 
 const ASHTRAYS = [
-  { x: -5.15, y: 0.781, z: 1.55, where: 'the Monopoly table' },
-  { x: -7.25, y: 0.781, z: -0.55, where: 'the Monopoly table' },
+  { x: -5.15, y: 0.781, z: 1.55, where: `the ${NAMES.tycoon} table` },
+  { x: -7.25, y: 0.781, z: -0.55, where: `the ${NAMES.tycoon} table` },
   { x: 4.95, y: 0.781, z: -0.05, where: 'the poker table', color: '#a7b9a0' },
   { x: 7.45, y: 0.781, z: 1.05, where: 'the poker table', color: '#a7b9a0' },
   { x: -10.16, y: 0.761, z: 6.86, where: 'the Okey table', color: '#c4a88f' },
@@ -18,10 +20,10 @@ const ASHTRAYS = [
   { x: 2.6, y: 1.11, z: -8.9, where: 'the bar', color: '#9fb3c8' },
   { x: -0.45, y: 0.48, z: 8.35, where: 'the coffee table', color: '#c8b28f' },
   { x: 9.56, y: 0.781, z: 6.93, where: 'the Blackjack table', color: '#a7b9a0' },
-  { x: -19.09, y: 0.781, z: 8.14, where: 'the Spy table' },
+  { x: -19.09, y: 0.781, z: 8.14, where: `the ${NAMES.spy} table` },
   { x: -28.73, y: 0.781, z: 8.77, where: 'the Werewolf table' },
   { x: -29.27, y: 0.781, z: 6.03, where: 'the Werewolf table' },
-  { x: -28.21, y: 0.781, z: 19.76, where: "the Liar's Table" },
+  { x: -28.21, y: 0.781, z: 19.76, where: `the ${NAMES.liars}` },
   { x: -12.6, y: 1.11, z: 23.5, where: 'the coat check', color: '#9fb3c8' },
   { x: 10.6, y: 1.115, z: 23.6, where: 'the VIP bar', color: '#c8b28f' },
   { x: -24.4, y: 1.06, z: -10.1, where: 'a high table in the Games Room' },
@@ -49,13 +51,13 @@ const CAT = [
 ];
 const SMOKE_ALARM = { x: 2, y: 4.57, z: 3 };
 const UNDER_TABLES = [
-  { x: -6.2, y: 0.01, z: 0.5, name: 'the Monopoly table' },
+  { x: -6.2, y: 0.01, z: 0.5, name: `the ${NAMES.tycoon} table` },
   { x: 6.2, y: 0.01, z: 0.5, name: 'the poker table' },
   { x: -10.6, y: 0.01, z: 7.3, name: 'the Okey table' },
   { x: 9.3, y: 0.01, z: 7.5, name: 'the Blackjack table' },
-  { x: -19.4, y: 0.01, z: 7.4, name: 'the Spy table' },
+  { x: -19.4, y: 0.01, z: 7.4, name: `the ${NAMES.spy} table` },
   { x: -29, y: 0.01, z: 7.4, name: 'the Werewolf table' },
-  { x: -28.6, y: 0.01, z: 19.2, name: "the Liar's Table" },
+  { x: -28.6, y: 0.01, z: 19.2, name: `the ${NAMES.liars}` },
   { x: -27.5, y: 0.01, z: -4.8, name: 'the pool table' },
 ];
 /** The areas of the club: the same boxes as in public/js/venueLayout.js (test/venue.mjs compares them). */

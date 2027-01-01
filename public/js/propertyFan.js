@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mix, groupMark, fit, houseIcon } from './boardArt.js';
+import { DISPLAY } from './brand.js';
 
 const CARD_W = 0.105;
 const CARD_H = 0.15;
@@ -6,40 +8,36 @@ const DIST = 0.5;     // in front of the camera
 const RADIUS = 0.55;  // the fan is a slice of a circle below the view
 const texCache = new Map();
 
-/** Title-deed card face: colour band with the name, rent now, buildings, MORTGAGED stamp. */
+/** The card of a property: a coloured spine with the mark of its group, the name, the rent now, buildings, a stamp when mortgaged. */
 function deedTexture(c) {
   const key = JSON.stringify(c);
   if (texCache.has(key)) return texCache.get(key);
   const cv = document.createElement('canvas');
   cv.width = 256; cv.height = 366;
   const g = cv.getContext('2d');
-  g.fillStyle = '#fdfcf7';
-  g.beginPath(); g.roundRect(0, 0, 256, 366, 18); g.fill();
-  g.strokeStyle = '#1a1a1a'; g.lineWidth = 3;
-  g.beginPath(); g.roundRect(10, 10, 236, 346, 12); g.stroke();
-  g.fillStyle = c.color || '#555';
-  g.fillRect(18, 18, 220, 92);
-  g.fillStyle = '#fff';
-  g.textAlign = 'center';
-  g.font = '600 15px Inter, "Segoe UI", sans-serif';
-  g.fillText(c.kind, 128, 40);
-  g.font = '700 26px Fredoka, "Segoe UI", sans-serif';
-  const words = c.name.split(' ');
+  const color = c.color || '#5b6577';
+  g.beginPath(); g.roundRect(0, 0, 256, 366, 26); g.clip();
+  g.fillStyle = mix(color, '#fff8e8', 0.8); g.fillRect(0, 0, 256, 366);
+  g.fillStyle = color; g.fillRect(0, 0, 52, 366);
+  g.save(); g.translate(26, 34); groupMark(g, c.group, 15); g.restore();
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  // Reading up the spine: which set it belongs to.
+  g.save(); g.translate(27, 214); g.rotate(-Math.PI / 2); g.fillStyle = 'rgba(255,255,255,.9)'; fit(g, c.kind, 0, 0, 260, 21, 600); g.restore();
+  const X = 154;
+  g.fillStyle = '#2a2233';
   const lines = [];
   let line = '';
-  words.forEach((w) => { const n = line ? `${line} ${w}` : w; if (g.measureText(n).width > 205 && line) { lines.push(line); line = w; } else line = n; });
+  g.font = `700 27px ${DISPLAY}`;
+  c.name.split(' ').forEach((w) => { const n = line ? `${line} ${w}` : w; if (g.measureText(n).width > 180 && line) { lines.push(line); line = w; } else line = n; });
   if (line) lines.push(line);
-  lines.slice(0, 2).forEach((l, i) => g.fillText(l, 128, (lines.length > 1 ? 66 : 78) + i * 28));
-  g.fillStyle = '#1a1a1a';
-  g.font = '500 19px Inter, "Segoe UI", sans-serif';
-  g.fillText('Rent now', 128, 150);
-  g.font = '700 30px Fredoka, "Segoe UI", sans-serif';
-  g.fillText(c.rent, 128, 186);
-  g.font = '28px "Segoe UI Emoji", sans-serif';
-  g.fillText(c.houses === 5 ? '🏨' : '🏠'.repeat(c.houses) || ' ', 128, 236);
-  g.font = '500 16px Inter, "Segoe UI", sans-serif';
-  g.fillStyle = '#555';
-  c.lines.forEach((l, i) => g.fillText(l, 128, 280 + i * 22));
+  const shown = lines.slice(0, 3);
+  shown.forEach((l, i) => fit(g, l, X, 62 + (i - (shown.length - 1) / 2) * 29, 186, 27));
+  g.fillStyle = '#fffdf6'; g.beginPath(); g.roundRect(68, 118, 172, 78, 16); g.fill();
+  g.fillStyle = 'rgba(42,34,51,.65)'; g.font = '500 17px Inter, "Segoe UI", sans-serif'; g.fillText('Rent now', X, 138);
+  g.fillStyle = '#2a2233'; fit(g, c.rent, X, 170, 156, 30);
+  for (let k = 0; k < (c.houses === 5 ? 1 : c.houses); k++) houseIcon(g, c.houses === 5 ? X : X + (k - (c.houses - 1) / 2) * 38, 228, c.houses === 5);
+  g.fillStyle = 'rgba(42,34,51,.75)'; g.font = '500 16px Inter, "Segoe UI", sans-serif';
+  c.lines.forEach((l, i) => g.fillText(l, X, 278 + i * 23));
   if (c.mortgaged) {
     g.save();
     g.translate(128, 200);
@@ -48,7 +46,7 @@ function deedTexture(c) {
     g.strokeRect(-110, -26, 220, 52);
     g.fillStyle = 'rgba(200,30,30,0.85)';
     g.font = '800 30px Inter, "Segoe UI", sans-serif';
-    g.fillText('MORTGAGED', 0, 11);
+    g.fillText('MORTGAGED', 0, 2);
     g.restore();
   }
   const t = new THREE.CanvasTexture(cv);
@@ -60,7 +58,7 @@ function deedTexture(c) {
 }
 
 /**
- * Your property cards, fanned out in front of you (P at the Monopoly table).
+ * Your property cards, fanned out in front of you (P at the Mitro Tycoon table).
  * They're children of the camera, drawn over everything. Click one to pick it; the HUD shows what
  * you can do with it (build, sell, mortgage).
  */

@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import NAMES from '/shared/names.js';
 import SPOTS from '/shared/roomSpots.js';
 import { CLUB_TABLES, zoneAt } from './venueLayout.js';
 import { BlackjackTable } from './blackjackTable.js';
-import { LiarsTable, RANK } from './liarsTable.js';
-import { SpyTable, WerewolfTable, ROLES } from './backRoomTables.js';
+import { LiarsTable } from './liarsTable.js';
+import { drawLiarCard } from './liarCards.js';
+import { SpyTable, WerewolfTable, ROLES, ROLE_ART } from './backRoomTables.js';
 import { PoolTable3D } from './poolTable.js';
 import { Held } from './held.js';
 import { mergeStatic } from './perf.js';
@@ -56,9 +58,27 @@ export class ClubWorld {
       tb.onView = (v) => { this.ghosts(); this.hold(); this.chalk(); this.onView(name, v); };
       tb.onEvent = (ev) => this.onEvent(name, ev);
       tb.onPuff = (pos) => { for (let i = 0; i < 26; i++) world.smoke.emit(pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.5, Math.random() * 0.7, (Math.random() - 0.5) * 0.5)), { vel: new THREE.Vector3((Math.random() - 0.5) * 0.7, 0.25 + Math.random() * 0.5, (Math.random() - 0.5) * 0.7), size: 0.13, life: 1.5 + Math.random() * 0.8, opacity: 0.5, grow: 0.28, color: '#e6e2da' }); };
+      tb.onErrand = (k, err) => { const s = tb.state && tb.state.seats[k]; const e = s && world.players.get(s.id); if (e) e.errand = err; };
+      tb.onHeat = (av, kind) => this.heat(av, kind);
       upgrade(tb.root);
       mergeStatic(tb.statics);
     });
+  }
+
+  /** Steam from the ears, a flame from the mouth, smoke when it's over. In your own face it stays below your eyes. */
+  heat(av, kind) {
+    const w = this.world;
+    const yaw = av.group.rotation.y;
+    const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+    const r = (n) => (Math.random() - 0.5) * n;
+    if (kind === 'steam') {
+      const side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).multiplyScalar(Math.random() < 0.5 ? 1 : -1);
+      w.smoke.emit(av.headWorld().addScaledVector(side, 0.17), { vel: side.clone().multiplyScalar(0.9).add(new THREE.Vector3(r(0.1), 0.35, r(0.1))), size: 0.045, life: 0.8, opacity: 0.6, grow: 0.16, color: '#ffffff' });
+      return;
+    }
+    const mouth = av.mouthWorld().addScaledVector(fwd, 0.05);
+    const c = kind === 'fire' ? ['#ffd23c', '#ff8a1c', '#ff4a10'][Math.floor(Math.random() * 3)] : '#9a948c';
+    w.smoke.emit(mouth, { vel: fwd.clone().multiplyScalar(kind === 'fire' ? 2.3 + Math.random() : 0.4).add(new THREE.Vector3(r(0.5), 0.1 + r(0.4), r(0.5))), size: 0.05, life: kind === 'fire' ? 0.45 : 1.1, opacity: 0.85, grow: kind === 'fire' ? 0.3 : 0.14, color: c, spark: kind === 'fire', force: kind === 'fire' });
   }
 
   /** Tonight's scores on the chalkboards. Drawn from what has been shown, so they never run ahead of the cards. */
@@ -70,7 +90,7 @@ export class ClubWorld {
       lists: [{ head: 'Player', unit: 'Maka', rows: ranked(bj.session, 'net').map(([n, x]) => [n, fmtProfit(x)]) }],
       foot: `Dealer tips tonight: ${bj.tips || 0} Maka`,
     });
-    this.slates.back.set({ title: 'The Back Room', lists: [{ head: 'Spy', unit: 'points', rows: ranked(v('spy').scores, 'points') }, { head: 'Werewolf', unit: 'wins', rows: ranked(v('werewolf').session, 'wins') }] });
+    this.slates.back.set({ title: 'The Back Room', lists: [{ head: NAMES.spy, unit: 'points', rows: ranked(v('spy').scores, 'points') }, { head: 'Werewolf', unit: 'wins', rows: ranked(v('werewolf').session, 'wins') }] });
     this.slates.liars.set({ title: 'Last one sitting', lists: [{ head: 'Liar', unit: 'wins', rows: ranked(v('liars').session, 'wins') }] });
     const g = v('pool').game;
     const side = (i) => g.teams[i].players.map((p) => p.name).join(' & ');
@@ -107,14 +127,14 @@ export class ClubWorld {
     if (!this.hears(tb)) return;
     this.onCaption(name, text, ev);
     const w = this.world;
-    // Players say their own lines at the Liar's Table: their recording, or the announcer.
+    // Players say their own lines at Gënjeshtari: their recording, or the announcer.
     const own = name === 'liars' && ['play', 'bid', 'liar'].includes(ev.t) ? tb.state.seats[ev.seat] : null;
     if (own) {
-      if (w.onActBubble) w.onActBubble(own.id, text, ev.t === 'liar' ? 'fold' : '');
-      w.speakLine(own.id, ev.t === 'liar' ? 'liar' : null, ev.t === 'liar' ? 'LIAR!' : text, text, true);
+      if (w.onActBubble) w.onActBubble(own.id, ev.t === 'liar' ? 'GËNJESHTAR!' : text, ev.t === 'liar' ? 'fold' : '');
+      w.speakLine(own.id, ev.t === 'liar' ? 'liar' : null, ev.t === 'liar' ? 'LIAR!' : text, ev.t === 'liar' ? 'GËNJESHTAR!' : text, true);
       return;
     }
-    if (ev.t === 'bang') return; // the bang speaks for itself
+    if (ev.t === 'chili') return; // the flames speak for themselves
     if (w.onAnnounce) w.onAnnounce(text);
   }
 
@@ -156,13 +176,11 @@ export class ClubWorld {
       return v.me.hand.map((c, i) => ({
         key: `${c.c}`, w: 0.088, h: 0.124,
         draw: (g, W, H) => {
-          frame(g, W, H);
-          const joker = c.k === 'J';
+          const joker = c.k === 'X';
           const good = joker || (v.game && c.k === v.game.table);
-          g.fillStyle = joker ? '#6a1b9a' : c.k === 'Q' ? '#c8202b' : '#16181f';
-          g.font = '700 54px Georgia, serif'; g.textAlign = 'left'; g.fillText(joker ? '★' : c.k, 18, 62);
-          g.textAlign = 'center'; g.font = `${joker ? 100 : 128}px Georgia, "Segoe UI Emoji", serif`; g.fillText(joker ? '🃏' : { K: '♔', Q: '♕', A: '♠' }[c.k], W / 2, H / 2 + 48);
-          g.font = '700 25px Inter, "Segoe UI", sans-serif'; g.fillStyle = good ? '#1f8a4c' : '#a8323a'; g.fillText(joker ? 'Joker: any card' : `${RANK[c.k]}`, W / 2, H - 20);
+          drawLiarCard(g, W, H, c.k);
+          // A green or red corner: would this one be true?
+          g.fillStyle = good ? '#1f8a4c' : '#a8323a'; g.beginPath(); g.arc(W - 30, 30, 17, 0, 7); g.fill(); g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = '700 22px Inter, "Segoe UI", sans-serif'; g.fillText(joker ? '★' : good ? '✓' : '✕', W - 30, 38);
         },
       }));
     }
@@ -176,7 +194,7 @@ export class ClubWorld {
           g.fillStyle = '#7a1518'; g.font = '900 30px "Courier New", monospace'; g.fillText('TOP SECRET', W / 2, 80);
           g.font = '110px "Segoe UI Emoji", sans-serif'; g.fillStyle = '#222'; g.fillText(spy ? '🕵️' : '📍', W / 2, 212);
           const fit = (t, y, size, color, weight = 800) => { let s = size; do { g.font = `${weight} ${s}px Inter, "Segoe UI", sans-serif`; s -= 2; } while (g.measureText(t).width > W - 76 && s > 16); g.fillStyle = color; g.fillText(t, W / 2, y); };
-          if (spy) { fit('You are the SPY', 292, 50, '#a4161a'); fit('Find out where they are.', 348, 29, '#333', 500); fit('Nobody may notice.', 388, 29, '#333', 500); } else { fit(v.me.location, 292, 50, '#16181f'); fit('You are', 344, 26, '#777', 500); fit(v.me.role, 392, 42, '#1c5a86'); }
+          if (spy) { fit('You are the SPY', 292, 50, '#a4161a'); fit('Find out where they are.', 348, 29, '#333', 500); fit('Nobody may notice.', 388, 29, '#333', 500); } else { fit(v.me.location, 280, 48, '#16181f'); const en = v.round && v.round.en && v.round.en[v.me.location]; if (en) fit(en, 312, 24, '#666', 500); fit('You are', 350, 26, '#777', 500); fit(v.me.role, 392, 42, '#1c5a86'); }
         },
       }];
     }
@@ -185,7 +203,7 @@ export class ClubWorld {
       key: v.me.role, w: 0.165, h: 0.235,
       draw: (g, W, H) => {
         frame(g, W, H, '#f4ead2', '#5a3a1c');
-        g.font = '150px "Segoe UI Emoji", sans-serif'; g.fillStyle = '#222'; g.fillText(R.icon, W / 2, 218);
+        g.save(); g.translate(W / 2 - 135, 6); g.scale(1.5, 1.5); g.beginPath(); g.roundRect(18, 18, 144, 150, 10); g.clip(); (ROLE_ART[v.me.role] ? ROLE_ART[v.me.role](g) : ROLE_ART.villager(g)); g.restore();
         g.font = '800 50px Georgia, serif'; g.fillStyle = v.me.role === 'wolf' ? '#9c1c1c' : '#2a1c10'; g.fillText(R.name, W / 2, 312);
         g.font = '600 24px Inter, "Segoe UI", sans-serif'; g.fillStyle = '#4a3826';
         const wrap = (t, y) => { const words = t.split(' '); let line = ''; words.forEach((w) => { if (g.measureText(`${line}${w}`).width > W - 56) { g.fillText(line.trim(), W / 2, y); y += 31; line = ''; } line += `${w} `; }); g.fillText(line.trim(), W / 2, y); return y + 40; };

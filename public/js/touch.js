@@ -6,7 +6,7 @@ import { prefs, isMobile, haptic } from './device.js';
  *   walking   left side: a joystick appears under the thumb (push past the ring to run);
  *             right side: drag to look around; a tap uses what's under it (a chair, the bar…)
  *   seated    drag to look, pinch to zoom, double-tap for the overhead view, tap and hold a
- *             Monopoly space for its card
+ *             Mitro Tycoon space for its card
  *   darts     drag to aim; pull down and flick up to throw (or hold to fill the meter: "Easy aim")
  */
 const TAP_MS = 280;
@@ -66,7 +66,7 @@ export class TouchControls {
     else if (e.clientY < 22) f.kind = 'top';
     else if (seated) {
       if ([...this.fingers.values()].some((o) => o.kind === 'look' || o.kind === 'pinch')) this.startPinch(f);
-      else if (w.mySeat().table === 'monopoly') f.hold = setTimeout(() => this.startHold(f), HOLD_MS);
+      else if (w.mySeat().table === 'tycoon') f.hold = setTimeout(() => this.startHold(f), HOLD_MS);
     } else if (w.stance) {
       f.kind = 'dart';
       f.yaw = w.me.yaw; f.pitch = w.me.pitch;
@@ -142,7 +142,7 @@ export class TouchControls {
     haptic('tap');
     this.on.hold(space, f.x, f.y);
   }
-  endHold() { if (this.holding) { this.holding = false; this.world.monopoly.highlight.visible = false; this.on.holdEnd(); } }
+  endHold() { if (this.holding) { this.holding = false; this.world.tycoon.highlight.visible = false; this.on.holdEnd(); } }
 
   // ---------------- joystick ----------------
   moveJoy(f) {

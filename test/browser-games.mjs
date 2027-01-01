@@ -4,7 +4,7 @@
  *   Ana buys a pack at the cigarette machine (E), lights up (C) and takes a drag; Bo sees it.
  *   Ana offers Bo a cigarette (F); he accepts and it moves between their inventories.
  *   Darts: Ana sets up 501 at the line, Bo joins, Ana throws a full turn of 3; both see the same darts.
- *   Monopoly: Bo lands on Ana's property and she lets it slide (8-second prompt); the ownership minimap.
+ *   Mitro Tycoon: Bo lands on Ana's property and she lets it slide (8-second prompt); the ownership minimap.
  *   Okey: a full round, played through the rack panel, to a finish (after a refused, red-highlighted try).
  *
  * Needs Google Chrome (set CHROME_PATH if it isn't in the usual place). Run: npm run test:browser
@@ -21,7 +21,7 @@ const CHROME = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Applica
 if (!CHROME) { console.log('SKIP: Chrome not found (set CHROME_PATH).'); process.exit(0); }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const tmp = mkdtempSync(join(tmpdir(), 'mitropoly-games-'));
+const tmp = mkdtempSync(join(tmpdir(), 'makpub-games-'));
 const PORT = 3800 + Math.floor(Math.random() * 400);
 const DEBUG_PORT = 9800 + Math.floor(Math.random() * 150);
 const BASE = `http://localhost:${PORT}`;
@@ -34,7 +34,7 @@ const ok = (cond, what, detail = '') => {
 };
 
 // ---------- server (with the test hooks) ----------
-const server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_FILE: join(tmp, 'players.json'), DATABASE_URL: '', MITROPOLY_TEST_HOOKS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_FILE: join(tmp, 'players.json'), DATABASE_URL: '', MAKPUB_TEST_HOOKS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let serverLog = '';
 server.stdout.on('data', (d) => { serverLog += d; });
 server.stderr.on('data', (d) => { serverLog += d; });
@@ -70,6 +70,7 @@ async function page(name, url) {
   sessions.set(sessionId, name);
   await send('Runtime.enable', {}, sessionId);
   await send('Page.enable', {}, sessionId);
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('makpub.born', '1990-01')" }, sessionId); // (no question about the age)
   await send('Page.navigate', { url }, sessionId);
   await sleep(1500);
   for (let i = 0; i < 40; i++) { const r = await send('Runtime.evaluate', { expression: 'typeof __app', returnByValue: true }, sessionId); if (r.result.value === 'object') break; await sleep(250); }
@@ -136,7 +137,7 @@ try {
   await click(A, 640, 400); await click(B, 640, 400);
   const aId = await A('__app.session.clientId');
   const bId = await B('__app.session.clientId');
-  for (const P of [A, B]) await P(`localStorage.setItem('mitropoly.voiceLinesAsked', '1')`);
+  for (const P of [A, B]) await P(`localStorage.setItem('makpub.voiceLinesAsked', '1')`);
 
   // ================= wallet + cigarettes =================
   await until(A, `!document.querySelector('#wallet').classList.contains('hidden')`, 4000, 'wallet');
@@ -278,14 +279,14 @@ try {
   for (const P of [A, B]) await P(emitP('darts', { type: 'leave' }));
   for (const P of [A, B]) await P(`__app.world.setStance(false)`);
 
-  // ================= Monopoly: let it slide =================
-  ok((await A(emitP('sit', { table: 'monopoly', seat: 0 }))).ok && (await B(emitP('sit', { table: 'monopoly', seat: 4 }))).ok, 'both sit at the Monopoly table');
-  await A(emitP('startMonopoly', null));
-  await until(B, `Boolean(__app.hud.game)`, 5000, 'Monopoly started');
+  // ================= Mitro Tycoon: let it slide =================
+  ok((await A(emitP('sit', { table: 'tycoon', seat: 0 }))).ok && (await B(emitP('sit', { table: 'tycoon', seat: 4 }))).ok, 'both sit at the Mitro Tycoon table');
+  await A(emitP('startTycoon', null));
+  await until(B, `Boolean(__app.hud.game)`, 5000, 'Mitro Tycoon started');
   const cur = await A('__app.hud.game.current');
   const [payer, owner] = cur === aId ? [A, B] : [B, A];
   const ownerId = cur === aId ? bId : aId;
-  await payer(emitP('test:monopolyRoll', { space: 3, owner: ownerId, dice: [1, 2] }));
+  await payer(emitP('test:tycoonRoll', { space: 4, owner: ownerId, dice: [1, 3] }));
   await sleep(300);
   await key(payer, 'KeyR');
   await until(owner, `Boolean(document.querySelector('#action-bar [data-a=waiveRent]'))`, 15000, 'rent prompt');
@@ -302,15 +303,15 @@ try {
   ok(await payer(`__app.hud.game.log.some((l) => / let .* off the hook \\(\\d+ Maka\\)/.test(l.text))`), 'the log says "… let … off the hook (… Maka)"');
   await until(payer, `__app.world.avatarOf('${ownerId}').action && __app.world.avatarOf('${ownerId}').action.name === 'wave'`, 3000, 'wave').catch(() => {});
   ok(await payer(`Boolean(__app.world.avatarOf('${ownerId}').action && __app.world.avatarOf('${ownerId}').action.name === 'wave')`), 'and the owner\'s character waves');
-  // The ownership minimap (top right): space 3 is the owner's, starred for them only.
-  const cell3 = `document.querySelector('#mono-map .mm-c[data-i="3"]')`;
-  ok(await owner(`!document.querySelector('#mono-map').classList.contains('hidden') && document.querySelectorAll('#mono-map .mm-c').length === 40`), 'the ownership minimap shows all 40 spaces at the table');
-  ok(await owner(`${cell3}.classList.contains('mine') && Boolean(${cell3}.querySelector('.mm-star'))`), 'the owner sees space 3 starred as theirs');
-  ok(await payer(`${cell3}.classList.contains('owned') && !${cell3}.classList.contains('mine') && /Bo|Ana/.test(${cell3}.getAttribute('aria-label'))`), "the other player sees it in the owner's colour, not starred");
-  ok(await owner(`/You\\s*1/.test(document.querySelector('#mono-map .mm-mid').innerText)`), 'and the count says "You 1"');
+  // The ownership minimap (top right): space 4 is the owner's, starred for them only.
+  const cell4 = `document.querySelector('#own-map .mm-c[data-i="4"]')`;
+  ok(await owner(`!document.querySelector('#own-map').classList.contains('hidden') && document.querySelectorAll('#own-map .mm-c').length === 40`), 'the ownership minimap shows all 40 spaces at the table');
+  ok(await owner(`${cell4}.classList.contains('mine') && Boolean(${cell4}.querySelector('.mm-star'))`), 'the owner sees space 4 starred as theirs');
+  ok(await payer(`${cell4}.classList.contains('owned') && !${cell4}.classList.contains('mine') && /Bo|Ana/.test(${cell4}.getAttribute('aria-label'))`), "the other player sees it in the owner's colour, not starred");
+  ok(await owner(`/You\\s*1/.test(document.querySelector('#own-map .mm-mid').innerText)`), 'and the count says "You 1"');
   await A(emitP('action', { type: 'bankrupt' }));
   await until(A, `__app.hud.game && __app.hud.game.phase === 'over'`, 4000, 'game over');
-  await A(emitP('resetMonopoly', null));
+  await A(emitP('resetTycoon', null));
   for (const P of [A, B]) await P(emitP('stand', null));
 
   // ================= Okey =================

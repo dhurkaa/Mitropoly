@@ -1,0 +1,104 @@
+# Words that may not be used in public lobbies or on shared boards (server/words.js reads this file).
+# Private lobbies may use anything.
+#
+# One entry per line, upper or lower case, with or without accents. An entry is found as a whole word
+# anywhere in a text, with or without spaces and hyphens in it ("free-parking" counts too).
+#   name: …   only looked for in names (boards, spaces, titles, lobbies), not in the text of a card,
+#             because it is also an ordinary word.
+#   *…        also found at the end of a longer word.
+#
+# This is the only file of the public build where these words may appear (scripts/build-public.js).
+
+[classic]
+Monopoly
+*opoly
+Hasbro
+Parker Brothers
+name: Chance
+Community Chest
+Free Parking
+Go to Jail
+Boardwalk
+Park Place
+Mayfair
+Marvin Gardens
+Mr. Monopoly
+Rich Uncle Pennybags
+Pennybags
+Spyfall
+Liar's Bar
+Okey Plus
+
+[brands]
+# cars
+Mercedes
+Mercedes Benz
+BMW
+Audi
+Volkswagen
+VW Golf
+Golf 8
+name: Jetta
+Passat
+Opel
+Renault
+Peugeot
+Citroen
+Toyota
+Ferrari
+Lamborghini
+Porsche
+Tesla
+# drinks and cigarettes
+Coca Cola
+Pepsi
+Red Bull
+Heineken
+Budweiser
+Jagermeister
+Jack Daniels
+Smirnoff
+Nescafe
+Lavazza
+Starbucks
+Marlboro
+Camel Blue
+Lucky Strike
+Winston Blue
+# shops, food, clothes
+McDonalds
+Burger King
+KFC
+IKEA
+Lidl
+Nike
+Adidas
+Gucci
+Louis Vuitton
+# phones, games, films
+iPhone
+Samsung
+Netflix
+YouTube
+TikTok
+Instagram
+Facebook
+PlayStation
+Xbox
+Nintendo
+Pokemon
+Disney
+Marvel
+# casinos and leagues
+Caesars Palace
+MGM Grand
+Bellagio
+WSOP
+PDC
+UEFA
+FIFA
+Champions League
+# companies
+KRU Mitrovica
+KEDS
+IPKO

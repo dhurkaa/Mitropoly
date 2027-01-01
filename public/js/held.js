@@ -3,7 +3,7 @@ import * as THREE from 'three';
 const DIST = 0.46;
 /**
  * What you hold up to your own eyes while you peek (Space, or a finger on a phone): your fan of
- * cards at the Liar's Table, your folder at the Spy table, your role at Werewolf. Two hands hold
+ * cards at Gënjeshtari, your folder at Spiuni, your role at Werewolf. Two hands hold
  * it. Only you see it; the others see your character looking down.
  */
 export class Held {

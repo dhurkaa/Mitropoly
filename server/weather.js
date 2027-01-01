@@ -3,9 +3,13 @@
 /**
  * The weather in Mitrovica for the club's windows, from Open-Meteo (free, no key). Only the town's
  * coordinates are sent. Asked for every 15 minutes, and only while somebody is in a lobby.
+ * The free service is for games that carry no advertising and sell no subscriptions (a tip jar is fine, says
+ * https://open-meteo.com/en/terms). Anything more commercial needs a plan: its key goes into OPEN_METEO_KEY.
+ * The data is CC BY 4.0: the credit with a link is in the Legal pages and under the map, and has to stay.
  * WEATHER=off: never asked, the sky stays clear. If the service can't be reached, the last answer stays.
  */
-const URL = 'https://api.open-meteo.com/v1/forecast?latitude=42.89&longitude=20.87&current=weather_code';
+const ASK = '/v1/forecast?latitude=42.89&longitude=20.87&current=weather_code';
+const address = (key = process.env.OPEN_METEO_KEY) => (key ? `https://customer-api.open-meteo.com${ASK}&apikey=${encodeURIComponent(key)}` : `https://api.open-meteo.com${ASK}`);
 const EVERY_MS = 15 * 60 * 1000;
 
 /** WMO weather codes → what the windows can show. */
@@ -27,7 +31,7 @@ class Weather {
     this.busy = true;
     this.at = this.now();
     try {
-      const r = await this.get(URL, { signal: AbortSignal.timeout(8000) });
+      const r = await this.get(address(), { signal: AbortSignal.timeout(8000) });
       if (!r.ok) return;
       const kind = kindOf((await r.json()).current.weather_code);
       if (kind !== this.kind) { this.kind = kind; this.tell(kind); }
@@ -35,4 +39,4 @@ class Weather {
   }
 }
 
-module.exports = { Weather, kindOf, EVERY_MS };
+module.exports = { Weather, address, kindOf, EVERY_MS };

@@ -5,7 +5,7 @@ sub-audits (server integrity; animation + protocol); ran the game in a real-GPU 
 Playwright and looked at every area. Screenshots: `docs/screenshots/baseline/`.
 
 ## What is already good (do not rewrite)
-- Four complete games with server-authoritative rules and a serious test suite (400 bot Monopoly
+- Four complete games with server-authoritative rules and a serious test suite (400 bot Mitro Tycoon
   games, ~14k poker hands with chip conservation, 3000 Okey rounds, darts scoring for every ring).
 - Hidden information is handled correctly: per-recipient poker and Okey snapshots, peeking shares
   only on/off.

@@ -1,5 +1,6 @@
 import * as audio from './audio.js';
 import { prefs, onCellular } from './device.js';
+import { isBlocked } from './safety.js';
 
 /**
  * Proximity voice chat: full-mesh WebRTC audio (up to 16 players) with each remote
@@ -44,6 +45,7 @@ export class Voice {
     this.iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
     this.roomPlayers = [];
     this.localSpeaking = false;
+    this.mutes = new Set(); // players I don't want to hear (until I leave)
 
     socket.on('rtc', ({ from, data }) => this.onSignal(from, data).catch((e) => console.warn('rtc', e)));
     this.meter = setInterval(() => this.measure(), 120);
@@ -104,6 +106,13 @@ export class Voice {
     return this.muted;
   }
 
+  /** Not hearing one player any more, on this device only. */
+  mutePlayer(id, on) {
+    if (on) this.mutes.add(id); else this.mutes.delete(id);
+    const peer = this.peers.get(id);
+    if (peer && peer.gain) peer.gain.gain.value = on ? 0 : 1;
+  }
+
   emitState() {
     this.onState({ enabled: this.enabled, muted: this.muted, listenOnly: this.enabled && !this.stream, speaking: this.localSpeaking });
   }
@@ -131,7 +140,7 @@ export class Voice {
     // call that never comes. People who are walking around count as one group.
     const me = this.roomPlayers.find((p) => p.id === this.myId) || {};
     const together = (p) => !(p.voiceTable || prefs.voiceTable) || (p.table || null) === (me.table || null);
-    const want = new Set(this.roomPlayers.filter((p) => p.id !== this.myId && p.voice && p.connected && together(p)).map((p) => p.id));
+    const want = new Set(this.roomPlayers.filter((p) => p.id !== this.myId && p.voice && p.connected && !isBlocked(p.id) && together(p)).map((p) => p.id));
     [...this.peers.keys()].forEach((id) => { if (!want.has(id)) this.closePeer(id); });
     want.forEach((id) => {
       if (!this.peers.has(id) && this.myId < id) this.call(id);
@@ -202,7 +211,7 @@ export class Voice {
   }
 
   async onSignal(from, data) {
-    if (!this.enabled || !data) return;
+    if (!this.enabled || !data || isBlocked(from)) return;
     let peer = this.peers.get(from);
     if (data.type === 'restart') { if (peer && this.myId < from) this.restart(from); return; }
     if (data.type === 'offer') {
@@ -249,7 +258,10 @@ export class Voice {
     analyser.fftSize = 512;
     src.connect(analyser);
     const wall = audio.muffler(audio.bus('voice'));
-    src.connect(panner).connect(wall.input);
+    const gain = this.ctx.createGain();
+    gain.gain.value = this.mutes.has(id) ? 0 : 1;
+    src.connect(gain).connect(panner).connect(wall.input);
+    peer.gain = gain;
     peer.wall = wall;
     peer.panner = panner;
     peer.analyser = analyser;

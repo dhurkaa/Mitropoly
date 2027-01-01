@@ -1,3 +1,5 @@
+import NAMES from '/shared/names.js';
+import { fontsReady } from './brand.js';
 import PD from '/shared/progressData.js';
 import { World } from './world.js';
 import { surfacesOn } from './materials.js';
@@ -43,18 +45,21 @@ import { MenuScene } from './menuScene.js';
 import { t } from './i18n.js';
 import { Ambience } from './ambience.js';
 import { openFull } from './mobileHud.js';
+import { startSweets, setSweets, sweets } from './sweets.js';
+import { setCast } from './posters.js';
+import * as safe from './safety.js';
+import { openLegal, FUN_NOTE } from './legal.js';
+import LOOKS from '/shared/looks.js';
 
-const $ = (s) => document.querySelector(s);
+const $ = (s, root = document) => root.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const SESSION_KEY = 'mitropoly.session';
-const SMOKING_KEY = 'mitropoly.showSmoking';
-const showSmoking = () => localStorage.getItem(SMOKING_KEY) !== 'off';
-const LAST_ROOM_KEY = 'mitropoly.lastRoom';
-const HOST_KEY = 'mitropoly.hostSettings';
+const SESSION_KEY = 'makpub.session';
+const LAST_ROOM_KEY = 'makpub.lastRoom';
+const HOST_KEY = 'makpub.hostSettings';
 const LOW = new URLSearchParams(location.search).has('lowgfx');
 const EMOTE_KEYS = ['wave', 'dance', 'laugh', 'facepalm', 'cheer', 'clap'];
-const VOLUME_KEY = 'mitropoly.volume';
-const VOICE_ASKED_KEY = 'mitropoly.voiceLinesAsked';
+const VOLUME_KEY = 'makpub.volume';
+const VOICE_ASKED_KEY = 'makpub.voiceLinesAsked';
 /** The interior themes, for the host: the one that fits the time of year says so. */
 const themeOptions = (now) => Object.entries(ROOM_THEMES).map(([k, T]) => `<option value="${k}" ${k === (now || 'classic') ? 'selected' : ''}>${T.label}${k === suggested() ? ' ❄️ (suggested)' : ''}</option>`).join('');
 const VOLUMES = [['master', 'Master', 0.9], ['sfx', 'Sound effects', 0.85], ['vo', 'Character voices & announcer', 0.9], ['voice', 'Voice chat', 1], ['music', 'Menu music', 0.5]];
@@ -90,7 +95,7 @@ const app = {
   voice: null,
   room: null,
   monoSeq: 0,
-  gotMonopoly: false,
+  gotTycoon: false,
   images: new Map(),
   pending: {},
   volumes: loadVolumes(),
@@ -121,13 +126,39 @@ const requireName = () => {
 };
 const joinPayload = (extra = {}) => ({
   ...extra, clientId: app.session.clientId, secret: app.session.secret,
-  diffs: isMobile(), name: app.profile.name.trim() || 'Player', avatar: app.profile.avatar, image: app.profile.image,
+  diffs: isMobile(), name: app.profile.name.trim() || 'Player', avatar: app.profile.avatar, image: safe.picturesOk() ? app.profile.image : null,
+  pictureRules: safe.picturesOk(), adult: safe.adult(), blocks: safe.blockedList().map((b) => b.id),
 });
+/** A shirt picture from before the rules for pictures: they come first. Without a yes you go in without it. */
+const picturesAsked = async () => { if (app.profile.image) await safe.askPictures(); };
 
-const join = (code) => {
+/** "Delete my account and data": everything on the server. Resolves to what went wrong, or null. */
+const deleteAccount = () => new Promise((done) => { app.socket.emit('deleteAccount', { clientId: app.session.clientId, secret: app.session.secret, sure: 'DELETE' }, (r) => done(r.ok ? null : r.error)); });
+const legal = (page) => openLegal(page, deleteAccount);
+
+/** Settings: who you have blocked, with a way back. */
+function blockedRows(box) {
+  if (!box) return;
+  const list = safe.blockedList();
+  box.innerHTML = list.length ? `<ul class="rp-list">${list.map((b) => `<li><span>${esc(b.name || '?')}</span><button class="btn tiny" data-unblock="${esc(b.id)}">Unblock</button></li>`).join('')}</ul>` : '<p class="muted small">Nobody.</p>';
+  box.querySelectorAll('[data-unblock]').forEach((b) => { b.onclick = () => { block(b.dataset.unblock, null); blockedRows(box); }; });
+}
+/** name: null unblocks. */
+function block(id, name) {
+  safe.setBlocked(id, name);
+  if (!app.world || !app.room) return;
+  emit('blocks', safe.blockedList().map((b) => b.id));
+  showImage(id);
+  onRoom(app.room);
+}
+/** The picture on somebody's shirt, unless you have blocked them. */
+function showImage(id) { if (app.world) app.world.setImage(id, safe.isBlocked(id) ? null : app.images.get(id) || null); }
+
+const join = async (code) => {
   sfx.unlockAudio();
   if (!requireName()) return;
   if (!code || code.length < 5) return menuError('Enter the 5-letter lobby code.');
+  await picturesAsked();
   app.socket.emit('join', joinPayload({ code }), (res) => (res.ok ? enterRoom(res) : menuError(res.error)));
 };
 const volumesHtml = () => `<div class="vol-grid">${VOLUMES.map(([k, label]) => `
@@ -146,16 +177,17 @@ function bindVolumes(root) {
 const menu = new Menu(app, stage, {
   join, error: menuError,
   host: () => { sfx.unlockAudio(); if (requireName()) openHostSetup(); },
-  boards: (start) => { sfx.unlockAudio(); openBoards(start); },
+  boards: (start) => { sfx.unlockAudio(); openBoards(start); }, legal,
   settings: {
-    volumes: volumesHtml, bindVolumes, device: () => deviceSettingsHtml(), bindDevice: (root) => bindDeviceSettings(root),
-    get checks() { return [['Show other players’ victory moves', showsOn, setShows], ['Show smoking (cigarettes, smoke and offers)', showSmoking, (on) => localStorage.setItem(SMOKING_KEY, on ? 'on' : 'off')],
+    blocked: blockedRows, volumes: volumesHtml, bindVolumes, device: () => deviceSettingsHtml(), bindDevice: (root) => bindDeviceSettings(root),
+    get checks() { return [['Show other players’ victory moves', showsOn, setShows], ['Lollipops instead of cigarettes', () => sweets.on, setSweets],
       ['Tipsy: sway a little after three drinks', tipsyOn, setTipsy],
       ['Blackjack: show the basic strategy', bjHint, setBjHint], ['Tip the dealer automatically on big wins', autoTip, setAutoTip], ['Announcer reads out poker actions', announcerEnabled, setAnnouncer]]; },
   },
 });
 app.menu = menu;
 const params = new URLSearchParams(location.search);
+safe.ageGate().then(startSweets);
 if (params.get('room')) { $('#join-code').value = params.get('room').toUpperCase(); menu.show('play', true); }
 
 // ======================= PERFORMANCE OVERLAY (F3) =======================
@@ -166,7 +198,7 @@ function renderPerfOverlay(force) {
   const w = app.world;
   const on = app.perfFull || w.gfx.fps;
   el.classList.toggle('hidden', !on);
-  document.body.classList.toggle('perf-on', Boolean(on)); // the Monopoly minimap moves down under it
+  document.body.classList.toggle('perf-on', Boolean(on)); // the Mitro Tycoon minimap moves down under it
   if (!on || !w.stats) return;
   const now = performance.now();
   if (!force && now - perfShownAt < 500) return;
@@ -181,25 +213,25 @@ function renderPerfOverlay(force) {
     <br>${s.netPerSec} network msgs/s · ${LEVELS[q.level].label}${q.mode === 'auto' ? ' (auto)' : ''} · ${Math.round((w.gfx.resolution === 'auto' ? q.scale : Number(w.gfx.resolution)) * 100)}% · ${w.players.size} players`;
 }
 
-// ======================= MONOPOLY BOARDS =======================
+// ======================= TYCOON BOARDS =======================
 const boardAuth = () => ({ clientId: app.session.clientId, secret: app.session.secret, name: app.profile.name });
-/** The board editor: from the main menu, or from the Monopoly table ("Put on the table" then works). */
+/** The board editor: from the main menu, or from the Mitro Tycoon table ("Put on the table" then works). */
 function openBoards(start) {
   const inLobby = Boolean(app.world && app.code);
   if (inLobby) { app.world.inputBlocked = true; app.world.unlock(); }
   openBoardEditor({
     socket: app.socket,
     auth: boardAuth,
-    start: start || (app.board && app.board.source && /^BRD-/.test(app.board.source) ? { code: app.board.source } : { template: 'mitropoly' }),
+    start: start || (app.board && app.board.source && /^BRD-/.test(app.board.source) ? { code: app.board.source } : { template: 'tycoon' }),
     onUse: inLobby ? (from) => app.socket.emit('tableBoard', from, (res) => { if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); else toast('🎲 The board is on the table.', 'good'); }) : null,
     onClose: () => { if (app.world) app.world.inputBlocked = false; },
   });
 }
 
-/** At the Monopoly table before a game: pick the board from templates, your boards or a share code. */
+/** At the Mitro Tycoon table before a game: pick the board from templates, your boards or a share code. */
 function openBoardPick() {
   openFloat('board-pick', `
-    <div class="fp-head"><h3>🎨 Monopoly board</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
+    <div class="fp-head"><h3>🎨 ${NAMES.tycoon} board</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
     <div class="bp-body"><p class="muted small">Loading…</p></div>`, { wide: true });
   app.socket.emit('boards', { op: 'list', ...boardAuth() }, (res) => {
     if (!app.float || app.float.kind !== 'board-pick') return;
@@ -213,16 +245,17 @@ function renderBoardPick() {
   const cur = app.board && app.board.source;
   const S = app.room.settings;
   const me = app.room.players.find((p) => p.id === app.session.clientId);
-  const may = !app.room.monopolyStarted && (S.boardPicker === 'seated' ? me && me.table === 'monopoly' : app.room.hostId === app.session.clientId);
+  const may = !app.room.tycoonStarted && (S.boardPicker === 'seated' ? me && me.table === 'tycoon' : app.room.hostId === app.session.clientId);
   const item = (src, name, sub) => `<li class="${cur === src ? 'on' : ''}"><span><b>${esc(name)}</b> <span class="muted small">${esc(sub)}</span></span>
     ${cur === src ? '<span class="muted small">on the table</span>' : `<button class="btn tiny" data-pick="${esc(src)}" ${may ? '' : 'disabled'}>Use</button>`}</li>`;
   $('.bp-body', f.el).innerHTML = `
-    <p class="muted small">On the table now: <b>${esc(app.board.name || app.board.title)}</b>${app.board.by ? ` (picked by ${esc(app.board.by)})` : ''}.
-      ${app.room.monopolyStarted ? 'A game is running: the board is locked until it ends.' : may ? 'Everyone in the lobby sees the change at once.' : S.boardPicker === 'seated' ? 'Sit at the Monopoly table to change it.' : 'Only the host can change it (House rules).'}</p>
+    <p class="muted small">On the table now: <b>${esc(app.board.name || app.board.title)}</b>${app.board.by ? ` (picked by ${esc(app.board.by)})` : ''}.${/^BRD-/.test(cur || '') && !app.boardList.mine.some((b) => b.code === cur) ? ' <button class="linkish" id="bp-report">🚩 Report this board</button>' : ''}
+      ${app.room.tycoonStarted ? 'A game is running: the board is locked until it ends.' : may ? 'Everyone in the lobby sees the change at once.' : S.boardPicker === 'seated' ? `Sit at the ${NAMES.tycoon} table to change it.` : 'Only the host can change it (House rules).'}</p>
     <h4>Templates</h4><ul class="bp-list">${app.boardList.templates.map((t) => item(`template:${t.id}`, t.name, 'template')).join('')}</ul>
     <h4>My boards</h4><ul class="bp-list">${app.boardList.mine.map((b) => item(b.code, b.name, b.code)).join('') || '<li class="muted small">None yet: make one in the board editor.</li>'}</ul>
     <div class="bp-code"><input id="bp-code" placeholder="Share code: BRD-XXXX" maxlength="8" aria-label="Share code" spellcheck="false"><button class="btn tiny" id="bp-code-go" ${may ? '' : 'disabled'}>Use this code</button></div>
     <div class="modal-btns"><button class="btn ghost" id="bp-edit">🎨 Open the board editor</button></div>`;
+  if ($('#bp-report', f.el)) $('#bp-report', f.el).onclick = () => reportBoard(cur, app.board.name || app.board.title);
   f.el.querySelectorAll('[data-pick]').forEach((b) => {
     b.onclick = () => {
       const src = b.dataset.pick;
@@ -242,16 +275,17 @@ function openHostSetup() {
   const box = $('#menu-modal .modal-box');
   box.innerHTML = `
     <h2>🏠 Host a lobby</h2>
-    <p class="muted">Your friends join with a 5-letter code, and everyone can sit wherever they like. You can change most of this later in 🏠 House rules.</p>
+    <p class="muted">Everyone can sit wherever they like. You can change most of this later in 🏠 House rules.</p>
     <div class="host-grid">
       <label class="field wide"><span>Lobby name</span><input id="h-name" maxlength="28" value="${esc(saved.lobbyName || `${app.profile.name.trim()}'s Game Night`)}"></label>
+      <label class="field wide"><span>Who can come in</span><select id="h-public">${opt(['private', 'public'], saved.public ? 'public' : 'private', (v) => (v === 'private' ? '🔒 Private: only with the 5-letter code' : '🌍 Public: everybody can find it in the menu'))}</select></label>
       <label class="field wide"><span>Interior</span><select id="h-theme">${themeOptions(saved.theme)}</select></label>
       <div class="host-card m">
-        <div class="hc-title">🎲 Monopoly</div>
-        <label class="field"><span>Starting money</span><select id="h-cash">${opt([1000, 1500, 2000, 3000, 5000], saved.startingCash || 1500, (v) => `${v} Maka${v === 1500 ? ' (classic)' : ''}`)}</select></label>
-        <label class="field"><span>Passing GO pays</span><select id="h-go-salary">${opt([0, 100, 200, 300, 400], saved.goSalary ?? 0, (v) => (v ? `${v}` : "The board's own (200 on MITROPOLY)"))}</select></label>
+        <div class="hc-title">🎲 ${NAMES.tycoon}</div>
+        <label class="field"><span>Starting money</span><select id="h-cash">${opt([1000, 1500, 2000, 3000, 5000], saved.startingCash || 2000, (v) => `${v} Maka${v === 2000 ? ' (usual)' : ''}`)}</select></label>
+        <label class="field"><span>Passing payday pays</span><select id="h-go-salary">${opt([0, 150, 200, 300, 400], saved.goSalary ?? 0, (v) => (v ? `${v}` : `The board's own (250 on ${NAMES.tycoon})`))}</select></label>
         <label class="field"><span>Who picks the board</span><select id="h-board-pick">${opt(['host', 'seated'], saved.boardPicker || 'host', (v) => (v === 'host' ? 'The host' : 'Anyone at the table'))}</select></label>
-        <p class="muted small">Classic rules, auctions, trades, up to 8 players. Play on MITROPOLY or any board from the 🎨 board editor.</p>
+        <p class="muted small">Property trading: auctions, rent, deals, up to 8 players. Play on ${NAMES.tycoon} or any board from the 🎨 board editor.</p>
       </div>
       <div class="host-card p">
         <div class="hc-title">♠ Texas Hold'em</div>
@@ -270,8 +304,9 @@ function openHostSetup() {
     <div class="modal-btns"><button class="btn ghost" id="h-cancel">Cancel</button><button class="btn primary big" id="h-go">Create lobby</button></div>`;
   $('#menu-modal').classList.remove('hidden');
   $('#h-cancel').onclick = () => $('#menu-modal').classList.add('hidden');
-  $('#h-go').onclick = () => {
+  $('#h-go').onclick = async () => {
     const settings = {
+      public: $('#h-public').value === 'public',
       lobbyName: $('#h-name').value.trim(),
       startingCash: Number($('#h-cash').value),
       buyIn: Number($('#h-buyin').value),
@@ -287,6 +322,7 @@ function openHostSetup() {
     };
     localStorage.setItem(HOST_KEY, JSON.stringify(settings));
     $('#h-go').disabled = true;
+    await picturesAsked();
     app.socket.emit('create', joinPayload({ settings }), (res) => {
       $('#menu-modal').classList.add('hidden');
       if (res.ok) enterRoom(res); else menuError(res.error);
@@ -319,7 +355,7 @@ function stand(then) { emit('stand', null, (res) => { if (!res.ok) toast(`⚠️
 function emote(name) { app.socket.emit('emote', name); }
 
 /**
- * The Monopoly board changed (picked at the table, or the game's own board on joining): names,
+ * The Mitro Tycoon board changed (picked at the table, or the game's own board on joining): names,
  * prices and the currency in the HUD, and the 3D board on the table.
  */
 function applyBoard(board, { quiet = false } = {}) {
@@ -330,8 +366,8 @@ function applyBoard(board, { quiet = false } = {}) {
     if (app.room) app.hud.setRoom(app.room); // the lobby panel names the board
     if (!app.hud.game && app.hud.el.actions) app.hud.renderActions(); // and so does the Start pill
   }
-  if (app.world) { app.world.board = board; app.world.monopoly.setBoard(board); }
-  if (!quiet && prev && board.by && board.source !== prev.source && app.hud) toast(`🎨 ${esc(board.by)} put <b>${esc(board.name)}</b> on the Monopoly table`, 'good');
+  if (app.world) { app.world.board = board; app.world.tycoon.setBoard(board); }
+  if (!quiet && prev && board.by && board.source !== prev.source && app.hud) toast(`🎨 ${esc(board.by)} put <b>${esc(board.name)}</b> on the ${NAMES.tycoon} table`, 'good');
   if (app.float && app.float.kind === 'board-pick') renderBoardPick();
 }
 
@@ -342,11 +378,11 @@ function enterRoom(res) {
   const keep = new URLSearchParams(location.search);
   keep.set('room', res.code);
   history.replaceState(null, '', `?${keep}`);
-  document.title = `MAK PUB · ${res.code}`;
+  document.title = `${NAMES.game} · ${res.code}`;
   if (app.world || app.entering) return; // reconnect
   app.entering = true;
   const loading = showLoading();
-  loading.painted.then(() => { buildRoom3D(res, loading); app.entering = false; });
+  Promise.all([loading.painted, fontsReady()]).then(() => { buildRoom3D(res, loading); app.entering = false; });
 }
 
 /** Everything in the room is made here, in one go: the loading screen is already up. */
@@ -370,7 +406,7 @@ function buildRoom3D(res, loading) {
   app.hud = new Hud({
     board: res.board, me: app.session.clientId, act, emit, onEditCharacter: openCharacterEditor, onLeave: leave, onSitAny: sitAny,
     onGift: (id) => openGift(id, true), onDarts: () => openDartsPanel(), onHouseRules: () => openHouseRules(), onChangeBoard: () => openBoardPick(),
-    onGoTo: (t) => goThere(t), clubState: (t) => app.club[t],
+    onReport: (id) => report(id), onGoTo: (t) => goThere(t), clubState: (t) => app.club[t],
   });
   app.okey = new OkeyHud({
     me: app.session.clientId, emit, toast, onRack: (rows) => app.world.okey.setMyRack(rows), onStand: () => stand(),
@@ -395,8 +431,7 @@ function buildRoom3D(res, loading) {
   app.world.onBouncer = (text) => toast(`💎 “${esc(text)}”`);
   app.world.lines = app.lines;
   app.world.onAnnounce = (text) => announce(text);
-  app.world.setShowSmoking(showSmoking());
-  app.world.onFlickNote = (text) => { if (showSmoking()) toast(text, 'good'); };
+  app.world.onFlickNote = (text) => toast(text, 'good');
   app.world.onDartThrow = (data) => {
     app.socket.emit('darts', { type: 'throw', data }, (r) => { if (!r.ok) toast(`⚠️ ${esc(r.error)}`, 'err'); });
   };
@@ -423,13 +458,13 @@ function buildRoom3D(res, loading) {
   $('#emote-bar').querySelectorAll('[data-emote]').forEach((b) => { b.onclick = () => emote(b.dataset.emote); });
 
   if (app.pending.room) onRoom(app.pending.room);
-  app.images.forEach((img, id) => app.world.setImage(id, img));
-  if (app.pending.monopoly !== undefined) onMonopoly(app.pending.monopoly);
+  app.images.forEach((img, id) => showImage(id));
+  if (app.pending.tycoon !== undefined) onTycoon(app.pending.tycoon);
   if (app.pending.poker) onPoker(app.pending.poker);
   if (app.pending.darts) onDarts(app.pending.darts);
   if (app.pending.okey) onOkey(app.pending.okey);
   CLUB.forEach((n) => { if (app.club[n]) onClub(n, app.club[n]); });
-  if (app.pending.chat) { app.hud.historyLoaded = true; app.loadingHistory = true; app.pending.chat.forEach((m) => app.hud.addChat(m)); app.loadingHistory = false; }
+  if (app.pending.chat) { app.hud.historyLoaded = true; app.loadingHistory = true; app.pending.chat.filter((m) => !safe.isBlocked(m.id)).forEach((m) => app.hud.addChat(m)); app.loadingHistory = false; }
   uploadVoiceLines();
   app.world.start();
   loading.to(0.7);
@@ -530,9 +565,9 @@ function openMenu() {
     <div class="mm-head"><div><b>${esc(app.room.settings.lobbyName)}</b><span class="muted">Code <b class="code">${app.code}</b>${w.maka !== undefined && w.maka !== null ? ` · 👛 ${Number(w.maka).toLocaleString('en-US')} · 🚬 ${cigs}` : ''}</span></div><button class="btn primary" data-m="invite">Invite</button></div>
     <div class="mm-grid">
       ${table ? item('stand', '🚶', 'Stand up') : ''}
-      ${table === 'poker' ? item('panel-poker', '♠', 'Poker table') : table === 'okey' ? item('panel-okey', '🀄', 'Okey table') : table === 'monopoly' && app.hud.game ? item('panel-monopoly', '🎲', 'Monopoly players') : ''}
+      ${table === 'poker' ? item('panel-poker', '♠', 'Poker table') : table === 'okey' ? item('panel-okey', '🀄', 'Okey table') : table === 'tycoon' && app.hud.game ? item('panel-tycoon', '🎲', `${NAMES.tycoon} players`) : ''}
       ${TABLES[table] && CLUB.includes(table) ? item('panel-club', TABLES[table].icon, `${TABLES[table].name}: scores`) : ''}
-      ${table === 'poker' ? item('tip', '🎩', 'Tip the dealer') : ''}
+      ${table === 'poker' ? item('tip', '🪙', 'Tip the dealer') : ''}
       ${item('map', '🧭', 'Map & go to…')}
       ${item('photo', '📸', 'Photo mode')}
       ${table ? item('view', '🗺️', app.world.tableView ? 'Seat view' : 'View from above') : ''}
@@ -543,7 +578,7 @@ function openMenu() {
       ${item('profile', '🏅', 'Profile')}
       ${w.refill ? item('refill', '👑', `Refill ${Number(w.refill).toLocaleString('en-US')}`) : ''}
       ${item('panel-log', '📜', 'Chat & log')}
-      ${table === 'monopoly' ? item('cam', '🎥', `Dice camera ${app.world.autoCam ? 'on' : 'off'}`) : ''}
+      ${table === 'tycoon' ? item('cam', '🎥', `Dice camera ${app.world.autoCam ? 'on' : 'off'}`) : ''}
       ${item('settings', '⚙️', 'Settings')}
       ${item('help', '❔', 'Help')}
       ${item('leave', '🚪', 'Leave', 'danger')}
@@ -551,7 +586,7 @@ function openMenu() {
   const go = {
     invite: async () => {
       const url = `${location.origin}/?room=${app.code}`;
-      try { if (navigator.share) await navigator.share({ title: 'MAK PUB', text: `Join my game night, code ${app.code}`, url }); else { await navigator.clipboard.writeText(url); toast('📋 Invite link copied'); } } catch { /* closed the share sheet */ }
+      try { if (navigator.share) await navigator.share({ title: NAMES.game, text: `Join my game night, code ${app.code}`, url }); else { await navigator.clipboard.writeText(url); toast('📋 Invite link copied'); } } catch { /* closed the share sheet */ }
     },
     stand: () => stand(), view: () => toggleView(), light: () => smokeKey(), character: () => openCharacterEditor(), profile: () => app.progress.open(openFloat), map: () => showMap(), photo: () => app.photo.open(), tip: () => openTip(), refill: () => refill(),
     voice: () => (V.enabled ? V.disable() : toggleVoice()),
@@ -592,10 +627,13 @@ function myTable() {
 }
 
 function onRoom(room) {
-  const wasStarted = app.room && app.room.monopolyStarted;
+  const wasStarted = app.room && app.room.tycoonStarted;
   const hadRoom = Boolean(app.room && app.world);
   const tableBefore = hadRoom ? myTable() : null;
+  // Somebody you have blocked is the usual character to you, without their recorded lines.
+  room.players = room.players.map((p) => (safe.isBlocked(p.id) ? { ...p, avatar: LOOKS.DEFAULT, lines: {} } : p));
   app.room = room;
+  setCast(room.pack && room.pack.posters);
   if (room.settings && app.code) rememberLobby(app.code, room.settings.lobbyName);
   if (!app.world) { app.pending.room = room; return; }
   if (room.settings) app.world.setTheme(room.settings.theme);
@@ -609,15 +647,16 @@ function onRoom(room) {
     app.world.setScoreboard(`POKER NIGHT \u2013 ${room.settings.lobbyName}`, room.scoreboard.rows);
     if (app.float && app.float.kind === 'board') renderScoreboard();
   }
-  if (hadRoom && room.monopolyStarted && !wasStarted) {
-    const n = room.players.filter((p) => p.table === 'monopoly').length;
-    toast(`🎲 Let's play! ${n} players · ${room.settings ? room.settings.startingCash : 1500} ${esc(app.board.currency)} each`, 'good');
+  if (hadRoom && room.tycoonStarted && !wasStarted) {
+    const n = room.players.filter((p) => p.table === 'tycoon').length;
+    toast(`🎲 Let's play! ${n} players · ${room.settings ? room.settings.startingCash : 2000} ${esc(app.board.currency)} each`, 'good');
   }
   app.world.setRoomPlayers(room.players);
   app.progress.start(room.life);
   app.raid.room(room.players);
   app.progress.nemesis();
   app.hud.setRoom(room);
+  funNote();
   app.poker.setActive(myTable() === 'poker');
   app.okey.setActive(myTable() === 'okey');
   app.clubHud.setActive(CLUB.includes(myTable()) ? myTable() : null);
@@ -638,18 +677,27 @@ function onRoom(room) {
   }
 }
 
-function onMonopoly(state) {
-  if (!app.world) { app.pending.monopoly = state; return; }
-  if (!state) { app.world.syncMonopoly(null, [], false); app.hud.setGame(null); return; }
+/** The small print at every table where Maka is at stake. */
+function funNote() {
+  const S = app.room.settings, T = myTable();
+  const on = T === 'poker' || T === 'blackjack' || (T === 'okey' && app.okeyState && app.okeyState.game && app.okeyState.game.mode === 'maka') || (T === 'liars' && S.liarsFee > 0) || (T === 'pool' && S.poolFee > 0);
+  const el = $('#fun-note');
+  el.classList.toggle('hidden', !on);
+  if (on && !el.textContent) el.textContent = FUN_NOTE;
+}
+
+function onTycoon(state) {
+  if (!app.world) { app.pending.tycoon = state; return; }
+  if (!state) { app.world.syncTycoon(null, [], false); app.hud.setGame(null); return; }
   const fresh = state.events.filter((e) => e.seq > app.monoSeq);
-  const initial = !app.gotMonopoly;
-  app.gotMonopoly = true;
+  const initial = !app.gotTycoon;
+  app.gotTycoon = true;
   if (state.events.length) app.monoSeq = Math.max(app.monoSeq, state.events[state.events.length - 1].seq);
   // Skip the animations when the tab is in the background or a backlog arrives after a reconnect,
   // otherwise every missed roll would replay one after another.
   const backlog = fresh.filter((e) => e.t === 'dice').length > 2;
   const animate = !initial && !document.hidden && !backlog;
-  app.hud.animEndsAt = app.world.syncMonopoly(state, fresh, animate);
+  app.hud.animEndsAt = app.world.syncTycoon(state, fresh, animate);
   // Hold HUD updates (log lines, buy prompts, toasts) until the dice and the token have landed,
   // so the result isn't spoiled before you see it on the board. Auctions run on a timer: never held.
   if (!animate || state.auction || (!app.world.isBusy() && !app.hudQueue)) {
@@ -710,7 +758,7 @@ function autoTipPoker(v) {
   tipDealer(net >= v.blinds[1] * 100 ? 25 : net >= v.blinds[1] * 50 ? 10 : 5);
 }
 function openTip() {
-  const f = openFloat('tip', `<div class="fp-head"><h3>🎩 Tip the dealer</h3><button class="x" data-close title="Close" aria-label="Close">✕</button></div>
+  const f = openFloat('tip', `<div class="fp-head"><h3>🪙 Tip the dealer</h3><button class="x" data-close title="Close" aria-label="Close">✕</button></div>
     <div class="cb-row">${[5, 10, 25].map((n) => `<button class="btn" data-tip="${n}">${n} Maka</button>`).join('')}</div>
     <label class="check-row"><input type="checkbox" id="tip-auto" ${autoTip() ? 'checked' : ''}> Tip automatically on big wins</label>`);
   f.el.querySelectorAll('[data-tip]').forEach((b) => { b.onclick = () => { closeFloat(); tipDealer(Number(b.dataset.tip)); }; });
@@ -864,7 +912,9 @@ function openGift(targetId, viaLobby = false) {
     </div>
     <p class="muted small">${esc(t.name)} gets to say yes or no.</p>
     <form class="bounty-row" id="g-bounty"><label class="field"><span>🤠 Bounty: whoever knocks them out at poker collects it</span><input type="number" min="10" max="5000" step="10" value="50" inputmode="numeric" aria-label="Bounty in Maka"></label><button class="btn">Put it up</button></form>
-    ${diamond && !t.vip ? `<button class="btn" id="g-vip">💎 Take ${esc(t.name)} into the VIP Lounge</button>` : ''}`);
+    ${diamond && !t.vip ? `<button class="btn" id="g-vip">💎 Take ${esc(t.name)} into the VIP Lounge</button>` : ''}
+    <div class="person-btns">${personButtons(t)}</div>`);
+  bindPerson(f.el, t);
   $('#g-bounty', f.el).onsubmit = (e) => {
     e.preventDefault();
     emit('bounty', { id: targetId, amount: Number($('input', e.target).value) }, (r) => { if (r.ok) closeFloat(); else toast(`⚠️ ${esc(r.error)}`, 'err'); });
@@ -881,15 +931,37 @@ function openGift(targetId, viaLobby = false) {
   });
 }
 
+/** What you can do about a player: for everybody, whoever is the host. */
+const personButtons = (t) => `${t.voice ? `<button class="btn small" data-p="mute">${app.voice.mutes.has(t.id) ? '🔊 Hear them again' : '🔇 Mute their voice'}</button>` : ''}
+      <button class="btn small" data-p="block">${safe.isBlocked(t.id) ? 'Unblock' : '🚫 Block'}</button><button class="btn small danger" data-p="report">🚩 Report</button>`;
+function bindPerson(root, t) {
+  const on = { mute: () => { const now = !app.voice.mutes.has(t.id); app.voice.mutePlayer(t.id, now); toast(now ? `🔇 You don't hear ${esc(t.name)} any more.` : `🔊 You hear ${esc(t.name)} again.`); },
+    block: () => { const now = !safe.isBlocked(t.id); block(t.id, now ? t.name : null); toast(now ? `🚫 ${esc(t.name)} is blocked: no voice, chat or picture of theirs. Undo it in Settings.` : `${esc(t.name)} is not blocked any more.`); },
+    report: () => report(t.id) };
+  root.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => { closeFloat(); on[b.dataset.p](); }; });
+}
+async function report(id) {
+  const t = app.room.players.find((p) => p.id === id);
+  if (!t) return;
+  const r = await safe.askReport(t.name);
+  if (!r) return;
+  emit('report', { id, kind: r.kind, reason: r.reason }, (res) => toast(res.ok ? '🚩 Thank you. Your report was sent.' : `⚠️ ${esc(res.error)}`, res.ok ? 'good' : 'err'));
+  if (r.block) block(id, t.name);
+}
+async function reportBoard(code, name) {
+  const reason = await safe.askBoardReport(name);
+  if (reason !== null) emit('report', { kind: 'board', code, reason, ...boardAuth() }, (res) => toast(res.ok ? '🚩 Thank you. Your report was sent.' : `⚠️ ${esc(res.error)}`, res.ok ? 'good' : 'err'));
+}
+
 function giftKey() {
   const id = app.world.lookTarget();
   if (!id) { toast('🤝 Look at someone within about 2 m and press <kbd>F</kbd>.'); return; }
   openGift(id);
 }
 
-/** Someone offers you something: a small card with Accept / No thanks (hidden with "Show smoking" off). */
-function onGiftOffer({ id, name, kind }) {
-  if (!showSmoking()) return; // they'll see it run out
+/** Someone offers you something: a small card with Accept / No thanks. */
+function onGiftOffer({ id, from, name, kind }) {
+  if (safe.isBlocked(from)) return; // (they see it run out)
   haptic('gift');
   const box = document.createElement('div');
   box.className = 'gift-card';
@@ -1110,6 +1182,7 @@ function onOkey(state) {
   app.hud.setSideGames(state, null);
   app.okey.setState(state, fresh, myTable() === 'okey' ? (html) => app.hud.addFeed(html, 'log', 'okey') : null);
   app.world.syncOkey(state, fresh);
+  funNote(); // (Okey is for Maka only in some games)
 }
 
 // ======================= BLACKJACK, SPY, WEREWOLF, LIAR'S TABLE =======================
@@ -1133,8 +1206,8 @@ function setupClub() {
     if (app.peeking && myTable() === table && !C.canPeek(table)) setPeek(false);
     else if (app.peekHeld && myTable() === table) setPeek(true); // Space was already down when the cards came
   };
-  C.onEvent = (table, ev) => { // an empty chamber: your own "I survived!", if you recorded one
-    if (table !== 'liars' || ev.t !== 'click') return;
+  C.onEvent = (table, ev) => { // only water: your own "I survived!", if you recorded one
+    if (table !== 'liars' || ev.t !== 'water') return;
     const s = app.club.liars.seats[ev.seat];
     if (s) setTimeout(() => app.world.speakLine(s.id, 'survived', null, null, true), 700);
   };
@@ -1160,7 +1233,7 @@ function voiceRule() {
   const ids = key === null ? null : new Set(me.hear);
   app.voice.setRule(ids && ((id) => ids.has(id)));
 }
-/** The host's own places for the Spy table. */
+/** The host's own places for Spiuni. */
 function showPlaces() { openPlaces(openFloat, (list, cb) => emit('spyLocations', { list }, cb), (t) => toast(t, 'good')); }
 function openClubRules(table) { app.world.unlock(); openFull(CLUB_RULES[table].title, CLUB_RULES[table].tabs); }
 function showMap() { if (app.float && app.float.kind === 'map') closeFloat(); else openMap(app, openFloat, goThere); }
@@ -1180,12 +1253,15 @@ function openHouseRules() {
     <label class="field"><span>Poker rebuy waits (minutes, then doubling, max 24 h)</span><input id="hr-waits" value="${esc((S.rebuyWaits || [5, 15, 30]).join(', '))}"></label>
     <label class="field"><span>Pack of cigarettes (Maka)</span><input id="hr-cig" type="number" min="0" max="10000" value="${S.cigPrice ?? 50}"></label>
     <label class="field"><span>Darts entry fee (Maka, 0 = off)</span><input id="hr-darts" type="number" min="0" max="10000" value="${S.dartsFee || 0}"></label>
-    <label class="field"><span>Who can change the Monopoly board</span><select id="hr-board">${['host', 'seated'].map((v) => `<option value="${v}" ${S.boardPicker === v ? 'selected' : ''}>${v === 'host' ? 'The host only' : 'Anyone seated at the table'}</option>`).join('')}</select></label>
+    <label class="field"><span>Who can change the ${NAMES.tycoon} board</span><select id="hr-board">${['host', 'seated'].map((v) => `<option value="${v}" ${S.boardPicker === v ? 'selected' : ''}>${v === 'host' ? 'The host only' : 'Anyone seated at the table'}</option>`).join('')}</select></label>
     <label class="field"><span>Interior</span><select id="hr-theme">${themeOptions(S.theme)}</select></label>
     ${box('entrances', '🎤 Announce everyone who walks in')}${box('happyHour', '🔔 Happy hour about once an hour (double XP)')}${box('outages', '🕯️ A power cut now and then (one minute by candlelight)')}${box('tipsy', '🍺 Three drinks make you tipsy (only how it looks)')}
     <div class="host-grid">${clubFieldsHtml(S)}</div>
-    <div class="modal-btns"><button class="btn" id="hr-places">🕵️ Your own Spy places…</button><button class="btn primary" id="hr-save">Save</button></div>`);
+    ${S.public ? '' : `<h4>🎁 Friends Pack</h4><p class="muted small">Your own board and names on the posters, from a file. Only in this private lobby.${app.room.pack ? ` Up now: <b>${esc(app.room.pack.name)}</b>.` : ''}</p>
+      <div class="person-btns" id="hr-pack"><label class="btn small">Load a Friends Pack…<input type="file" accept=".json,application/json" hidden></label>${app.room.pack ? '<button class="btn small ghost" data-pack-off>Take it down</button>' : ''}</div>`}
+    <div class="modal-btns"><button class="btn" id="hr-places">🕵️ Your own places for ${NAMES.spy}…</button><button class="btn primary" id="hr-save">Save</button></div>`);
   $('#hr-places', f.el).onclick = showPlaces;
+  if (!S.public) bindPack($('#hr-pack', f.el));
   $('#hr-save', f.el).onclick = () => {
     emit('houseRules', { rebuyWaits: $('#hr-waits', f.el).value, cigPrice: Number($('#hr-cig', f.el).value), dartsFee: Number($('#hr-darts', f.el).value), boardPicker: $('#hr-board', f.el).value, theme: $('#hr-theme', f.el).value, ...Object.fromEntries([...f.el.querySelectorAll('[data-life]')].map((c) => [c.dataset.life, c.checked])), ...readClubFields(f.el) }, (res) => {
       if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); else { toast('🏠 House rules saved.', 'good'); closeFloat(); }
@@ -1193,12 +1269,28 @@ function openHouseRules() {
   };
 }
 
+/** House rules of a private lobby: a Friends Pack from a file, or one that lies on a friends' own server. */
+function bindPack(root) {
+  const send = (data, done) => emit('friendsPack', data, (r) => { toast(r.ok ? done : `⚠️ ${esc(r.error)}`, r.ok ? 'good' : 'err'); if (r.ok) closeFloat(); });
+  const UP = '🎁 The Friends Pack is up: the board is on the table and the posters are changed.';
+  $('input', root).onchange = async (e) => {
+    try { send({ pack: JSON.parse(await e.target.files[0].text()) }, UP); } catch { toast('⚠️ That file isn’t a Friends Pack.', 'err'); }
+  };
+  if ($('[data-pack-off]', root)) $('[data-pack-off]', root).onclick = () => send({ off: true }, '🎁 The Friends Pack is down again.');
+  emit('friendsPack', { list: true }, (r) => (r.packs || []).forEach((p) => {
+    const b = document.createElement('button');
+    b.className = 'btn small'; b.textContent = `🎁 ${p.name}`;
+    b.onclick = () => send({ server: p.id }, UP);
+    root.append(b);
+  }));
+}
+
 // ======================= IMMERSIVE HUD =======================
 function setupImmersive() {
   const w = app.world;
   app.imm = new Immersive(app, { onEmote: emote, emotes: EMOTE_KEYS, onMenuAction: menuAction });
   app.imm.onChange = () => {
-    app.hud.refreshMonopolyVisibility();
+    app.hud.refreshTycoonVisibility();
     if (app.poker.active) app.poker.render();
     if (app.okey.active) app.okey.render();
     if (!isImmersive()) { app.hud.toggleFan(false); w.okey.setTimer(null); }
@@ -1212,7 +1304,7 @@ function setupImmersive() {
     const t = myTable();
     if (src && (src === t || (src === 'darts' && inDarts()))) app.imm.flashLine(html, 'log');
   };
-  app.hud.onCard3D = (ev, who) => w.monopoly.showCard3D({ deck: ev.deck, text: ev.text, who });
+  app.hud.onCard3D = (ev, who) => w.tycoon.showCard3D({ deck: ev.deck, text: ev.text, who });
   app.hud.onFan = (cards) => { if (cards) w.fan.show(cards); else w.fan.hide(); };
   w.onFanPick = (space) => { w.fan.selected = app.hud.fanSelect(space); };
   w.onOkeyAction = (a) => app.okey.action3d(a);
@@ -1265,7 +1357,7 @@ function openOkeyRules() {
       <p>Turns go to the right. Take the top of the pile or the tile your left neighbour just threw away, then throw one away to your right.</p>
       <p>Finish with 14 tiles in <b>runs</b> (same colour, in a row; 12-13-1 is fine, 13-1-2 isn't) and <b>sets</b> (same number, different colours), or <b>seven pairs</b>. The okey (one above the face-up indicator, same colour, it glows) is wild; the ★ tiles count as the okey.</p>
       <p><b>In 3D:</b> drag tiles on your rack to sort them (gaps split groups) · click the pile, or your left neighbour's tile, to draw (or drag it onto your rack) · drag a tile to your discard spot on the right to throw it, or into the middle of the table to finish. 🔢 / 👯 arrange runs or pairs. 20 seconds a turn: the line along the front of your rack runs down.</p>
-      <p><b>Classic:</b> 20 points each; a finish costs the others 2 (okey or pairs 4, pairs with the okey 8). <b>Okey Plus:</b> every round for Maka: the winner takes the bets, special finishes pay ×2 / ×4, showing the indicator earns 25% of the bet from each player.</p>
+      <p><b>Classic:</b> 20 points each; a finish costs the others 2 (okey or pairs 4, pairs with the okey 8). <b>Okey 101:</b> every round for Maka: the winner takes the bets, special finishes pay ×2 / ×4, showing the indicator earns 25% of the bet from each player.</p>
     </div>`);
 }
 
@@ -1399,7 +1491,7 @@ function openSettings() {
     ${volumesHtml()}
     ${deviceSettingsHtml()}
     <label class="check-row"><input type="checkbox" id="set-ann" ${announcerEnabled() ? 'checked' : ''}> Poker announcer reads out actions for lines nobody recorded</label>
-    <label class="check-row"><input type="checkbox" id="set-smoke" ${showSmoking() ? 'checked' : ''}> Show smoking (cigarettes, smoke and offers; only on your screen)</label>
+    <label class="check-row"><input type="checkbox" id="set-sweet" ${sweets.on ? 'checked' : ''}> Lollipops instead of cigarettes (only on your screen)</label>
     <label class="check-row"><input type="checkbox" id="set-tipsy" ${tipsyOn() ? 'checked' : ''}> Tipsy: sway a little after three drinks (never while you play)</label>
     <label class="check-row"><input type="checkbox" id="set-shows" ${showsOn() ? 'checked' : ''}> Show other players’ victory moves</label>
     <h4>Graphics</h4>
@@ -1421,7 +1513,9 @@ function openSettings() {
     <label class="check-row"><input type="checkbox" id="set-autotip" ${autoTip() ? 'checked' : ''}> Tip the dealer automatically on big wins</label>
     <div id="set-creator"></div>
     <h4>🎙️ My poker voice lines</h4>
-    <div class="fp-rec"></div>`);
+    <div class="fp-rec"></div>
+    <h4>🚫 Blocked players</h4><div id="set-blocked"></div>
+    <h4>Legal</h4><div class="linkish-row">${[['credits', 'Credits & Licences'], ['terms', 'Terms of Use'], ['privacy', 'Privacy Policy'], ['privacy', 'Delete my account and data']].map(([k, l]) => `<button data-legal="${k}">${l}</button>`).join(' &nbsp; ')}</div>`);
   renderCreator();
   bindVolumes(f.el);
   bindDeviceSettings(f.el);
@@ -1437,7 +1531,9 @@ function openSettings() {
   $('#set-tipsy', f.el).onchange = (e) => setTipsy(e.target.checked);
   $('#set-shows', f.el).onchange = (e) => setShows(e.target.checked);
   $('#set-ann', f.el).onchange = (e) => setAnnouncer(e.target.checked);
-  $('#set-smoke', f.el).onchange = (e) => { localStorage.setItem(SMOKING_KEY, e.target.checked ? 'on' : 'off'); app.world.setShowSmoking(e.target.checked); };
+  $('#set-sweet', f.el).onchange = (e) => { setSweets(e.target.checked); app.world.sweetsChanged(); renderWallet(); openSettings(); };
+  blockedRows($('#set-blocked', f.el));
+  f.el.querySelectorAll('[data-legal]').forEach((b) => { b.onclick = () => legal(b.dataset.legal); });
   if (!isMobile()) {
     $('#set-imm', f.el).onchange = (e) => app.imm.setEnabled(e.target.checked);
     $('#set-corner-up', f.el).onchange = (e) => { setCornerFaceUp(e.target.checked); app.poker.renderCorner(); };
@@ -1456,12 +1552,39 @@ function renderCreator() {
   if (!box || box.dataset.state === state) return; // (a wallet update must not wipe what is being typed)
   box.dataset.state = state;
   box.innerHTML = !state ? '' : `<h4>👑 Creator of the game</h4>${state === 'on'
-    ? `<p class="muted small">On for this device: you are a Diamond member, and <b>👑 Refill</b> is in the menu (${tip('<kbd>Esc</kbd>', '☰')}).</p><button class="btn tiny ghost" id="set-creator-off">Switch off on this device</button>`
+    ? `<p class="muted small">On for this device: you are a Diamond member, and <b>👑 Refill</b> is in the menu (${tip('<kbd>Esc</kbd>', '☰')}).</p><button class="btn tiny" id="set-reports">🚩 Reports</button> <button class="btn tiny ghost" id="set-creator-off">Switch off on this device</button>`
     : `<form class="creator-row field"><input type="password" maxlength="200" placeholder="Creator password" aria-label="Creator password" autocomplete="current-password"><button class="btn tiny">Unlock</button></form>`}`;
   const ask = (data, done) => emit('creator', data, (r) => toast(r.ok ? done : `⚠️ ${esc(r.error)}`, r.ok ? 'good' : 'err'));
   const form = box.querySelector('form'); // ($ looks in the whole page)
   if (form) form.onsubmit = (e) => { e.preventDefault(); ask({ password: form.querySelector('input').value }, '👑 Welcome, boss. Refill is in the menu now.'); };
-  else if (state) $('#set-creator-off').onclick = () => ask({ off: true }, '👑 Switched off on this device.');
+  else if (state) {
+    $('#set-creator-off').onclick = () => ask({ off: true }, '👑 Switched off on this device.');
+    $('#set-reports').onclick = showReports;
+  }
+}
+
+/** What players have reported, for the creator: look, forgive, take a board down, or ban somebody. */
+function showReports() {
+  const what = { character: '🧍 Character', board: '🎲 Board', voice: '🎙️ Voice', ban: '⛔ Banned' };
+  const f = openFloat('reports', `<div class="fp-head"><h3>🚩 Reports</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
+    <div id="reports-list" class="reports"></div>
+    <form class="creator-row field"><input maxlength="12" placeholder="Code of a board to take down" aria-label="Code of a board to take down"><button class="btn tiny danger">Take it down</button></form>`, { wide: true });
+  const list = f.el.querySelector('#reports-list');
+  const send = (data) => emit('reports', data, (r) => {
+    if (!r.ok) { toast(`⚠️ ${esc(r.error)}`, 'err'); return; }
+    list.innerHTML = r.list.map((x, i) => `<div class="report-row"><b>${what[x.kind] || esc(x.kind)}</b> <span>${esc(x.name || x.target)}</span> <small class="muted">${x.kind === 'ban' ? '' : `${x.n} ×`} ${esc([...new Set(x.reasons)].join(', '))}</small>
+      <span class="report-do">${x.kind === 'board' ? `<button class="btn tiny danger" data-do="board" data-i="${i}">Take it down</button>` : x.kind === 'ban' ? '' : `<button class="btn tiny danger" data-do="ban" data-i="${i}">Ban</button>`}<button class="btn tiny ghost" data-do="clear" data-i="${i}">${x.kind === 'ban' ? 'Lift the ban' : 'Nothing wrong'}</button></span></div>`).join('') || '<p class="muted">Nobody has reported anything.</p>';
+    list.querySelectorAll('[data-do]').forEach((b) => {
+      const x = r.list[b.dataset.i];
+      b.onclick = () => {
+        const go = () => send({ op: b.dataset.do, kind: x.kind, target: x.target, name: x.name });
+        if (b.dataset.do === 'clear') go();
+        else app.hud.confirm(b.dataset.do === 'ban' ? `Ban ${esc(x.name || 'this player')}?` : 'Take this board down?', b.dataset.do === 'ban' ? '<p>They are out of every lobby on this server until you lift it.</p>' : '<p>It is deleted for everybody, its owner too.</p>', go, { ok: b.dataset.do === 'ban' ? 'Ban' : 'Take it down', kind: 'danger' });
+      };
+    });
+  });
+  f.el.querySelector('form').onsubmit = (e) => { e.preventDefault(); const code = f.el.querySelector('form input').value.trim(); if (code) send({ op: 'board', target: code }); };
+  send({ op: 'list' });
 }
 
 /** The graphics levels, best first, with Auto on top. */
@@ -1494,14 +1617,15 @@ function onState(name, handler) {
   S.on(`${name}~`, (p) => { if (states[name]) { states[name] = patch(states[name], p); handler(states[name]); } });
 }
 onState('room', onRoom);
-onState('monopoly', onMonopoly);
+onState('tycoon', onTycoon);
 onState('poker', onPoker);
 S.on('board', (b) => applyBoard(b));
 S.on('move', (t) => app.world && app.world.applyMove(t.id, t));
 S.on('emote', ({ id, name }) => app.world && app.world.playEmote(id, name));
-S.on('images', (list) => list.forEach(({ id, image }) => { app.images.set(id, image); app.world && app.world.setImage(id, image); }));
-S.on('avatarImage', ({ id, image }) => { app.images.set(id, image); app.world && app.world.setImage(id, image); });
-S.on('chat', (m) => app.hud && app.hud.addChat(m));
+S.on('images', (list) => list.forEach(({ id, image }) => { app.images.set(id, image); showImage(id); }));
+S.on('avatarImage', ({ id, image }) => { app.images.set(id, image); showImage(id); });
+S.on('chat', (m) => app.hud && !safe.isBlocked(m.id) && app.hud.addChat(m));
+S.on('deleted', () => { localStorage.clear(); sessionStorage.clear(); location.href = '/'; }); // (the account was deleted in another tab)
 S.on('chatHistory', (list) => {
   if (!app.hud) { app.pending.chat = list; return; }
   if (!app.hud.historyLoaded) { app.hud.historyLoaded = true; app.loadingHistory = true; list.forEach((m) => app.hud.addChat(m)); app.loadingHistory = false; }
@@ -1535,12 +1659,12 @@ S.on('flickFx', (fx) => { if (!app.world) return; app.world.flickFx(fx); if (fx.
 S.on('packFx', (fx) => {
   if (!app.world) return;
   app.world.packFx(fx);
-  if (fx.id === app.session.clientId && showSmoking()) toast('🚬 That was the last one: the empty pack goes in the ashtray.');
+  if (fx.id === app.session.clientId) toast('🚬 That was the last one: the empty pack goes in the ashtray.');
 });
 S.on('giftFx', (fx) => {
   if (!app.world) return;
   app.world.giftFx(fx);
-  if (fx.to === app.session.clientId && fx.kind !== 'light' && showSmoking()) toast(`🚬 ${esc(app.hud.nameOf(fx.from))} gave you ${GIFT_LABEL[fx.kind]}.`, 'good');
+  if (fx.to === app.session.clientId && fx.kind !== 'light') toast(`🚬 ${esc(app.hud.nameOf(fx.from))} gave you ${GIFT_LABEL[fx.kind]}.`, 'good');
   if (fx.from === app.session.clientId) toast(`🤝 ${esc(app.hud.nameOf(fx.to))} accepted.`, 'good');
 });
 S.on('shopFx', (fx) => app.world && app.world.shopFx(fx));
@@ -1548,7 +1672,7 @@ S.on('giftOffer', onGiftOffer);
 S.on('giftAnswer', ({ name, kind }) => toast(`${esc(name)} said no thanks to ${GIFT_LABEL[kind] || 'that'}.`));
 S.on('notice', ({ text, good }) => toast(good ? esc(text) : `⚠️ ${esc(text)}`, good ? 'good' : 'err'));
 S.on('peek', ({ id, on }) => { if (app.world && id !== app.session.clientId) app.world.setPeek(id, on); });
-S.on('monopolyReset', () => { app.hudQueue = null; app.gotMonopoly = false; app.monoSeq = 0; if (app.hud) app.hud.closeModal(); });
+S.on('tycoonReset', () => { app.hudQueue = null; app.gotTycoon = false; app.monoSeq = 0; if (app.hud) app.hud.closeModal(); });
 S.on('kicked', () => { localStorage.removeItem(LAST_ROOM_KEY); alert('The host removed you from the lobby.'); location.href = '/'; });
 S.on('connect', () => {
   if (!app.code) return;
@@ -1574,7 +1698,7 @@ $('#btn-help').onclick = () => app.hud.showHelp();
 $('#btn-settings').onclick = () => (app.float && app.float.kind === 'settings' ? closeFloat() : openSettings());
 $('#btn-lobby').onclick = () => app.hud.toggleLobby();
 $('#btn-stand').onclick = () => stand();
-$('#btn-leave').onclick = () => app.hud.confirm('Leave the lobby?', myTable() === 'monopoly' && app.room.monopolyStarted ? 'You will be declared bankrupt in the Monopoly game.' : 'You can join again with the code.', leave);
+$('#btn-leave').onclick = () => app.hud.confirm('Leave the lobby?', myTable() === 'tycoon' && app.room.tycoonStarted ? `You will be declared bankrupt in the ${NAMES.tycoon} game.` : 'You can join again with the code.', leave);
 $('#btn-view').onclick = () => toggleView();
 $('#btn-voice').onclick = () => toggleVoice();
 $('#btn-cam').onclick = () => {
@@ -1590,10 +1714,17 @@ function toggleView() {
 
 async function toggleVoice(sure = false) {
   const v = app.voice;
-  if (!v.enabled && isMobile() && !sure && !sessionStorage.getItem('mitropoly.voiceData')) {
+  if (!v.enabled && !safe.adult()) {
+    if (app.room.settings.public) { toast('🎤 Voice chat in public lobbies is for players of 16 and over. It works in private lobbies.', 'err'); return; }
+    if (!sessionStorage.getItem('makpub.voiceFriends')) {
+      app.hud.confirm('🎙️ Do you know everybody here?', 'Only talk with friends and family. If somebody asks for your address, your school, a photo or to meet, leave and tell an adult you trust.', () => { sessionStorage.setItem('makpub.voiceFriends', '1'); toggleVoice(sure); });
+      return;
+    }
+  }
+  if (!v.enabled && isMobile() && !sure && !sessionStorage.getItem('makpub.voiceData')) {
     const cell = onCellular();
     if (cell || (cell === null && isPhone())) {
-      sessionStorage.setItem('mitropoly.voiceData', '1');
+      sessionStorage.setItem('makpub.voiceData', '1');
       app.hud.confirm('🎙️ Join voice chat?', `${cell ? 'You are on mobile data.' : 'If you are on mobile data:'} Voice uses about 30 MB an hour for each person you talk with. “Voice: my table only” in Settings uses less.`, () => toggleVoice(true));
       return;
     }
@@ -1640,7 +1771,7 @@ function openCharacterEditor() {
     clearTimeout(timer);
     timer = setTimeout(() => {
       const payload = { name: p.name, avatar: p.avatar };
-      if (p.image !== lastImage) { payload.image = p.image; lastImage = p.image; }
+      if (p.image !== lastImage) { payload.image = p.image; payload.pictureRules = safe.picturesOk(); lastImage = p.image; }
       emit('avatar', payload, (res) => !res.ok && toast(`⚠️ ${esc(res.error)}`, 'err'));
     }, 250);
   }, { stage: st });
@@ -1663,9 +1794,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'F3') { e.preventDefault(); app.perfFull = !app.perfFull; renderPerfOverlay(true); return; }
   if (typing || app.hud.modalKind) return;
   const seated = myTable();
-  // Hold B: emote wheel. A quick tap of B still buys at the Monopoly table.
+  // Hold B: emote wheel. A quick tap of B still buys at the Mitro Tycoon table.
   if (e.code === 'KeyB') {
-    if (!e.repeat) app.imm.wheelKeyDown(() => { if (seated === 'monopoly') app.hud.hotkey('KeyB'); });
+    if (!e.repeat) app.imm.wheelKeyDown(() => { if (seated === 'tycoon') app.hud.hotkey('KeyB'); });
     return;
   }
   if (e.code === 'Space' && seated) {
@@ -1694,7 +1825,7 @@ window.addEventListener('keydown', (e) => {
   if (table && e.code === 'KeyQ') { stand(); return; }
   if (table === 'poker' && app.poker.hotkey(e.code)) return;
   if (!e.repeat && app.clubHud.hotkey(e.code)) return;
-  if (table === 'monopoly') app.hud.hotkey(e.code);
+  if (table === 'tycoon') app.hud.hotkey(e.code);
 });
 window.addEventListener('keyup', (e) => {
   if (e.code === 'KeyK' && prefs.ptt && app.voice && app.voice.enabled) app.voice.toggleMute(true);

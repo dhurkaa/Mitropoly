@@ -7,8 +7,12 @@
 #menu .stage-wrap .hint, .mn-head, .mn-tabs, .mn-body, #mn-top { z-index: 2; }
 @keyframes mnFade { from { opacity: 0; } }
 
-.logo { margin: 0; font: 700 38px/1 var(--display); letter-spacing: 1px; color: #fff3df; white-space: nowrap; }
-.logo span { text-shadow: 0 0 6px rgba(255,190,110,.9), 0 0 24px rgba(255,140,50,.6); } .logo .b { color: #ffe3ef; text-shadow: 0 0 6px #ff5fa2, 0 0 26px #ff2f83; animation: neon 7s infinite; }
+.logo { margin: 0; font: 700 44px/1 var(--display); color: #fff3df; white-space: nowrap; }
+.logo small { display: block; margin-top: 7px; font-size: .38em; font-weight: 600; letter-spacing: 2px; text-align: center; color: #e6fdff; text-shadow: 0 0 6px #2fc4d6, 0 0 18px #2fc4d6; }
+.logo small i { position: relative; font-style: normal; } .logo small i::before { content: ''; position: absolute; left: 50%; top: -.02em; width: .3em; height: .3em; margin-left: calc(-.15em - 1px); border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff3b0, #f2b51f 60%, #a86a08); box-shadow: 0 0 7px #ffb52e; }
+.logo span { text-shadow: 0 0 6px rgba(255,190,110,.9), 0 0 24px rgba(255,140,50,.6); animation: signOn 1.9s linear both; } .logo .b { color: #ffe3ef; text-shadow: 0 0 6px #ff5fa2, 0 0 26px #ff2f83; animation: signOn 2.3s linear .2s both, neon 7s 3s infinite; } .logo small { animation: signOn 1.6s linear .7s both; }
+/* The tubes need a few tries to light up. */
+@keyframes signOn { 0%, 17%, 24%, 41%, 48%, 58% { opacity: .08; text-shadow: none; } 20%, 45%, 64% { opacity: .9; } 70% { opacity: .25; } 76%, 100% { opacity: 1; } }
 @keyframes neon { 0%, 2.5%, 5%, 62%, 64%, 100% { opacity: 1; } 1.5%, 4%, 63% { opacity: .35; } }
 .mn-head { position: absolute; left: 26px; top: 40px; }
 .mn-tabs { position: absolute; left: 18px; top: 122px; width: calc(var(--rail) - 36px); display: flex; flex-direction: column; gap: 4px; }
@@ -77,4 +81,4 @@ html.mobile #menu small, html.mobile #menu .muted { font-size: 14px; } html.mobi
 html.calm *, html.calm *::before, html.calm *::after { animation-duration: .01s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01s !important; }
 html.big-text :is(#menu, #modal, #menu-modal, #float-panel, #tab-board, #chat, #toast, .ld-tip) { zoom: 1.15; } html.big-text #menu { zoom: 1; } html.big-text :is(.mn-body > .mn-pane, .mn-tabs span, #mn-me) { zoom: 1.15; }
 html.four-suits .pcard.s-d { color: #1f5fc4; } html.four-suits .pcard.s-c { color: #1d7a3a; }
-@media (prefers-reduced-motion: reduce) { .logo .b, .mn-pane, #menu #preview { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .logo *, .mn-pane, #menu #preview { animation: none; } }

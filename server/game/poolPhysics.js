@@ -433,7 +433,7 @@ function spotFor(balls, from = FOOT) {
   return { x: 0, z: 0 };
 }
 
-/** A fresh rack: the 8 in the middle, a solid and a stripe in the back corners, the rest by chance. */
+/** A fresh rack: the 8 in the middle, a solid and a stripe in the back corners, the rest at random. */
 function rack(rng) {
   const mix = (list) => { const a = list.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const solids = mix([1, 2, 3, 4, 5, 6, 7]), stripes = mix([9, 10, 11, 12, 13, 14, 15]);

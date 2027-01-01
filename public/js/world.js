@@ -9,7 +9,7 @@ import { VENUE, ZONES, zoneAt, outside, hearing } from './venueLayout.js';
 import * as audio from './audio.js';
 import { Atmosphere } from './atmosphere.js';
 import { Interior } from './interior.js';
-import { MonopolyTable, TABLE_TOP as MONO_TOP } from './monopolyTable.js';
+import { TycoonTable, TABLE_TOP as MONO_TOP } from './tycoonTable.js';
 import { PokerTable } from './pokerTable.js';
 import { createDrink, DRINKS, DRINK_SIPS } from './drinks.js';
 import { Chalkboard } from './chalkboard.js';
@@ -23,6 +23,7 @@ import { sky } from './sky.js';
 import { TABLES as LIST } from './tableList.js';
 import { OkeyTable } from './okeyTable.js';
 import { DartsArea, DARTS, STANCE, WAIT_SPOT, nearOche, worldToBoard, boardToWorld, createDart } from './dartsArea.js';
+import { sweets } from './sweets.js';
 import { createCigarette, createLighter, createPack, createAshtray, createButt, Smoke, SMOKE_SECONDS } from './smoking.js';
 import * as sfx from './sfx.js';
 import { Quality, trimShadowCasters, mergeStatic, loadGfx, saveGfx } from './perf.js';
@@ -59,9 +60,9 @@ const STEADY_REST_MS = 3500;
 const POWER_CYCLE = 1.15; // seconds from empty to full
 const BUTT_STAYS_MS = 4 * 60 * 1000; // butts on the floor / in the dartboard, then they fade
 const BARTENDER = {
-  skin: '#f2c09b', hair: '#3b2a20', top: '#f4f4f4', pants: '#1c1c1c', shoes: '#1c1c1c', hatColor: '#1c1c1c',
-  hat: 'none', nose: 'potato', beard: 'none', mustache: 'handlebar', brows: 'bushy', eyes: 'normal', ears: 'normal',
-  build: 'chubby', glasses: 'none', token: 'car', noseSize: 1.1, height: 1.02,
+  skin: '#f2c09b', hair: '#3b2a20', top: '#e9e2d0', pants: '#33302d', shoes: '#2a211b', hatColor: '#8e2f3c',
+  hat: 'cap', nose: 'potato', beard: 'stubble', mustache: 'none', brows: 'bushy', eyes: 'normal', ears: 'normal',
+  build: 'chubby', glasses: 'none', noseSize: 1.1, height: 1.02,
 };
 const RUN = 6;
 const RADIUS = 0.3;
@@ -135,7 +136,7 @@ export class World {
     setSurfaces(mobile ? !this.lite : !['potato', 'low'].includes(this.quality.level));
     setDetail(mobile ? { low: 0.8, medium: 1 }[this.quality.level] || 1.4 : { potato: 0.8, low: 1, medium: 1.2, high: 1.4 }[this.quality.level] || 1.8);
     setTextureCap(mobile ? 1024 : Infinity);
-    MonopolyTable.boardPixels = mobile && this.quality.level === 'low' && (navigator.deviceMemory || 4) < 4 ? 1024 : 2048;
+    TycoonTable.boardPixels = mobile && this.quality.level === 'low' && (navigator.deviceMemory || 4) < 4 ? 1024 : 2048;
     this.renderer.shadowMap.enabled = Boolean(Q.shadows);
     this.renderer.shadowMap.type = Q.shadows === 'soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     // Shadows are redrawn every few frames (see update), not every frame.
@@ -164,13 +165,13 @@ export class World {
     this.compactPrompts = false;  // immersive HUD: "E – Sit" instead of a sentence
     this.okeyLookDown = false;    // immersive HUD: seated at Okey, look down at your rack
     this.lookBlocked = false;     // the emote wheel is open: the mouse picks instead of looking
-    this.tagMoney = { monopoly: new Map(), poker: new Map() };
+    this.tagMoney = { tycoon: new Map(), poker: new Map() };
     this.okeyDrag = null;
 
     this.room = buildRoom(this.scene, { low, theme });
     this.venue = new Venue(this.scene, { lamps: this.lite ? 2 : 4, theme });
     this.interior = new Interior(this.scene, this.room, this.venue, { lite: this.lite, theme, fine: !low });
-    this.monopoly = new MonopolyTable(this.scene, board, TABLES.monopoly, this.renderer);
+    this.tycoon = new TycoonTable(this.scene, board, TABLES.tycoon, this.renderer);
     this.poker = new PokerTable(this.scene, TABLES.poker);
     this.okey = new OkeyTable(this.scene, TABLES.okey);
     this.darts = new DartsArea(this.scene);
@@ -184,8 +185,8 @@ export class World {
     this.mood = new Mood(this);     // tipsy, asleep, wanted
     this.sky = sky();               // what the windows look out on
     this.free = null;               // photo mode: { pos, yaw, pitch, roll, fov }
-    this.colliders = [...this.room.colliders, ...this.venue.colliders, this.monopoly.collider(), this.poker.collider(), this.okey.collider(), ...this.club.colliders(), ...this.darts.colliders, this.ropeBox, this.life.postBox];
-    this.tables = { monopoly: this.monopoly, poker: this.poker, okey: this.okey, ...this.club.tables };
+    this.colliders = [...this.room.colliders, ...this.venue.colliders, this.tycoon.collider(), this.poker.collider(), this.okey.collider(), ...this.club.colliders(), ...this.darts.colliders, this.ropeBox, this.life.postBox];
+    this.tables = { tycoon: this.tycoon, poker: this.poker, okey: this.okey, ...this.club.tables };
     // What people wear at their seat: card backs, cues (the locker).
     Object.entries(this.tables).forEach(([name, tb]) => { tb.look = (k) => { for (const e of this.players.values()) if (e.table === name && e.seat === k) return e.avatar.look || {}; return {}; }; });
     this.room.rugs.push({ x: TABLES.okey.x, z: TABLES.okey.z, hw: 2.1, hd: 2.1 });
@@ -203,7 +204,6 @@ export class World {
     this.scene.add(this.handDart);
 
     // Cigarettes: smoke particles, ashtrays on every table, the bar and the coffee table.
-    this.showSmoking = true;
     this.machine = this.room.cigMachine;
     this.props = []; // things flying from hand to hand (packs, cigarettes)
     // Ashtrays on every table, the bar and the coffee table (same list as the server: roomSpots.js).
@@ -232,10 +232,10 @@ export class World {
     this.fadeFrame = 0;
 
     // Sound: table props report their own contacts; the fireplace crackles on its own.
-    this.monopoly.onSound = (name, at, opts) => {
+    this.tycoon.onSound = (name, at, opts) => {
       sfx.play(name, { ...opts, at, ref: 1.2 });
       const now = performance.now();
-      if (name === 'diceHit' && this.mySeat() && this.mySeat().table === 'monopoly' && now - (this.diceBuzz || -9999) > 1500) { this.diceBuzz = now; haptic('dice'); }
+      if (name === 'diceHit' && this.mySeat() && this.mySeat().table === 'tycoon' && now - (this.diceBuzz || -9999) > 1500) { this.diceBuzz = now; haptic('dice'); }
     };
     this.fire = sfx.startFire(this.room.sounds.fire);
 
@@ -255,13 +255,13 @@ export class World {
     this.onAnnounce = null; // (text) => boolean
 
     // Surfaces: normal and roughness maps plus procedural noise on everything that has none yet.
-    [this.monopoly.root, this.poker.root, this.okey.root, this.darts.root].forEach((g) => { if (g) upgrade(g); });
+    [this.tycoon.root, this.poker.root, this.okey.root, this.darts.root].forEach((g) => { if (g) upgrade(g); });
 
     // The air: reflections captured from the room itself, contact shadows and dust (atmosphere.js).
     const foot = (c, a) => ({ x: (c.minX + c.maxX) / 2, z: (c.minZ + c.maxZ) / 2, w: (c.maxX - c.minX) * 1.3, d: (c.maxZ - c.minZ) * 1.3, a });
     const contacts = [...this.room.footprints, ...this.venue.footprints];
     Object.values(this.tables).forEach((tb) => {
-      contacts.push({ ...foot(tb.collider(), 0.8), round: tb !== this.okey && tb !== this.monopoly });
+      contacts.push({ ...foot(tb.collider(), 0.8), round: tb !== this.okey && tb !== this.tycoon });
       tb.seats.forEach((s) => contacts.push({ x: s.x, z: s.z, w: 1.15, d: 1.15, round: true, a: 0.8 }));
     });
     this.atmo = new Atmosphere(this.scene, this.renderer, {
@@ -276,7 +276,7 @@ export class World {
     });
 
     // Fewer draw calls: small props don't cast shadows; the tables' static parts are merged.
-    [this.monopoly.statics, this.okey.statics, this.poker.statics, this.darts.root].forEach((g) => { if (g) mergeStatic(g); });
+    [this.tycoon.statics, this.okey.statics, this.poker.statics, this.darts.root].forEach((g) => { if (g) mergeStatic(g); });
     trimShadowCasters(this.scene);
     this.shadowLights = [];
     this.scene.traverse((o) => { if (o.isLight && o.castShadow) this.shadowLights.push(o); });
@@ -287,13 +287,13 @@ export class World {
       lamps: [...air.lamps, this.okey.lights[0][0]],
       moon: air.moon,
       glows: air.glows,
-      hideInMirror: [this.room.floor, ...this.venue.floors, this.poker.chipGroup, this.monopoly.objects, this.fan.group],
+      hideInMirror: [this.room.floor, ...this.venue.floors, this.poker.chipGroup, this.tycoon.objects, this.fan.group],
     });
     this.applyQuality(Q);
 
     // What belongs to an area besides its own walls and furniture: drawn only when the area is in view.
-    this.byArea = { main: [this.room.root, this.monopoly.root, this.poker.root, this.okey.root, this.darts.root, this.bartender.group] };
-    [[this.monopoly, 3.9], [this.poker, 3], [this.okey, 2.3]].forEach(([tb, r]) => { tb.root.userData.reach = r; });
+    this.byArea = { main: [this.room.root, this.tycoon.root, this.poker.root, this.okey.root, this.darts.root, this.bartender.group] };
+    [[this.tycoon, 3.9], [this.poker, 3], [this.okey, 2.3]].forEach(([tb, r]) => { tb.root.userData.reach = r; });
     this.bartender.group.userData.reach = 0.8;
     this.club.addTo(this.byArea);
     this.life.addTo(this.byArea);
@@ -349,7 +349,7 @@ export class World {
     this.baked = bakeRoom(this.scene, {
       colliders: this.colliders,
       seats: Object.values(this.tables).flatMap((t) => t.seats),
-      pools: [warm(T.monopoly.x, T.monopoly.z, 4.4, 0.16), warm(T.poker.x, T.poker.z, 4.8, 0.17), warm(T.okey.x, T.okey.z, 2.8, 0.13), warm(0, 9, 4.2, 0.2, '#ff7a28'),
+      pools: [warm(T.tycoon.x, T.tycoon.z, 4.4, 0.16), warm(T.poker.x, T.poker.z, 4.8, 0.17), warm(T.okey.x, T.okey.z, 2.8, 0.13), warm(0, 9, 4.2, 0.2, '#ff7a28'),
         warm(-9, -9.5, 4, 0.12), warm(9, -9.5, 4, 0.12), warm(9, 9.5, 4, 0.12), warm(0, -8, 5.5, 0.09, '#ff4f8a')],
     });
     this.blobs = new Blobs(this.scene);
@@ -366,13 +366,13 @@ export class World {
     this.players.forEach((e) => body(e.avatar.group, Boolean(e.table)));
     body(this.bartender.group, false);
     const v = this.tmpV || (this.tmpV = new THREE.Vector3());
-    if (this.monopoly.objects.visible) this.monopoly.tokens.forEach((t) => { t.obj.getWorldPosition(v); B.add(v.x, MONO_TOP + 0.045, v.z, 0.17); });
+    if (this.tycoon.objects.visible) this.tycoon.tokens.forEach((t) => { t.obj.getWorldPosition(v); B.add(v.x, MONO_TOP + 0.045, v.z, 0.17); });
     B.end();
     if (now < (this.propsAt || 0)) return;
     this.propsAt = now + 400;
     const seat = this.mySeat();
     const near = (name) => (seat && seat.table === name) || Math.hypot(this.tables[name].center.x - this.camera.position.x, this.tables[name].center.z - this.camera.position.z) < 5.5;
-    this.monopoly.objects.visible = near('monopoly');
+    this.tycoon.objects.visible = near('tycoon');
     this.poker.chipGroup.visible = near('poker');
     const okey = near('okey');
     this.okey.racks.forEach((r) => { r.holder.visible = okey; });
@@ -411,12 +411,12 @@ export class World {
       }
       point(e);
     });
-    // Seated: click your property cards (Monopoly) or grab your Okey tiles straight off the 3D rack.
+    // Seated: click your property cards (Mitro Tycoon) or grab your Okey tiles straight off the 3D rack.
     c.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || this.locked() || this.inputBlocked) return;
       const seat = this.mySeat();
       if (!seat) return;
-      if (seat.table === 'monopoly' && this.fan.open) {
+      if (seat.table === 'tycoon' && this.fan.open) {
         point(e); // a click without a move first (touchpads, touch screens)
         if (this.onFanPick) this.onFanPick(this.fan.pick(this.mouse));
         return;
@@ -594,22 +594,22 @@ export class World {
     this.applyTagMoney();
   }
 
-  /** Name tags read "Eris · 1,240" at the Monopoly and poker tables; cash piles sit in front of Monopoly seats. */
+  /** Name tags read "Eris · 1,240" at the Mitro Tycoon and poker tables; cash piles sit in front of Mitro Tycoon seats. */
   applyTagMoney() {
     const fmt = (n) => Number(n).toLocaleString('en-US');
     this.players.forEach((e, id) => {
       const m = e.table && this.tagMoney[e.table];
       e.avatar.setTagSub(m && m.has(id) ? fmt(m.get(id)) : '');
     });
-    const g = this.monopoly.game;
+    const g = this.tycoon.game;
     const entries = [];
     if (g) {
       g.players.forEach((gp) => {
         const e = this.players.get(gp.id);
-        if (e && e.table === 'monopoly' && !gp.bankrupt) entries.push({ seat: e.seat, cash: gp.cash });
+        if (e && e.table === 'tycoon' && !gp.bankrupt) entries.push({ seat: e.seat, cash: gp.cash });
       });
     }
-    this.monopoly.syncCash(entries);
+    this.tycoon.syncCash(entries);
   }
 
   // ---------------- Okey in 3D (immersive HUD) ----------------
@@ -821,8 +821,8 @@ export class World {
   /** Where a seated player's drink stands on the table. */
   drinkRest(e) {
     if (e.table === 'poker') return this.poker.drinkSpot(e.seat);
-    if (e.table === 'monopoly') {
-      const s = this.monopoly.seats[e.seat];
+    if (e.table === 'tycoon') {
+      const s = this.tycoon.seats[e.seat];
       const f = new THREE.Vector3(-Math.sin(s.yaw), 0, -Math.cos(s.yaw));
       const r = new THREE.Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw));
       return new THREE.Vector3(s.x, MONO_TOP + 0.008, s.z).addScaledVector(f, 0.82).addScaledVector(r, 0.4);
@@ -996,7 +996,7 @@ export class World {
         const g = this.players.get(by);
         if (g) g.avatar.play('lightOther', ACTIONS.lightOther);
       }
-      sfx.play('lighter', { at: av.mouthWorld(new THREE.Vector3()), ref: 0.8, delay: by ? 0.75 : 0.95 });
+      if (!sweets.on) sfx.play('lighter', { at: av.mouthWorld(new THREE.Vector3()), ref: 0.8, delay: by ? 0.75 : 0.95 });
       sfx.play('puff', { at: av.mouthWorld(new THREE.Vector3()), ref: 0.8, delay: 1.25 });
       sm.exhaleAt = now + 2050;
     } else if (op === 'puff') {
@@ -1047,14 +1047,16 @@ export class World {
     }
   }
 
-  setShowSmoking(on) {
-    this.showSmoking = on;
-    this.smoke.setVisible(on);
-    this.trays.forEach((t) => { t.group.visible = on; });
+  /** Cigarettes or lollipops (sweets.js) has just changed: what lies in the bowls and around the room. */
+  sweetsChanged() {
+    this.trays.forEach((t, i) => { t.mesh.userData.smoky.visible = !sweets.on; t.group.clear(); t.butts = []; this.renderTray(i); });
+    this.butts.forEach((b) => this.scene.remove(b.m));
+    this.butts = [];
+    this.room.paintMachine();
   }
 
   updateSmoking(dt, now) {
-    const show = this.showSmoking;
+    const smoky = !sweets.on; // no lighter and no smoke with a lollipop
     const hand = new THREE.Vector3();
     const mouth = new THREE.Vector3();
     const Z = new THREE.Vector3(0, 0, 1);
@@ -1067,7 +1069,7 @@ export class World {
       const lighterOut = st.lighter > 0.05;
       if (lighterOut || e.lighter) {
         const L = this.ensureLighter(e);
-        L.group.visible = show && lighterOut && (av.group.visible || Boolean(e.table));
+        L.group.visible = smoky && lighterOut && (av.group.visible || Boolean(e.table));
         if (L.group.visible) {
           av.handWorld('R', L.group.position);
           L.group.position.y -= 0.01;
@@ -1078,7 +1080,6 @@ export class World {
       }
       if (!sm || sm.leaving) return;
       const g = sm.cig.group;
-      g.visible = show;
       const yaw = av.group.rotation.y;
       const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
       const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
@@ -1089,7 +1090,7 @@ export class World {
       const burn = Math.min(1, age / SMOKE_SECONDS);
       if (lit && now - sm.ashAt > 22000) {
         sm.ashAt = now;
-        if (show) this.smoke.ash(sm.cig.tipWorld(new THREE.Vector3()));
+        if (smoky) this.smoke.ash(sm.cig.tipWorld(new THREE.Vector3()));
       }
       sm.cig.setBurn(burn, lit ? Math.min(0.016, ((now - sm.ashAt) / 22000) * 0.016) : 0);
       let glow = lit ? 0.32 + Math.sin(t * 2.3 + id.length) * 0.04 : 0;
@@ -1097,6 +1098,7 @@ export class World {
       if (sm.puffAt && now > sm.puffAt && now < sm.puffAt + 700) glow = 1;
       sm.glow = (sm.glow || 0) + (glow - (sm.glow || 0)) * Math.min(1, dt * 8);
       sm.cig.setGlow(sm.glow);
+      sm.cig.setMouth(st.mouth);
       // Where it is: hand, lips, or the ashtray.
       let pos;
       let dir;
@@ -1127,7 +1129,7 @@ export class World {
             const restDir = fwd.clone().negate().addScaledVector(right, 0.4).normalize();
             pos = sm.rest.clone().addScaledVector(restDir, -0.03).lerp(inHand, st.hand);
             dir = restDir.lerp(handDir, st.hand).normalize();
-            sm.tray.visible = show && e.table !== 'okey';
+            sm.tray.visible = e.table !== 'okey';
             sm.tray.position.copy(rest);
           }
         }
@@ -1136,7 +1138,7 @@ export class World {
       }
       g.position.copy(pos);
       g.quaternion.setFromUnitVectors(Z, dir);
-      if (!show) return;
+      if (!smoky) return;
       // A thin trail from the tip; a cloud when they breathe out.
       if (lit && now > sm.trailAt) {
         sm.trailAt = now + 90;
@@ -1171,7 +1173,6 @@ export class World {
       if (P.kind === 'crumple') {
         const u = (now - P.t0) / (ACTIONS.crumple * 1000);
         const hand = P.av.handWorld('R', new THREE.Vector3());
-        P.m.visible = this.showSmoking;
         if (u < 0.62) {
           P.m.position.copy(hand);
           const sq = Math.max(0.35, 1 - u * 1.4);
@@ -1195,7 +1196,7 @@ export class World {
         return true;
       }
       // handover
-      P.m.visible = now >= P.t0 && this.showSmoking;
+      P.m.visible = now >= P.t0;
       if (now < P.t0) return true;
       const k = Math.min(1, (now - P.t0) / P.dur);
       const a = P.fromPos ? P.fromPos.clone() : P.fromAv.handWorld('R', new THREE.Vector3());
@@ -1255,7 +1256,6 @@ export class World {
       t.butts.push(b);
     }
     while (t.butts.length > shown) t.group.remove(t.butts.pop());
-    t.group.visible = this.showSmoking;
   }
 
   /** A butt left lying somewhere (floor, dartboard) for a few minutes. */
@@ -1263,7 +1263,6 @@ export class World {
     const m = createButt({ bent: 0.6 });
     m.position.copy(pos);
     if (quat) m.quaternion.copy(quat); else m.rotation.set(0, Math.random() * Math.PI * 2, 0);
-    m.visible = this.showSmoking;
     this.scene.add(m);
     this.butts.push({ m, until: performance.now() + BUTT_STAYS_MS });
   }
@@ -1297,17 +1296,15 @@ export class World {
     const e = this.players.get(fx.id);
     if (!e) return;
     const av = e.avatar;
-    const show = this.showSmoking;
     if (fx.tray >= 0 && this.trays[fx.tray]) this.trays[fx.tray].pending = (this.trays[fx.tray].pending || 0) + 1;
     if (e.smoke) e.smoke.leaving = true;
-    if (show) av.play('cigFlick', ACTIONS.cigFlick);
+    av.play('cigFlick', ACTIONS.cigFlick);
     const local = fx.id === this.localId && !e.table;
-    if (local && show) { this.fpFlick = { t0: performance.now() }; this.fpHand.userData.skin.color.set(av.cfg.skin || '#e8b08f'); }
+    if (local) { this.fpFlick = { t0: performance.now() }; this.fpHand.userData.skin.color.set(av.cfg.skin || '#e8b08f'); }
     setTimeout(() => {
       const sm = e.smoke;
       const from = sm ? sm.cig.tipWorld(new THREE.Vector3()) : av.handWorld('L', new THREE.Vector3());
       if (sm) { this.scene.remove(sm.cig.group); this.scene.remove(sm.tray); sm.cig.dispose(); e.smoke = null; e.avatar.smoking = false; }
-      if (!show) { if (fx.tray >= 0 && this.trays[fx.tray]) { this.trays[fx.tray].pending -= 1; this.renderTray(fx.tray); } return; }
       sfx.play('tsk', { at: from, ref: 1 });
       this.launchButt(fx, from);
     }, ACTIONS.cigFlick * FLICK_RELEASE * 1000);
@@ -1421,7 +1418,7 @@ export class World {
   /** The empty pack: crumpled in the hand with a crunch and tossed into the nearest ashtray. */
   packFx({ id, tray }) {
     const e = this.players.get(id);
-    if (!e || !this.showSmoking) return;
+    if (!e) return;
     const av = e.avatar;
     av.play('crumple', ACTIONS.crumple);
     const m = createPack();
@@ -1432,10 +1429,8 @@ export class World {
   }
 
   updateButts(dt, now) {
-    const show = this.showSmoking;
     // Flicked butts in the air: a slow-motion arc with sparks from the ember.
     this.flights = this.flights.filter((F) => {
-      F.m.visible = show;
       if (F.falling) {
         F.vel.y -= 9.8 * dt;
         F.from.addScaledVector(F.vel, dt);
@@ -1449,7 +1444,7 @@ export class World {
       p.y += F.rolling ? Math.max(0, Math.sin(Math.min(1, k * 2.5) * Math.PI)) * F.h * (1 - k) : Math.sin(k * Math.PI) * F.h;
       F.m.position.copy(p);
       F.m.rotation.set(k * 14, k * 5, 0);
-      if (!F.rolling && show && now > F.sparkAt) {
+      if (!F.rolling && !sweets.on && now > F.sparkAt) {
         F.sparkAt = now + 40;
         this.smoke.emit(p.clone(), { vel: new THREE.Vector3((Math.random() - 0.5) * 0.15, 0.05, (Math.random() - 0.5) * 0.15), size: 0.01, grow: 0, life: 0.5, opacity: 1, color: '#ff9a3c', spark: true });
       }
@@ -1459,7 +1454,6 @@ export class World {
     });
     // Butts lying around fade out after a few minutes.
     this.butts = this.butts.filter((b) => {
-      b.m.visible = show;
       const left = b.until - now;
       if (left < 1000) b.m.scale.setScalar(Math.max(0.001, left / 1000));
       if (left > 0) return true;
@@ -1554,7 +1548,7 @@ export class World {
         this.lastFlight = (d.flight || 0.4) * 1000;
       }
       const after = (this.lastFlight || 400) + 150;
-      if (ev.t === 'oneEighty') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3, big: true }); this.playEmote(ev.id, 'cheer'); this.say(ev.id, 'One hundred and eighty!'); }, after);
+      if (ev.t === 'oneEighty') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3, big: true }); this.playEmote(ev.id, 'cheer'); this.say(ev.id, 'All three! Somebody call the fire brigade!'); }, after);
       if (ev.t === 'bull') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3 }); this.say(ev.id, ev.double ? 'Bullseye!' : 'Bull!'); }, after);
       if (ev.t === 'bust') setTimeout(() => { sfx.play('groan', { at: center, ref: 3 }); this.playEmote(ev.id, 'facepalm'); }, after);
       if (ev.t === 'win') setTimeout(() => { sfx.play('cheer', { at: center, ref: 3, big: true }); (ev.ids || [ev.id]).forEach((id) => this.playEmote(id, 'dance')); }, after);
@@ -1767,19 +1761,19 @@ export class World {
   getHeadPosition(id, out = new THREE.Vector3()) { const e = this.players.get(id); return e ? e.avatar.headWorld(out) : null; }
 
   // ---------------- tables ----------------
-  syncMonopoly(state, fresh, animate) {
+  syncTycoon(state, fresh, animate) {
     if (state) state.players.forEach((gp) => { const e = this.players.get(gp.id); if (e) e.avatar.setTagColor(gp.color); });
-    const end = this.monopoly.sync(state, fresh, animate, (id) => this.avatarOf(id));
-    this.tagMoney.monopoly = new Map(state ? state.players.filter((gp) => !gp.bankrupt).map((gp) => [gp.id, gp.cash]) : []);
+    const end = this.tycoon.sync(state, fresh, animate, (id) => this.avatarOf(id));
+    this.tagMoney.tycoon = new Map(state ? state.players.filter((gp) => !gp.bankrupt).map((gp) => [gp.id, gp.cash]) : []);
     this.applyTagMoney();
     const seat = this.mySeat();
-    if (animate && this.autoCam && seat && seat.table === 'monopoly' && fresh.some((e) => e.t === 'dice')) {
+    if (animate && this.autoCam && seat && seat.table === 'tycoon' && fresh.some((e) => e.t === 'dice')) {
       if (!this.isOverview(performance.now())) sfx.play('swoosh');
       this.autoViewUntil = Math.max(this.autoViewUntil, end + 900);
     }
     // Reactions and table sounds (heard by everyone in the room, from the table).
     if (animate && state) {
-      const board = this.monopoly.root.localToWorld(new THREE.Vector3(0, this.monopoly.boardY, 0));
+      const board = this.tycoon.root.localToWorld(new THREE.Vector3(0, this.tycoon.boardY, 0));
       const afterMove = Math.max(0, end - performance.now()) / 1000; // wait for dice + token
       fresh.forEach((ev) => {
         if (ev.t === 'buy') { this.say(ev.pid, pickLine(LINES.buy)); this.playEmote(ev.pid, 'cheer'); sfx.play('coin', { at: board, ref: 2 }); }
@@ -1847,14 +1841,14 @@ export class World {
     this.theme = name;
     const T = this.room.setTheme(name);
     this.interior.set(name);
-    this.monopoly.setFelt(T.felt.monopoly);
+    this.tycoon.setFelt(T.felt.tycoon);
     this.poker.setFelt(T.felt.poker);
     this.atmo.setTint(T.spot[0]);
     this.applyReflections(true);
   }
 
   /** True while the dice or a token are still showing the last roll. */
-  isBusy() { return this.monopoly.isBusy(); }
+  isBusy() { return this.tycoon.isBusy(); }
 
   toggleTableView(force) {
     this.tableView = typeof force === 'boolean' ? force : !this.tableView;
@@ -1920,8 +1914,8 @@ export class World {
       }
     } else if (seat.table === 'poker') {
       pts.push(this.poker.cardsWorld(seat.seat), new THREE.Vector3(TABLES.poker.x, TABLE_Y + 0.05, TABLES.poker.z));
-    } else if (seat.table === 'monopoly') {
-      const c = new THREE.Vector3(TABLES.monopoly.x, MONO_TOP + 0.05, TABLES.monopoly.z);
+    } else if (seat.table === 'tycoon') {
+      const c = new THREE.Vector3(TABLES.tycoon.x, MONO_TOP + 0.05, TABLES.tycoon.z);
       pts.push(c, c.clone().add(new THREE.Vector3(0.8, 0, 0)), c.clone().add(new THREE.Vector3(-0.8, 0, 0)), c.clone().add(new THREE.Vector3(0, 0, 0.8)), c.clone().add(new THREE.Vector3(0, 0, -0.8)));
     } else if (this.club.tables[seat.table]) pts.push(...this.club.tables[seat.table].important(seat.seat));
     return pts;
@@ -2129,7 +2123,7 @@ export class World {
     this.updateAvatars(dt);
     this.room.update(dt, t);
     this.atmo.update(t);
-    this.monopoly.update(now, dt, this.camera);
+    this.tycoon.update(now, dt, this.camera);
     this.poker.update(now, dt);
     this.club.update(now, dt);
     this.life.update(now, dt);
@@ -2440,8 +2434,8 @@ export class World {
     return this.raycaster.ray;
   }
 
-  /** The Monopoly space under this point of the screen, or -1. */
-  spaceAt(clientX, clientY) { this.rayAt(clientX, clientY); return this.monopoly.hoverSpace(this.raycaster); }
+  /** The Mitro Tycoon space under this point of the screen, or -1. */
+  spaceAt(clientX, clientY) { this.rayAt(clientX, clientY); return this.tycoon.hoverSpace(this.raycaster); }
 
   /** Where a point in the room is on the screen: { x, y } in CSS pixels, or null (behind you). */
   onScreen(v) {
@@ -2500,6 +2494,20 @@ export class World {
     if (ok(me.x, me.z + dz)) me.z += dz;
   }
 
+  /** Out of the chair for a moment (to the milk, with a burning mouth). False once they are back. */
+  runErrand(e, g, av, dt) {
+    const E = e.errand;
+    const now = performance.now();
+    if (now > E.until) { e.errand = null; return false; }
+    const p = E.at(now);
+    const dx = p.x - g.position.x, dz = p.z - g.position.z;
+    if (Math.hypot(dx, dz) > 0.003) g.rotation.y += wrap(Math.atan2(-dx, -dz) - g.rotation.y) * Math.min(1, dt * 14);
+    g.position.set(p.x, 0, p.z);
+    av.seated = false; av.grounded = true; av.speed = p.speed;
+    if (!E.there && now > E.arrives) { E.there = true; E.arrived(); }
+    return true;
+  }
+
   updateRemotes(dt) {
     const a = 1 - Math.exp(-dt * 12);
     this.players.forEach((e, id) => {
@@ -2508,6 +2516,7 @@ export class World {
       const av = e.avatar;
       if (e.table) {
         const s = this.seatPose(e.table, e.seat);
+        if (e.errand && this.runErrand(e, g, av, dt)) return;
         g.position.set(s.x, 0, s.z);
         g.rotation.y = s.yaw;
         this.posture(av, e.table, s);
@@ -2553,7 +2562,7 @@ export class World {
     }
     if (this.isOverview(now)) {
       const s = this.seatPose(seat.table, seat.seat);
-      ({ pos, quat } = seat.table === 'monopoly' ? this.monopoly.boardCamera(s.yaw) : this.tables[seat.table].tableCamera(seat.table === 'pool' ? this.tables.pool.seats[seat.seat].yaw : s.yaw, this.camera));
+      ({ pos, quat } = seat.table === 'tycoon' ? this.tycoon.boardCamera(s.yaw) : this.tables[seat.table].tableCamera(seat.table === 'pool' ? this.tables.pool.seats[seat.seat].yaw : s.yaw, this.camera));
     } else if (seat && seat.table === 'pool' && (special = this.club.tables.pool.shotCamera(me, this.poolFollow))) {
       ({ pos, quat } = special);
       quick = true;
@@ -2665,13 +2674,13 @@ export class World {
   updateHover() {
     if (this.touchMode && this.touchMode()) return; // fingers: touch.js shows the card on a long press
     const seat = this.mySeat();
-    if (!seat || seat.table !== 'monopoly' || this.locked() || this.dragging || !this.mouseOverCanvas || this.fan.open) {
-      this.monopoly.highlight.visible = false;
+    if (!seat || seat.table !== 'tycoon' || this.locked() || this.dragging || !this.mouseOverCanvas || this.fan.open) {
+      this.tycoon.highlight.visible = false;
       this.onHover(-1);
       return;
     }
     this.raycaster.setFromCamera(this.mouse, this.camera);
-    const i = this.monopoly.hoverSpace(this.raycaster);
+    const i = this.tycoon.hoverSpace(this.raycaster);
     this.onHover(i, this.mouseClient.x, this.mouseClient.y);
   }
 

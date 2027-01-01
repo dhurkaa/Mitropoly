@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { Avatar, createToken, EMOTES } from './avatar.js';
+import { Avatar, EMOTES } from './avatar.js';
+import { createToken } from './pieces.js';
 import { Ball, Box, Cyl, Rounded, TurnedSmooth } from './geo.js';
 import * as TX from './textures.js';
 import { Cat } from './clubLife.js';

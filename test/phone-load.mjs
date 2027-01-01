@@ -71,7 +71,7 @@ await T.run(async () => {
   ok(await A('__app.world.quality.ratio() <= __lvl[1]'), 'and lowers the graphics');
   // Growth: sit down and stand up at every table, over and over, while the room is busy.
   const gc = async () => { await A.S('HeapProfiler.collectGarbage'); await A.S('HeapProfiler.collectGarbage'); };
-  const round = async () => { for (const [table, seat] of [['poker', 1], ['okey', 1], ['monopoly', 1]]) { await A.emit('sit', { table, seat }); await sleep(260); await A.emit('stand', null); await sleep(160); } };
+  const round = async () => { for (const [table, seat] of [['poker', 1], ['okey', 1], ['tycoon', 1]]) { await A.emit('sit', { table, seat }); await sleep(260); await A.emit('stand', null); await sleep(160); } };
   await round(); await round(); await gc(); const g0 = await stats();
   const end = Date.now() + MINUTES * 60000; let rounds = 0;
   while (Date.now() < end) { await round(); rounds++; }

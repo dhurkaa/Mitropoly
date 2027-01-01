@@ -1,3 +1,4 @@
+import NAMES from '/shared/names.js';
 import * as THREE from 'three';
 import SPOTS from '/shared/roomSpots.js';
 import { Avatar } from './avatar.js';
@@ -74,7 +75,7 @@ function mugshot(world, m, image) {
   g.drawImage(portrait(world, { ...m.avatar, prisoner: true }, image, false, 300, 330), 0, 16);
   g.drawImage(portrait(world, { ...m.avatar, prisoner: true }, image, true, 300, 330), 335, 16);
   g.fillStyle = '#14161c'; g.fillRect(70, 318, 500, 92); g.strokeStyle = '#f2efe4'; g.lineWidth = 3; g.strokeRect(77, 325, 486, 78);
-  g.fillStyle = '#f2efe4'; g.textAlign = 'center'; g.font = '700 17px "Courier New", monospace'; g.fillText(`MITROPOLY PD  ·  ${date(m.at)}`, 320, 346);
+  g.fillStyle = '#f2efe4'; g.textAlign = 'center'; g.font = '700 17px "Courier New", monospace'; g.fillText(`${NAMES.police}  ·  ${date(m.at)}`, 320, 346);
   let size = 27; do { g.font = `700 ${size}px "Courier New", monospace`; size -= 2; } while (g.measureText(m.name.toUpperCase()).width > 460);
   g.fillText(m.name.toUpperCase(), 320, 373);
   g.font = '700 16px "Courier New", monospace'; g.fillText(`CHARGE: ${m.charge.toUpperCase()}`, 320, 395);
@@ -87,7 +88,7 @@ const fading = () => TX.canvasTex(8, 128, (g, W, H) => { const r = g.createLinea
 class Cop {
   constructor(world, look) {
     this.world = world;
-    this.av = new Avatar({ ...look, top: '#1c2a4a', pants: '#141c30', shoes: '#0b0b0d', hatColor: '#16213b', hat: 'cap', beard: 'none', brows: 'angry', eyes: 'normal', ears: 'big', glasses: 'none', token: 'hat' }, { name: 'Officer', showName: false });
+    this.av = new Avatar({ ...look, top: '#1c2a4a', pants: '#141c30', shoes: '#0b0b0d', hatColor: '#16213b', hat: 'cap', beard: 'none', brows: 'angry', eyes: 'normal', ears: 'big', glasses: 'none' }, { name: 'Officer', showName: false });
     if (world.lite) liteAvatar(this.av);
     const g = this.group = this.av.group;
     g.visible = false; g.userData.dynamic = true;

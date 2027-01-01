@@ -1,20 +1,20 @@
 'use strict';
 
 /**
- * Spy table, 3–8 players (Spyfall rules). Everyone gets the same secret location and a job there,
- * except one: the spy. Players question each other out loud; the server keeps the clock, whose
- * question it is, the votes and the score.
- *
- * Spy wins: 2 points; 4 with a correct guess before anyone was accused; 4 if an innocent is convicted.
- * The others win: 1 point each, and 1 more for whoever called the vote that caught the spy.
+ * Spiuni, 3–8 players. One folder is different: everybody else knows where they are and what they do
+ * there, the spy knows nothing. They ask each other questions out loud; the server keeps the clock,
+ * whose question it is, the votes and the points (POINTS).
  */
 
+const NAMES = require('./names');
 const { TableGame, fail } = require('./tableGame');
 const { LOCATIONS, cleanCustom } = require('./spyLocations');
 
 const SEATS = 8;
 const VOTE_MS = 20000;
 const REVEAL_MS = 12000;
+/** The spy's points for naming the place, for getting somebody else convicted, for never being found; the others' for catching the spy (and more for the accuser) or for a wrong guess. */
+const POINTS = { guessed: 3, innocent: 2, undecided: 1, caught: 2, accuser: 1, wrongGuess: 1 };
 
 class SpyTable extends TableGame {
   constructor(o = {}) {
@@ -53,10 +53,10 @@ class SpyTable extends TableGame {
   need(id) { const p = this.running() && this.player(id); if (!p) fail("You're not in this round"); return p; }
 
   start(id) {
-    if (this.seatOf(id) < 0) fail('Sit at the Spy table first');
+    if (this.seatOf(id) < 0) fail(`Sit at the ${NAMES.spy} table first`);
     if (this.running()) fail('A round is running');
     const seats = this.occupied();
-    if (seats.length < 3) fail('The Spy table needs at least 3 players');
+    if (seats.length < 3) fail(`The ${NAMES.spy} table needs at least 3 players`);
     const all = this.locations();
     const fresh = all.filter((l) => l.name !== this.lastLocation);
     const loc = this.pick(fresh.length ? fresh : all);
@@ -69,7 +69,8 @@ class SpyTable extends TableGame {
     this.roundNo += 1;
     this.round = {
       no: this.roundNo, location: loc.name, spy: this.seats[spy].id, players,
-      asker: this.pick(players).id, before: null, endsAt: 0, votesCalled: 0, vote: null, final: null, result: null,
+      asker: this.pick(players).id, before: null, endsAt: 0, vote: null, final: null, result: null,
+      en: Object.fromEntries(all.filter((l) => l.en).map((l) => [l.name, l.en])), // what the names mean
       list: all.map((l) => l.name), // the sheet everyone may look at, fixed for the round
     };
     this.phase = 'playing';
@@ -102,7 +103,6 @@ class SpyTable extends TableGame {
     if (!t || target === id) fail('Pick another player');
     if (p.accused) fail('You already called a vote this round');
     p.accused = true;
-    r.votesCalled += 1;
     // The round clock stops while they vote.
     r.vote = { by: id, target, votes: { [id]: true }, left: Math.max(1000, r.endsAt - this.now()) };
     this.phase = 'vote';
@@ -188,8 +188,8 @@ class SpyTable extends TableGame {
     const spyWins = ['guessed', 'innocent', 'undecided'].includes(how);
     const gained = {};
     if (how !== 'void') {
-      if (spyWins) gained[r.spy] = how === 'innocent' || (how === 'guessed' && r.votesCalled === 0) ? 4 : 2;
-      else r.players.forEach((p) => { if (p.id !== r.spy) gained[p.id] = 1 + (how === 'caught' && extra.by === p.id ? 1 : 0); });
+      if (spyWins) gained[r.spy] = POINTS[how];
+      else r.players.forEach((p) => { if (p.id !== r.spy) gained[p.id] = POINTS[how] + (how === 'caught' && extra.by === p.id ? POINTS.accuser : 0); });
     }
     Object.entries(gained).forEach(([id, n]) => { if (this.scores[id]) this.scores[id].points += n; });
     r.result = { how, spyWins: how === 'void' ? null : spyWins, spy: r.spy, location: r.location, roles: Object.fromEntries(r.players.map((p) => [p.id, p.role])), gained, ...extra };
@@ -256,6 +256,7 @@ class SpyTable extends TableGame {
         vote: r.vote && { by: r.vote.by, target: r.vote.target, votes: r.vote.votes },
         final: this.phase === 'final' ? Object.keys(r.final) : null, // who has voted, not for whom
         list: r.list,
+        en: r.en,
         result: this.phase === 'reveal' ? r.result : null,
       } : null,
       me: live && me ? (r.spy === viewerId ? { spy: true } : { spy: false, location: r.location, role: me.role }) : null,
@@ -265,4 +266,4 @@ class SpyTable extends TableGame {
   }
 }
 
-module.exports = { SpyTable, SPY_SEATS: SEATS };
+module.exports = { SpyTable, SPY_SEATS: SEATS, POINTS };

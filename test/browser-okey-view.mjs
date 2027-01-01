@@ -13,10 +13,10 @@ import { startKit, sleep } from './browserKit.mjs';
 
 const kit = await startKit('okey-view');
 const { ok, until, emit } = kit;
-const SETUP = `localStorage.setItem('mitropoly.voiceLinesAsked', '1');
-  localStorage.setItem('mitropoly.hud', JSON.stringify({ immersive: true, opacity: 1 }));
-  localStorage.setItem('mitropoly.quality', 'low');
-  localStorage.setItem('mitropoly.hintsSeen', JSON.stringify(['room', 'okey', 'poker', 'monopoly', 'darts']));`;
+const SETUP = `localStorage.setItem('makpub.voiceLinesAsked', '1');
+  localStorage.setItem('makpub.hud', JSON.stringify({ immersive: true, opacity: 1 }));
+  localStorage.setItem('makpub.quality', 'low');
+  localStorage.setItem('makpub.hintsSeen', JSON.stringify(['room', 'okey', 'poker', 'tycoon', 'darts']));`;
 
 /**
  * In the page: every spot that must stay visible, whether it's on screen, and whatever is still
