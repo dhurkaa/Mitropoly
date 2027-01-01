@@ -7,6 +7,7 @@ import { mergeStatic } from './perf.js';
 import { enhance, surface, upgrade } from './materials.js';
 import { checker, planks, slabs, damask, plaster, carpet, whiteTiles, speckle } from './paint.js';
 import { look } from './interior.js';
+import { sky } from './sky.js';
 import { VENUE, ZONES, DOORS, DOOR_H, CLUB_TABLES, pieces, holesOf, wallColliders, visibleFrom, inSight, zoneAt } from './venueLayout.js';
 
 /**
@@ -315,15 +316,9 @@ export class Venue {
   }
 
   /** Night over the city, with rain on the glass or without. */
-  window(g, x, y, z, ry, w, h, { rain = false } = {}) {
-    const map = TX.canvasTex(512, 384, (c, W, HH) => {
-      const sky = c.createLinearGradient(0, 0, 0, HH); sky.addColorStop(0, '#050817'); sky.addColorStop(1, '#2a2350'); c.fillStyle = sky; c.fillRect(0, 0, W, HH);
-      for (let i = 0; i < 90; i++) { c.fillStyle = `rgba(255,255,255,${TX.rand() * 0.8})`; c.fillRect(TX.rand() * W, TX.rand() * HH * 0.45, 2, 2); }
-      for (let b = 0; b < 26; b++) { const bw = 20 + TX.rand() * 44, bh = 50 + TX.rand() * 190, bx = TX.rand() * W - 20; c.fillStyle = `rgb(${10 + b / 3},${11 + b / 3},${22 + b / 2})`; c.fillRect(bx, HH - bh, bw, bh); for (let k = 0; k < 16; k++) if (TX.rand() > 0.5) { c.fillStyle = TX.rand() > 0.8 ? '#9fd8ff' : '#ffd36b'; c.fillRect(bx + 4 + TX.rand() * (bw - 9), HH - bh + 6 + TX.rand() * (bh - 12), 4, 5); } }
-      if (rain) for (let i = 0; i < 260; i++) { const rx = TX.rand() * W, r0 = TX.rand() * HH; c.strokeStyle = `rgba(190,210,255,${0.08 + TX.rand() * 0.2})`; c.lineWidth = 1 + TX.rand() * 1.5; c.beginPath(); c.moveTo(rx, r0); c.lineTo(rx + TX.rand() * 6 - 3, r0 + 20 + TX.rand() * 60); c.stroke(); }
-    });
+  window(g, x, y, z, ry, w, h) {
     const p = new THREE.Group(); p.position.set(x, y, z); p.rotation.y = ry; g.add(p);
-    const v = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map })); v.position.z = 0.012; p.add(v);
+    const v = sky().glass(w, h); v.position.z = 0.012; p.add(v);
     [[w + 0.2, 0.1, 0, h / 2], [w + 0.2, 0.1, 0, -h / 2], [0.1, h, -w / 2, 0], [0.1, h, w / 2, 0], [0.05, h, 0, 0]].forEach(([bw, bh, px, py]) => { const f = new THREE.Mesh(Box(bw, bh, 0.09), this.wood); f.position.set(px, py, 0.045); p.add(f); });
     return p;
   }
@@ -496,7 +491,8 @@ export class Venue {
 
   hall(g) {
     this.add(g, new THREE.PlaneGeometry(1.7, 7.8), new THREE.MeshStandardMaterial({ map: TX.canvasTex(256, 1024, (c, W, HH) => { c.fillStyle = '#5a1c22'; c.fillRect(0, 0, W, HH); c.strokeStyle = '#c79a4c'; c.lineWidth = 7; c.strokeRect(14, 14, W - 28, HH - 28); c.lineWidth = 3; c.strokeRect(30, 30, W - 60, HH - 60); for (let y = 90; y < HH - 60; y += 86) { c.beginPath(); c.moveTo(W / 2, y - 30); c.lineTo(W / 2 + 34, y); c.lineTo(W / 2, y + 30); c.lineTo(W / 2 - 34, y); c.closePath(); c.stroke(); } speckle(c, W, HH, 6000, 0.14); }), roughness: 1 }), 0, 0.008, 15.6, { rx: -Math.PI / 2 });
-    TX.POSTERS.slice(0, 4).forEach((p, i) => { const right = i % 2; this.picture(g, TX.posterTex(p), right ? 2.83 : -2.83, 2.05, [12.7, 12.7, 18.2, 18.2][i], right ? -Math.PI / 2 : Math.PI / 2, 0.85, 1.13); });
+    // (At z 18.2, on both sides: the Wall of Fame, photo.js.)
+    TX.POSTERS.slice(0, 2).forEach((p, i) => { const right = i % 2; this.picture(g, TX.posterTex(p), right ? 2.83 : -2.83, 2.05, 12.7, right ? -Math.PI / 2 : Math.PI / 2, 0.85, 1.13); });
     [13.4, 17.6].forEach((z) => this.pendant(g, 0, 3.2, z, { shade: '#6d5426', r: 0.24, pool: 2.2 }));
     this.add(g, Box(1.1, 0.06, 0.4), this.wood, 0, 0.78, 11.55, { cast: true }); [-0.45, 0.45].forEach((x) => this.add(g, Cyl(0.025, 0.018, 0.76, 10), this.wood, x, 0.38, 11.6)); this.candles(g, 0, 11.52, 0.8); this.collide(0, 11.5, 1.1, 0.45);
   }

@@ -6,6 +6,7 @@ import { wantedPoster, moviePoster, fightPoster } from './posters.js';
 import { mergeStatic } from './perf.js';
 import { enhance, surface, upgrade } from './materials.js';
 import { wallGeo, VIP_WINDOWS } from './venue.js';
+import { sky } from './sky.js';
 import { look } from './interior.js';
 import { VENUE, holesOf, pieces } from './venueLayout.js';
 
@@ -585,26 +586,13 @@ export function buildRoom(scene, { low = false, theme = 'classic' } = {}) {
   plant(-5, -HZ + 0.6); plant(5, -HZ + 0.6);
 
   // ---------- east wall: windows, dartboard, jukebox, door ----------
-  const night = TX.canvasTex(512, 384, (g, w, h) => {
-    const grad = g.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#060a1f'); grad.addColorStop(1, '#2b2050');
-    g.fillStyle = grad; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 120; i++) { g.fillStyle = `rgba(255,255,255,${TX.rand()})`; g.fillRect(TX.rand() * w, TX.rand() * h * 0.55, 2, 2); }
-    g.fillStyle = '#f5f3ce'; g.beginPath(); g.arc(w * 0.8, 70, 28, 0, Math.PI * 2); g.fill();
-    for (let b = 0; b < 16; b++) {
-      const bw = 24 + TX.rand() * 40, bh = 70 + TX.rand() * 170, bxp = b * 34 - 10;
-      g.fillStyle = '#0b0b14'; g.fillRect(bxp, h - bh, bw, bh);
-      g.fillStyle = '#ffd54f';
-      for (let k = 0; k < 14; k++) if (TX.rand() > 0.45) g.fillRect(bxp + 4 + TX.rand() * (bw - 10), h - bh + 8 + TX.rand() * (bh - 16), 4, 5);
-    }
-  });
   const curtainMat = enhance(surface(new THREE.MeshPhysicalMaterial({ map: TX.fabric('#5c1a1a', [2, 4]), roughness: 0.95, side: THREE.DoubleSide, sheen: 1, sheenRoughness: 0.45, sheenColor: new THREE.Color('#c04a3a') })), { noise: 0.25, scale: 60 }); // velvet
   WINDOWS.forEach((z) => {
     const g = new THREE.Group();
     g.position.set(HX - 0.02, 2.2, z);
     g.rotation.y = -Math.PI / 2;
     root.add(g);
-    const view = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.8), new THREE.MeshBasicMaterial({ map: night }));
+    const view = sky().glass(2.4, 1.8);
     view.position.z = 0.01;
     g.add(view);
     [[2.6, 0.1, 0, 0.95], [2.6, 0.1, 0, -0.95], [0.1, 2, -1.25, 0], [0.1, 2, 1.25, 0], [0.06, 1.8, 0, 0], [2.4, 0.06, 0, 0]].forEach(([w, h, px, py]) => {

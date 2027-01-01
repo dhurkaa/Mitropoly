@@ -228,6 +228,10 @@ class Progress {
   /** The one that has just run out, once. */
   expired(id) { const rec = this.record(id); const l = rec && rec.progress && rec.progress.lock; if (!l || l.until > this.now()) return null; this.unlock(id); return l; }
 
+  /** Maka in bounties right now (bounty.js). */
+  held(id) { const rec = this.record(id); const n = rec && rec.progress && Number(rec.progress.held); return n > 0 ? n : 0; }
+  setHeld(id, n) { const p = this.of(id); if (!p) return; if (n > 0) p.held = n; else delete p.held; this.keep(id, p); }
+
   // ---------------- choosing ----------------
   has(p, c) {
     if (p.own.includes(c.id)) return true;

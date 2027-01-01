@@ -20,6 +20,8 @@ const PD = require('./game/progressData');
 const { Progress, SPIN_MS } = require('./progress');
 const { ClubLife } = require('./clubLife');
 const { Raid } = require('./raid');
+const { Fame } = require('./fame');
+const { Bounties } = require('./bounty');
 const { hookProgress, hookMonopoly } = require('./progressHooks');
 
 const MAX_PLAYERS = 8 + 8 + 4; // every table full
@@ -33,6 +35,8 @@ const EMOTES = ['wave', 'dance', 'laugh', 'facepalm', 'cheer', 'clap'];
 const BLINDS = [[5, 10], [10, 20], [25, 50], [50, 100]];
 const GO_OPTIONS = [0, 100, 200, 300, 400]; // 0: the board's own GO salary
 const THEMES = ['classic', 'speakeasy', 'neon', 'chalet', 'tavern', 'night', 'casino']; // the looks are in public/js/interior.js
+const SOBER_MS = 3 * 60 * 1000;
+const TIPSY_FROM = 2.5;          // the third glass does it
 const DRINKS = ['beer', 'wine', 'cocktail', 'rakia', 'coffee', 'soda'];
 const DRINK_SIPS = 8;
 const SIP_GAP_MS = 1100;
@@ -177,6 +181,7 @@ function sanitizeSettings(s = {}) {
     entrances: s.entrances !== false,
     happyHour: s.happyHour !== false,
     outages: s.outages !== false,
+    tipsy: s.tipsy !== false,                  // three drinks: you sway a little
     raids: ['on', 'fake', 'off'].includes(s.raids) ? s.raids : 'on',
     raidReal: int(s.raidReal, 0, 100, 33),     // how many of 100 raids are real
     raidLuck: int(s.raidLuck, 0, 100, 20),     // everybody hid: the chance that they take somebody anyway
@@ -262,6 +267,8 @@ class Room {
     this.entrances = []; // who is still to be announced
     this.life = new ClubLife(this);
     this.raid = new Raid(this);
+    this.fame = new Fame(this);
+    this.bounties = new Bounties(this);
     this.okey.onBroke = (id) => {
       const p = this.players.get(id);
       if (p && p.table === 'okey') { this.stand(id); this.notice(id, `You need ${this.okey.stake()} Maka to stay at this Okey table.`); }
@@ -455,6 +462,7 @@ class Room {
       drink: p.drink ? { type: p.drink.type, sips: p.drink.sips, cloudy: Boolean(p.drink.cloudy) } : null,
       smoke: p.smoke ? { age: this.now() - p.smoke.since, puffs: p.smoke.puffs, finishing: Boolean(p.smoke.finishAt) } : null,
       jail: p.jail ? Math.max(0, p.jail - this.now()) : 0, cuffed: Boolean(this.progress.locked(p.id)),
+      tipsy: this.tipsy(p), asleep: Boolean(p.asleep && p.connected), bounty: this.bounties.on(p.id),
       lines: Object.fromEntries(Object.entries(p.lines || {}).map(([k, v]) => [k, v.v])),
       ...this.progress.card(p.id), vip: this.isVip(p.id),
     }));
@@ -552,6 +560,7 @@ class Room {
       const rec = await this.store.ensure(id, p.secret, p.name, this.settings.buyIn);
       p.walletError = null;
       p.walletDenied = false;
+      this.bounties.restore(id);
       this.sendWallet(id);
       if (!p.announced) { p.announced = true; this.broadcastRoom(); if (this.settings.entrances) this.entrances.push(id); } // (level and title are known now)
       return rec;
@@ -805,6 +814,19 @@ class Room {
   }
 
   // ---------- drinks (cosmetic, free) ----------
+  /** Glasses still to be felt: one wears off every three minutes. */
+  glasses(p) { return p.booze ? Math.max(0, p.booze.n - (Date.now() - p.booze.at) / SOBER_MS) : 0; }
+  /** How long this player stays tipsy (ms, 0: sober). Only a look: no game ever asks. */
+  tipsy(p) { const n = this.settings.tipsy === false ? 0 : this.glasses(p); return n > TIPSY_FROM ? Math.round((n - TIPSY_FROM) * SOBER_MS) : 0; }
+
+  /** Nobody has touched the keyboard for a while (their browser says so). */
+  doze(id, on) {
+    const p = this.players.get(id);
+    if (!p || Boolean(p.asleep) === on) return;
+    p.asleep = on;
+    this.broadcastRoom();
+  }
+
   drink(id, { op, type } = {}) {
     const p = this.players.get(id);
     if (!p) throw new Error('Not in this lobby');
@@ -823,6 +845,10 @@ class Room {
       if (now - (p.lastSip || 0) < SIP_GAP_MS) return;
       p.lastSip = now;
       p.drink.sips -= 1;
+      if (p.drink.sips === DRINK_SIPS - 3) { // enough of this glass to count
+        const k = { rakia: 1.5, coffee: -1.5, soda: 0 }[p.drink.type];
+        p.booze = { n: Math.min(6, Math.max(0, this.glasses(p) + (k === undefined ? 1 : k))), at: now };
+      }
     } else if (op === 'drop') {
       if (!p.drink) return;
       type = p.drink.type;
@@ -1128,7 +1154,7 @@ class Room {
     this.settings.rebuyWaits = next.rebuyWaits;
     this.settings.cigPrice = next.cigPrice;
     this.settings.dartsFee = next.dartsFee;
-    ['entrances', 'happyHour', 'outages', 'theme', 'raids', 'raidReal', 'raidLuck', 'raidMinutes', 'raidFine', 'raidGap'].forEach((k) => { this.settings[k] = next[k]; });
+    ['entrances', 'happyHour', 'outages', 'theme', 'tipsy', 'raids', 'raidReal', 'raidLuck', 'raidMinutes', 'raidFine', 'raidGap'].forEach((k) => { this.settings[k] = next[k]; });
     Object.keys(clubSettings()).forEach((k) => { this.settings[k] = next[k]; });
     this.applyClubSettings();
     CLUB.forEach((n) => this.broadcastClub(n));
@@ -1260,6 +1286,7 @@ class Room {
     this.leaveClub(id);
     this.darts.leave(id);
     [...this.offers.values()].forEach((o) => { if (o.from === id || o.to === id) this.offers.delete(o.id); });
+    this.bounties.left(id);
     this.payOwed(id);
     [...this.vipGuests].forEach(([g, by]) => { if (by === id || g === id) this.vipGuests.delete(g); });
     this.players.delete(id);
@@ -1286,6 +1313,7 @@ class Room {
     this.club.blackjack.refund();
     this.club.liars.refund();
     this.club.pool.refund();
+    this.bounties.refund();
     const ok = this.okey;
     const r = ok.round;
     if (r && ok.phase === 'playing' && ok.game && ok.game.mode === 'maka' && r.pot > 0) {
@@ -1325,6 +1353,7 @@ class Room {
     this.announce(now);
     this.life.tick();
     this.raid.tick();
+    this.bounties.tick();
     if (room) this.broadcastRoom();
     if (this.darts.tick()) this.broadcastDarts();
     if (this.okey.tick()) this.broadcastOkey();

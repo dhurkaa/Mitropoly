@@ -84,6 +84,8 @@ const ACHIEVEMENTS = [
   A('ra1', '🚔', 'First Offence', 'Get arrested in a police raid', 'so.arrests', 1, 'First Offence'),
   A('ra5', '⛓️', 'Repeat Offender', 'Get arrested 5 times', 'so.arrests', 5, 'Repeat Offender', 150),
   A('ra20', '🧨', 'Public Enemy No. 1', 'Get arrested 20 times', 'so.arrests', 20, 'Public Enemy No. 1', 300),
+  A('boun', '🤠', 'Bounty Hunter', 'Collect 3 bounties at the poker table', 'pk.bounty', 3, 'Bounty Hunter', 200),
+  A('photo', '📸', 'Paparazzo', 'Pin 10 pictures to the Wall of Fame', 'so.photos', 10, 'Paparazzo', 100),
   A('rahide', '🫣', 'Nothing to See Here', 'Hide in time in 10 raids', 'so.hides', 10, 'Nothing to See Here', 150),
   A('rabail', '🔓', 'One Phone Call', 'Pay somebody’s bail 3 times', 'so.bail', 3, 'The Lawyer', 100),
   A('all9', '🗺️', 'The Whole Club', 'Play every one of the nine games', 'kinds', 9, 'Jack of All Trades', 250),

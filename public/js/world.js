@@ -16,6 +16,9 @@ import { Chalkboard } from './chalkboard.js';
 import { ClubWorld } from './clubWorld.js';
 import { ClubLife } from './clubLife.js';
 import { RaidShow, inStripes } from './raid.js';
+import { Mood } from './mood.js';
+import { FameWall } from './photo.js';
+import { sky } from './sky.js';
 import { TABLES as LIST } from './tableList.js';
 import { OkeyTable } from './okeyTable.js';
 import { DartsArea, DARTS, STANCE, WAIT_SPOT, nearOche, worldToBoard, boardToWorld, createDart } from './dartsArea.js';
@@ -175,6 +178,10 @@ export class World {
     this.setupPoker();
     this.life = new ClubLife(this); // the wheel, the bouncer, the cat, victory moves
     this.raid = new RaidShow(this); // the police
+    this.fame = new FameWall(this); // pictures in the hallway
+    this.mood = new Mood(this);     // tipsy, asleep, wanted
+    this.sky = sky();               // what the windows look out on
+    this.free = null;               // photo mode: { pos, yaw, pitch, roll, fov }
     this.colliders = [...this.room.colliders, ...this.venue.colliders, this.monopoly.collider(), this.poker.collider(), this.okey.collider(), ...this.club.colliders(), ...this.darts.colliders, this.ropeBox, this.life.postBox];
     this.tables = { monopoly: this.monopoly, poker: this.poker, okey: this.okey, ...this.club.tables };
     // What people wear at their seat: card backs, cues (the locker).
@@ -289,6 +296,7 @@ export class World {
     this.club.addTo(this.byArea);
     this.life.addTo(this.byArea);
     this.raid.addTo(this.byArea);
+    this.fame.addTo(this.byArea);
     this.poker.dealer.group.userData.reach = 1;
     this.byArea.main.push(this.poker.dealer.group);
     this.trays.forEach((t) => { const p = t.mesh.position; (this.byArea[zoneAt(p.x, p.z)] = this.byArea[zoneAt(p.x, p.z)] || []).push(t.mesh); });
@@ -579,6 +587,7 @@ export class World {
         e.lastSeat = p.seat ?? e.lastSeat;
       }
     });
+    this.mood.sync(list);
     this.applyTagMoney();
   }
 
@@ -2122,6 +2131,9 @@ export class World {
     this.club.update(now, dt);
     this.life.update(now, dt);
     this.raid.update(now, dt);
+    this.fame.update(now);
+    this.mood.update(now);
+    this.sky.update(now, this.venue.visible.has('main') || this.venue.visible.has('vip'), this.lite);
     this.updateBartender(dt);
     this.updateCamera(dt, now);
     this.updateVenue(dt, t);
@@ -2249,7 +2261,8 @@ export class World {
       me.speed += (target - me.speed) * Math.min(1, dt * 10);
       if (fwd || str) {
         const len = Math.hypot(fwd, str);
-        const sin = Math.sin(me.yaw), cos = Math.cos(me.yaw);
+        const off = Math.sin(performance.now() / 900) * 0.28 * this.mood.sway(); // tipsy: not quite where you meant to go
+        const sin = Math.sin(me.yaw + off), cos = Math.cos(me.yaw + off);
         this.moveDir = { x: (-sin * fwd + cos * str) / len, z: (-cos * fwd - sin * str) / len };
       }
       const ox = me.x, oz = me.z;
@@ -2515,6 +2528,7 @@ export class World {
   }
 
   isOverview(now) {
+    if (this.free) return true; // you are in your own pictures
     const seat = this.mySeat();
     return Boolean(seat && (this.tableView || now < this.autoViewUntil));
   }
@@ -2527,6 +2541,12 @@ export class World {
     let quat;
     let special = null;
     let quick = false; // the cue follows the hand closely
+    if (this.free) {
+      const F = this.free;
+      cam.position.copy(F.pos); cam.quaternion.setFromEuler(new THREE.Euler(F.pitch, F.yaw, F.roll, 'YXZ'));
+      if (cam.fov !== F.fov) { cam.fov = F.fov; cam.updateProjectionMatrix(); }
+      return;
+    }
     if (this.isOverview(now)) {
       const s = this.seatPose(seat.table, seat.seat);
       ({ pos, quat } = seat.table === 'monopoly' ? this.monopoly.boardCamera(s.yaw) : this.tables[seat.table].tableCamera(seat.table === 'pool' ? this.tables.pool.seats[seat.seat].yaw : s.yaw, this.camera));
@@ -2551,6 +2571,11 @@ export class World {
         pos = new THREE.Vector3(me.x, STAND_EYE * (e ? e.avatar.cfg.height : 1) + me.y + bob, me.z);
       }
       quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(me.pitch, me.yaw, 0, 'YXZ'));
+      const tipsy = this.mood.sway();
+      if (tipsy) {
+        const s = now / 1000, hic = Math.max(0, 1 - (now - (this.mood.hic || -1e9)) / 350);
+        quat.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler((Math.sin(s * 0.9) * 0.018 + hic * 0.05) * tipsy, Math.sin(s * 0.63) * 0.03 * tipsy, Math.sin(s * 1.1) * 0.05 * tipsy, 'YXZ')));
+      }
       if (this.stance && !seat) {
         // Your hand isn't perfectly still: the view (and so the aim) sways a little.
         const sw = this.swayAt(now);
@@ -2581,7 +2606,7 @@ export class World {
   }
 
   updatePrompt() {
-    if (this.mySeat() || !this.mine()) { this.nearSeat = null; this.nearBar = false; this.nearCat = false; this.nearWheel = false; this.nearLocker = false; this.nearOche = false; this.nearMachine = false; this.setPrompt(null); return; }
+    if (this.mySeat() || !this.mine() || this.free) { this.nearFame = false; this.nearSeat = null; this.nearBar = false; this.nearCat = false; this.nearWheel = false; this.nearLocker = false; this.nearOche = false; this.nearMachine = false; this.setPrompt(null); return; }
     const me = this.me;
     let best = null;
     const occupied = new Set([...this.players.values()].filter((p) => p.table).map((p) => `${p.table}:${p.seat}`));
@@ -2599,6 +2624,8 @@ export class World {
     this.nearCat = !this.stance && !this.nearBar && this.life.nearCat();
     this.nearWheel = !this.stance && !this.nearCat && !this.nearBar && this.life.nearWheel();
     this.nearLocker = !this.nearCat && this.raid.nearLocker();
+    this.nearFame = !this.nearCat && !this.nearLocker && this.fame.near();
+    if (this.nearFame) { this.nearOche = false; this.setPrompt(C ? '<kbd>E</kbd> – Wall of Fame' : '🖼️ Press <kbd>E</kbd> to look at the Wall of Fame'); return; }
     if (this.nearLocker) { this.nearOche = false; this.setPrompt(C ? '<kbd>E</kbd> – Evidence locker' : '🔒 Press <kbd>E</kbd>: the evidence locker (pay a friend’s bail)'); return; }
     if (this.nearCat) { this.nearOche = false; this.setPrompt(C ? '<kbd>E</kbd> – Pet the cat' : '🐈 Press <kbd>E</kbd> to pet the cat'); return; }
     if (this.nearWheel) { this.nearOche = false; this.setPrompt(C ? '<kbd>E</kbd> – Spin the wheel' : '🎡 Press <kbd>E</kbd> to spin the wheel: free, once a day'); return; }

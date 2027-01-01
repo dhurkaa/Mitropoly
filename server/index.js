@@ -5,6 +5,7 @@ const fs = require('fs');
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
+const { Weather } = require('./weather');
 const { CLUB, RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES } = require('./rooms');
 const { PlayerStore, publicStats } = require('./store');
 const { sendState } = require('./diff');
@@ -118,6 +119,8 @@ const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 3 * 1024 * 1024, pingInterval: 10000, pingTimeout: 16000 });
 const store = new PlayerStore({ databaseUrl: process.env.DATABASE_URL, file: process.env.DATA_FILE });
 const rooms = new RoomManager(io, store);
+const weather = new Weather({ anybody: () => [...rooms.rooms.values()].some((r) => !r.isEmpty()), tell: (kind) => io.emit('weather', kind) });
+if (process.env.WEATHER !== 'off' && process.env.MITROPOLY_TEST_HOOKS !== '1') setInterval(() => weather.tick(), 5000).unref();
 const boards = new BoardStore(store);
 
 // ---------- Socket helpers ----------
@@ -195,6 +198,8 @@ function enterRoom(socket, room, payload) {
   const images = [...room.players.values()].filter((o) => o.image).map((o) => ({ id: o.id, image: o.image, version: o.imageVersion }));
   socket.emit('images', images);
   socket.emit('chatHistory', room.chat);
+  socket.emit('weather', weather.kind);
+  if (room.fame.list.length) socket.emit('fame', room.fame.view());
   if (room.raid.wall.length) socket.emit('raid', { t: 'wall', wall: room.raid.wall });
   if (p.image) socket.to(room.channel).emit('avatarImage', { id: p.id, image: p.image, version: p.imageVersion });
   room.broadcastRoom();
@@ -450,6 +455,29 @@ io.on('connection', (socket) => {
     const { room, player } = ctx(socket);
     throttle(socket, 'profile');
     return room.raid.bail(player.id, String((payload || {}).id || ''));
+  }));
+
+  // ---- the Wall of Fame, bounties, dozing off ----
+  socket.on('photo', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    const { op, id } = payload || {};
+    throttle(socket, op === 'pin' ? 'photo' : 'profile');
+    if (op === 'pin') room.fame.pin(player.id, payload);
+    else if (op === 'star') room.fame.star(player.id, id);
+    else if (op === 'remove') room.fame.remove(player.id, id);
+    else if (op === 'get') return { image: room.fame.find(id).image };
+    else throw new Error('Unknown action');
+    return {};
+  }));
+  socket.on('bounty', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'profile');
+    room.bounties.put(player.id, String((payload || {}).id || ''), (payload || {}).amount);
+  }));
+  socket.on('asleep', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'profile');
+    room.doze(player.id, Boolean((payload || {}).on));
   }));
 
   socket.on('vipGuest', safe((payload = {}) => {

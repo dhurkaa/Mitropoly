@@ -38,7 +38,7 @@ function hookPoker(room, g) {
       if (ranks === '27') pr.add(p.id, 'pk.72', 1, at);
     });
     if (winner && winner.won > g.bb * 10) room.celebrate(winner.id, at);
-    if (winner) s.players.filter((p) => p.chips === 0 && p.put > 0 && !won(p)).forEach(() => pr.add(winner.id, 'pk.knock', 1, at));
+    if (winner) s.players.filter((p) => p.chips === 0 && p.put > 0 && !won(p)).forEach((p) => { pr.add(winner.id, 'pk.knock', 1, at); room.bounties.claim(winner.id, p.id, at); });
     // Folding the blinds is not losing to somebody: only whoever was in the pot to the end counts.
     const losers = in_.filter((p) => !won(p) && !p.folded);
     pr.game('poker', s.players.map((p) => ({ id: p.id, won: won(p) })), { at, scale: 1, merge: true, beat: winner && pot >= g.bb * 6 ? losers.map((l) => [winner.id, l.id]) : [] });

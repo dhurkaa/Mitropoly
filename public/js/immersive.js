@@ -127,6 +127,7 @@ export class Immersive {
         ${item('lobby', `👥 Players &amp; tables${body.contains('pin-lobby') ? ' (shown)' : ''}`)}
         ${item('voice', voiceLabel, v && v.enabled && !v.muted ? 'on' : '', v && v.enabled && v.stream ? 'K' : '')}
         ${item('map', '🧭 Map &amp; go to…', '', 'M')}
+        ${item('photo', '📸 Photo mode', '', table ? '' : 'P')}
         ${table ? item('table', `📋 ${TABLES[table].short || TABLES[table].name} panel${body.contains('pin-table') ? ' (shown)' : ''}`) : ''}
         ${table === 'monopoly' ? item('cam', `🎥 Dice camera: ${a.world.autoCam ? 'on' : 'off'}`) : ''}
         ${table ? item('view', '🗺️ Overhead view', '', 'V') : ''}

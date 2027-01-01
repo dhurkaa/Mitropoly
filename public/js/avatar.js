@@ -1071,12 +1071,21 @@ export class Avatar {
         default: if (TABLE_POSES[a.name]) TABLE_POSES[a.name](k / a.dur, k, mixW, bump, a.dir || 0); break;
       }
     }
+    // Asleep: chin on the chest, shoulders down, breathing slowly.
+    const z = this.dozeW || 0;
+    if (z > 0.01 && !a) {
+      const b = Math.sin(t * 1.3) * 0.05;
+      P.spine[0] = lerp(P.spine[0], (this.seatKind === 'okey' ? 0.02 : 0.3) + b, z); P.neck[0] = lerp(P.neck[0], 0.55 + b, z); P.neck[2] = lerp(P.neck[2], 0.28, z); P.head[0] = lerp(P.head[0], 0.3, z);
+      if (!this.seated) bodyRot = [lerp(bodyRot[0], -0.06, z), bodyRot[1], Math.sin(t * 0.7) * 0.05 * z];
+    }
+    // Tipsy: never quite upright.
+    if (this.sway && !this.seated) bodyRot = [bodyRot[0] + Math.sin(t * 1.1) * 0.05 * this.sway, bodyRot[1], bodyRot[2] + Math.sin(t * 1.7) * 0.11 * this.sway];
     // Authoring convention: spine/neck/head +x = lean forward. Joints that point up need the opposite sign.
     ['spine', 'neck', 'head'].forEach((n) => { P[n][0] = -P[n][0]; });
     // At Okey heads don't drop toward the table (a long nose would hang over the tiles).
     const pitch = this.seated && this.seatKind === 'okey' ? Math.max(-0.25, this.lookPitch) : this.lookPitch;
-    P.neck[0] += pitch * 0.4; P.neck[1] += this.lookYaw * 0.45;
-    P.head[0] += pitch * 0.6; P.head[1] += this.lookYaw * 0.55;
+    P.neck[0] += pitch * 0.4 * (1 - z); P.neck[1] += this.lookYaw * 0.45 * (1 - z);
+    P.head[0] += pitch * 0.6 * (1 - z); P.head[1] += this.lookYaw * 0.55 * (1 - z);
     return { P, bodyY, bodyRot };
   }
 
@@ -1123,7 +1132,7 @@ export class Avatar {
     const t = this.time;
     this.peekW += ((this.peeking && this.seated ? 1 : 0) - this.peekW) * Math.min(1, dt * 7);
     if (this.action) {
-      this.action.t += dt;
+      if (!this.hold || this.action.t < this.action.dur * 0.4) this.action.t += dt; // (held still for a picture: photo.js)
       if (this.action.t >= this.action.dur) this.action = null;
     }
     // Walk cycle frequency scales with speed. A foot touches down each time the
@@ -1164,7 +1173,8 @@ export class Avatar {
     this.blinkAt -= dt;
     if (this.blinkAt <= 0) { this.blink = 0.14; this.blinkAt = 2 + Math.random() * 4; }
     this.blink = Math.max(0, this.blink - dt);
-    const closed = this.blink > 0 ? 1 : 0;
+    this.dozeW = (this.dozeW || 0) + ((this.dozing ? 1 : 0) - (this.dozeW || 0)) * Math.min(1, dt * 3);
+    const closed = this.blink > 0 || this.dozeW > 0.5 ? 1 : this.dozeW;
     this.eyes.forEach((e) => {
       // 0 = fully open (lid rolled back), 1 = closed (lid over the front of the eye)
       const shut = lerp(e.base, 1, closed);

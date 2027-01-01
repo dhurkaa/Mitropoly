@@ -20,6 +20,7 @@ const RULES = {
   lobby: [6, 0.1],       // create / join
   club: [20, 6],         // Blackjack, Spy, Werewolf, Liar's Table: every action re-sends the table
   profile: [20, 3],      // your profile, titles, the locker, recent lobbies
+  photo: [3, 0.1],       // a picture for the Wall of Fame (up to 200 KB)
   boards: [20, 1],       // the board editor: list, open, save, delete, import (saves carry pictures)
 };
 

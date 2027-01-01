@@ -33,6 +33,8 @@ const WHEEL = { x: 6.6, y: 1.95, z: -10.9 };
 /** The cell by the front door (where you can stand in it), and the barred window where bail is paid. */
 const CELL = { x: -4.7, z: 23.2, x0: -6.05, x1: -3.5, z0: 21.95, z1: 24.65 };
 const LOCKER = { x: -3.6, z: 12.9 };
+/** In front of the Wall of Fame, in the hallway. */
+const FAME = { x: 2.1, z: 18.2 };
 /** Where the cat goes: on the floor, or up on something (y). On a card table only while nobody sits there. */
 const CAT = [
   { x: 1.5, y: 0, z: 8.9, ry: 0.9, pose: 'sleep' },                    // by the fire
@@ -92,4 +94,4 @@ function nearestAshtray(x, z) {
   return { index: best, dist };
 }
 
-module.exports = { ASHTRAYS, FIREPLACE, WHEEL, CAT, CELL, LOCKER, SMOKE_ALARM, UNDER_TABLES, AREAS, areaAt, nearestAshtray };
+module.exports = { ASHTRAYS, FIREPLACE, WHEEL, CAT, CELL, LOCKER, FAME, SMOKE_ALARM, UNDER_TABLES, AREAS, areaAt, nearestAshtray };

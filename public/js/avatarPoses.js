@@ -18,6 +18,12 @@ export const TABLE_POSES = {
     mixW('shL', 0.5, 0, 0.22, w); mixW('shR', 0.5, 0, -0.22, w); mixW('elL', 0.75, 0.25, 0, w); mixW('elR', 0.75, -0.25, 0, w);
     mixW('neck', 0.15, Math.sin(k * 1.1) * 0.2, 0, w);
   },
+  startled(u, k, mixW, bump) { // woken up: a jump, hands up
+    const w = bump(u, 0, 0.12, 0.45, 1);
+    mixW('shL', 1.1, 0, -0.7, w); mixW('shR', 1.1, 0, 0.7, w); mixW('elL', 1.5, 0, 0, w); mixW('elR', 1.5, 0, 0, w);
+    mixW('spine', -0.22, 0, 0, w); mixW('neck', -0.25, Math.sin(k * 30) * 0.12, 0, w);
+  },
+  hiccup(u, k, mixW, bump) { const w = bump(u, 0, 0.15, 0.3, 1); mixW('spine', -0.12, 0, 0, w); mixW('neck', -0.4, 0, 0.1, w); },
   // ---- the dealer (standing) ----
   deal(u, k, mixW, bump, dir) { // a card off the shoe with the left, out with the right
     const w = bump(u, 0, 0.25, 0.7, 1);

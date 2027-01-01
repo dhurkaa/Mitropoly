@@ -34,6 +34,9 @@ import { PoolControls } from './poolHud.js';
 import { clubFieldsHtml, readClubFields, openMap, walkToPlace, openPlaces, savedPlaces, setupMiniMap } from './clubMenus.js';
 import { ProgressHud, showsOn, setShows } from './progressHud.js';
 import { RaidHud } from './raid.js';
+import { PhotoMode, openGallery } from './photo.js';
+import { newYear, setTipsy, tipsyOn } from './mood.js';
+import { sky } from './sky.js';
 import { Menu, showLoading, rememberLobby } from './menu.js';
 import { MenuScene } from './menuScene.js';
 import { t } from './i18n.js';
@@ -146,6 +149,7 @@ const menu = new Menu(app, stage, {
   settings: {
     volumes: volumesHtml, bindVolumes, device: () => deviceSettingsHtml(), bindDevice: (root) => bindDeviceSettings(root),
     get checks() { return [['Show other players’ victory moves', showsOn, setShows], ['Show smoking (cigarettes, smoke and offers)', showSmoking, (on) => localStorage.setItem(SMOKING_KEY, on ? 'on' : 'off')],
+      ['Tipsy: sway a little after three drinks', tipsyOn, setTipsy],
       ['Blackjack: show the basic strategy', bjHint, setBjHint], ['Tip the dealer automatically on big wins', autoTip, setAutoTip], ['Announcer reads out poker actions', announcerEnabled, setAnnouncer]]; },
   },
 });
@@ -259,7 +263,7 @@ function openHostSetup() {
         <label class="field"><span>Darts entry fee</span><select id="h-darts">${opt([0, 25, 50, 100, 250], saved.dartsFee || 0, (v) => (v ? `${v} Maka` : 'Off'))}</select></label>
         <label class="field"><span>Pack of cigarettes</span><select id="h-cig">${opt([20, 50, 100, 200], saved.cigPrice || 50, (v) => `${v} Maka`)}</select></label>
       </div>
-      <div class="host-card p"><div class="hc-title">🎉 In the club</div>${[['entrances', 'Announce everyone who walks in'], ['happyHour', 'Happy hour about once an hour (double XP)'], ['outages', 'A power cut now and then (one minute by candlelight)']].map(([k, label]) => `<label class="check-row"><input type="checkbox" data-life="${k}" ${saved[k] === false ? '' : 'checked'}> <span>${label}</span></label>`).join('')}</div>
+      <div class="host-card p"><div class="hc-title">🎉 In the club</div>${[['entrances', 'Announce everyone who walks in'], ['happyHour', 'Happy hour about once an hour (double XP)'], ['outages', 'A power cut now and then (one minute by candlelight)'], ['tipsy', 'Three drinks make you tipsy (only how it looks)']].map(([k, label]) => `<label class="check-row"><input type="checkbox" data-life="${k}" ${saved[k] === false ? '' : 'checked'}> <span>${label}</span></label>`).join('')}</div>
       ${clubFieldsHtml(saved)}
     </div>
     <div class="modal-btns"><button class="btn ghost" id="h-cancel">Cancel</button><button class="btn primary big" id="h-go">Create lobby</button></div>`;
@@ -380,6 +384,10 @@ function buildRoom3D(res, loading) {
   setupClub();
   app.progress = new ProgressHud(app);
   app.raid = new RaidHud(app, { toast, openFloat, closeFloat });
+  app.photo = new PhotoMode(app, { toast, emit });
+  app.world.fame.onFetch = (id, cb) => emit('photo', { op: 'get', id }, (r) => cb(r.ok ? r.image : null));
+  app.world.mood.onIdle = (on) => emit('asleep', { on });
+  if (app.pending.fame) { app.world.fame.set(app.pending.fame); app.pending.fame = null; }
   if (app.pending.raid) { app.raid.message(app.pending.raid); app.pending.raid = null; }
   app.world.onBouncer = (text) => toast(`💎 “${esc(text)}”`);
   app.world.lines = app.lines;
@@ -397,6 +405,7 @@ function buildRoom3D(res, loading) {
   app.socket.onAny(() => { if (app.world.stats) app.world.stats.net += 1; });
   if (app.socket.onAnyOutgoing) app.socket.onAnyOutgoing(() => { if (app.world.stats) app.world.stats.net += 1; });
   app.world.onFrame = (dt) => {
+    app.photo.update(dt);
     if (app.pool) { app.world.poolFollow = app.pool.follow; app.pool.update(performance.now(), dt || 0.016); }
     renderPerfOverlay();
     audio.update(app.world.listenerPose()); app.voice.update(); flushHud(); renderDartMeter();
@@ -520,6 +529,7 @@ function openMenu() {
       ${TABLES[table] && CLUB.includes(table) ? item('panel-club', TABLES[table].icon, `${TABLES[table].name}: scores`) : ''}
       ${table === 'poker' ? item('tip', '🎩', 'Tip the dealer') : ''}
       ${item('map', '🧭', 'Map & go to…')}
+      ${item('photo', '📸', 'Photo mode')}
       ${table ? item('view', '🗺️', app.world.tableView ? 'Seat view' : 'View from above') : ''}
       ${item('panel-lobby', '👥', 'Players & tables')}
       ${item('voice', V.enabled ? '🔇' : '🎤', V.enabled ? 'Leave voice' : 'Join voice')}
@@ -537,7 +547,7 @@ function openMenu() {
       const url = `${location.origin}/?room=${app.code}`;
       try { if (navigator.share) await navigator.share({ title: 'MAK PUB', text: `Join my game night, code ${app.code}`, url }); else { await navigator.clipboard.writeText(url); toast('📋 Invite link copied'); } } catch { /* closed the share sheet */ }
     },
-    stand: () => stand(), view: () => toggleView(), light: () => smokeKey(), character: () => openCharacterEditor(), profile: () => app.progress.open(openFloat), map: () => showMap(), tip: () => openTip(),
+    stand: () => stand(), view: () => toggleView(), light: () => smokeKey(), character: () => openCharacterEditor(), profile: () => app.progress.open(openFloat), map: () => showMap(), photo: () => app.photo.open(), tip: () => openTip(),
     voice: () => (V.enabled ? V.disable() : toggleVoice()),
     cam: () => $('#btn-cam').click(), settings: () => openSettings(), help: () => app.hud.showHelp(), leave: () => $('#btn-leave').click(),
   };
@@ -558,6 +568,7 @@ function useNearby() {
   else if (w.nearCat) emit('petCat', null, (r) => { if (!r.ok) toast(`🐈 ${esc(r.error)}`, 'err'); });
   else if (w.nearWheel) app.progress.spin();
   else if (w.nearLocker) app.raid.openLocker();
+  else if (w.nearFame) openGallery(app, openFloat, emit, toast);
   else if (w.nearMachine) openShop('machine');
   else if (w.nearOche || w.stance) dartsKey();
   else return false;
@@ -841,7 +852,12 @@ function openGift(targetId, viaLobby = false) {
       ${viaLobby ? '' : `<button class="btn" data-g="light" ${t.smoke ? 'disabled' : ''}>🔥 Light their cigarette</button>`}
     </div>
     <p class="muted small">${esc(t.name)} gets to say yes or no.</p>
+    <form class="bounty-row" id="g-bounty"><label class="field"><span>🤠 Bounty: whoever knocks them out at poker collects it</span><input type="number" min="10" max="5000" step="10" value="50" inputmode="numeric" aria-label="Bounty in Maka"></label><button class="btn">Put it up</button></form>
     ${diamond && !t.vip ? `<button class="btn" id="g-vip">💎 Take ${esc(t.name)} into the VIP Lounge</button>` : ''}`);
+  $('#g-bounty', f.el).onsubmit = (e) => {
+    e.preventDefault();
+    emit('bounty', { id: targetId, amount: Number($('input', e.target).value) }, (r) => { if (r.ok) closeFloat(); else toast(`⚠️ ${esc(r.error)}`, 'err'); });
+  };
   if ($('#g-vip', f.el)) $('#g-vip', f.el).onclick = () => emit('vipGuest', { id: targetId }, (r) => { toast(r.ok ? `💎 ${esc(t.name)} is your guest in the VIP Lounge.` : `⚠️ ${esc(r.error)}`, r.ok ? 'good' : 'err'); closeFloat(); });
   f.el.querySelectorAll('[data-g]').forEach((b) => {
     b.onclick = () => {
@@ -1155,7 +1171,7 @@ function openHouseRules() {
     <label class="field"><span>Darts entry fee (Maka, 0 = off)</span><input id="hr-darts" type="number" min="0" max="10000" value="${S.dartsFee || 0}"></label>
     <label class="field"><span>Who can change the Monopoly board</span><select id="hr-board">${['host', 'seated'].map((v) => `<option value="${v}" ${S.boardPicker === v ? 'selected' : ''}>${v === 'host' ? 'The host only' : 'Anyone seated at the table'}</option>`).join('')}</select></label>
     <label class="field"><span>Interior</span><select id="hr-theme">${themeOptions(S.theme)}</select></label>
-    ${box('entrances', '🎤 Announce everyone who walks in')}${box('happyHour', '🔔 Happy hour about once an hour (double XP)')}${box('outages', '🕯️ A power cut now and then (one minute by candlelight)')}
+    ${box('entrances', '🎤 Announce everyone who walks in')}${box('happyHour', '🔔 Happy hour about once an hour (double XP)')}${box('outages', '🕯️ A power cut now and then (one minute by candlelight)')}${box('tipsy', '🍺 Three drinks make you tipsy (only how it looks)')}
     <div class="host-grid">${clubFieldsHtml(S)}</div>
     <div class="modal-btns"><button class="btn" id="hr-places">🕵️ Your own Spy places…</button><button class="btn primary" id="hr-save">Save</button></div>`);
   $('#hr-places', f.el).onclick = showPlaces;
@@ -1214,6 +1230,7 @@ function menuAction(m) {
     case 'voice': toggleVoice(); break;
     case 'cam': $('#btn-cam').click(); break;
     case 'map': showMap(); break;
+    case 'photo': app.photo.open(); break;
     case 'profile': app.progress.open(openFloat); break;
     case 'tip': openTip(); break;
     case 'rules': openClubRules(myTable()); break;
@@ -1371,6 +1388,7 @@ function openSettings() {
     ${deviceSettingsHtml()}
     <label class="check-row"><input type="checkbox" id="set-ann" ${announcerEnabled() ? 'checked' : ''}> Poker announcer reads out actions for lines nobody recorded</label>
     <label class="check-row"><input type="checkbox" id="set-smoke" ${showSmoking() ? 'checked' : ''}> Show smoking (cigarettes, smoke and offers; only on your screen)</label>
+    <label class="check-row"><input type="checkbox" id="set-tipsy" ${tipsyOn() ? 'checked' : ''}> Tipsy: sway a little after three drinks (never while you play)</label>
     <label class="check-row"><input type="checkbox" id="set-shows" ${showsOn() ? 'checked' : ''}> Show other players’ victory moves</label>
     <h4>Graphics</h4>
     <label class="vol"><span>Quality</span><select id="set-gfx">${gfxOptions()}</select><b></b></label>
@@ -1402,6 +1420,7 @@ function openSettings() {
   showGfx();
   $('#set-bjhint', f.el).onchange = (e) => { setBjHint(e.target.checked); app.clubHud.html = null; app.clubHud.render(); };
   $('#set-autotip', f.el).onchange = (e) => setAutoTip(e.target.checked);
+  $('#set-tipsy', f.el).onchange = (e) => setTipsy(e.target.checked);
   $('#set-shows', f.el).onchange = (e) => setShows(e.target.checked);
   $('#set-ann', f.el).onchange = (e) => setAnnouncer(e.target.checked);
   $('#set-smoke', f.el).onchange = (e) => { localStorage.setItem(SMOKING_KEY, e.target.checked ? 'on' : 'off'); app.world.setShowSmoking(e.target.checked); };
@@ -1470,6 +1489,9 @@ S.on('wheel', (m) => app.world && app.world.life.spin(m));
 S.on('entrance', (m) => app.progress && app.progress.entrance(m));
 S.on('raid', (m) => { if (app.raid) app.raid.message(m); else if (m.t === 'wall') app.pending.raid = m; });
 S.on('life', (m) => app.progress && app.progress.life(m));
+S.on('fame', (list) => { if (app.world) app.world.fame.set(list); else app.pending.fame = list; });
+S.on('weather', (kind) => sky().setWeather(kind));
+newYear(app);
 S.on('wallet', (w) => { app.wallet = w; w.at = performance.now(); if (app.hud) renderWallet(); });
 setInterval(() => { if (app.wallet && app.wallet.locked && app.hud && app.room) renderWallet(); }, 1000);
 S.on('smokeFx', (fx) => {
@@ -1493,7 +1515,7 @@ S.on('giftFx', (fx) => {
 S.on('shopFx', (fx) => app.world && app.world.shopFx(fx));
 S.on('giftOffer', onGiftOffer);
 S.on('giftAnswer', ({ name, kind }) => toast(`${esc(name)} said no thanks to ${GIFT_LABEL[kind] || 'that'}.`));
-S.on('notice', ({ text }) => toast(`⚠️ ${esc(text)}`, 'err'));
+S.on('notice', ({ text, good }) => toast(good ? esc(text) : `⚠️ ${esc(text)}`, good ? 'good' : 'err'));
 S.on('peek', ({ id, on }) => { if (app.world && id !== app.session.clientId) app.world.setPeek(id, on); });
 S.on('monopolyReset', () => { app.hudQueue = null; app.gotMonopoly = false; app.monoSeq = 0; if (app.hud) app.hud.closeModal(); });
 S.on('kicked', () => { localStorage.removeItem(LAST_ROOM_KEY); alert('The host removed you from the lobby.'); location.href = '/'; });
@@ -1632,6 +1654,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') { showMap(); return; }
   if (e.code === 'KeyK' && app.voice.enabled) { if (prefs.ptt) { if (!e.repeat) app.voice.toggleMute(false); } else app.voice.toggleMute(); return; }
   if (e.code === 'KeyV') { toggleView(); return; }
+  if (e.code === 'KeyP' && !seated && !e.repeat) { closeFloat(); app.photo.open(); return; } // (at a table P is part of the game: use the menu)
   const n = Number(e.key);
   if (n >= 1 && n <= EMOTE_KEYS.length) { emote(EMOTE_KEYS[n - 1]); return; }
   const table = myTable();

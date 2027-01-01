@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { start, sleep } from './phone.mjs';
 import * as play from './clubPlay.mjs';
 
-const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map', 'life', 'raid'];
+const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map', 'life', 'raid', 'fun'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -500,7 +500,7 @@ await T.run(async () => {
   }
 
   // ======================================================================
-  if (['blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map', 'life', 'raid'].includes(group)) {
+  if (['blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map', 'life', 'raid', 'fun'].includes(group)) {
     const A = await T.page('Ana', 'android');
     await T.host(A);
     const D = {

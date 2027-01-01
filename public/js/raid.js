@@ -281,7 +281,7 @@ export class RaidHud {
     const B = this.app.progress;
     switch (m.t) {
       case 'wall': if (this.app.world) this.show.setWall(m.wall); else this.later = m.wall; break;
-      case 'hide': this.show.hide(); this.lights(true); this.siren(true); this.prompt(m); announce('Cops!'); break;
+      case 'hide': this.app.photo.close(); this.show.hide(); this.lights(true); this.siren(true); this.prompt(m); announce('Cops!'); break;
       case 'hid': this.show.hid(m.id); if (m.id === me) this.safe(); break;
       case 'false': this.close(); this.lights(false); this.siren(false); B.banner('😮‍💨 False alarm!', 'They drove past. Everything as it was.', 3000); sfx.play('sigh'); break;
       case 'real': {

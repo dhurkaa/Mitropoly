@@ -458,3 +458,74 @@ export async function raid(D) {
   await go(-6.4, 18.6, -1.75, 0.02); await sleep(1500); await D.shot('raid-wall');
   await go(-4.6, 13, -1.57, 0); await sleep(900); ok(await P('__app.world.nearLocker'), 'at the evidence locker'); await P('__app.raid.openLocker()'); await sleep(300); await D.shot('raid-locker'); await D.screen('the evidence locker', ['#float-panel [data-close]']);
 }
+
+/** Photo mode, the Wall of Fame, a bounty, tipsy, falling asleep, and the sky in the windows. */
+export async function fun(D) {
+  const { P, ok } = D;
+  const go = (x, z, yaw, pitch = 0) => P(`(() => { const m = __app.world.me; m.x = ${x}; m.z = ${z}; m.yaw = ${yaw}; m.pitch = ${pitch}; })()`);
+  const key = (code, k, type = 'keydown') => P(`(document.activeElement || document.body).dispatchEvent(new KeyboardEvent('${type}', { code: '${code}', key: '${k}', bubbles: true, cancelable: true }))`);
+  await friends(D, 2, 'blackjack', [3, 0, 1]); await P(`(() => { __b.forEach((b) => b.emit('stand', null)); __app.socket.emit('stand', null); })()`); await sleep(900);
+  await P(`__b.forEach((b, i) => b.emit('move', { x: -1.4 + i * 1.6, y: 0, z: 2.6, ry: Math.PI, rx: 0, m: 0 }))`);
+
+  // ---- photo mode ----
+  await go(-0.4, 5.4, 0.1, -0.03); await sleep(1200);
+  if (D.phone) await P('__app.photo.open()'); else await key('KeyP', 'p');
+  ok(await until(D, '__app.photo.on && __app.world.free', 3000, 'photo mode').catch(() => false), 'photo mode is open'); await sleep(700);
+  ok(await P(`getComputedStyle(document.querySelector('#hud')).visibility === 'hidden' && __app.world.mine().avatar.group.visible && __app.world.mine().avatar.j.neck.visible`), 'the screen is clear and you are in the picture');
+  await D.shot('photo-mode'); await D.screen('photo mode', ['.ph-shot', '[data-p=close]', '[data-look=mono]']);
+  const at = () => P('[__app.world.free.pos.x, __app.world.free.pos.z, __app.world.me.x, __app.world.me.z]');
+  const a = await at();
+  if (!D.phone) {
+    await key('KeyW', 'w'); await sleep(700); await key('KeyW', 'w', 'keyup'); const b = await at();
+    ok(Math.hypot(b[0] - a[0], b[1] - a[1]) > 0.5 && Math.hypot(b[2] - a[2], b[3] - a[3]) < 0.01, 'the keys fly the camera, not you');
+  }
+  await P('(() => { const p = __app.photo; for (let i = 0; i < 400; i++) p.move(0.3, 0.2, 0.3); })()'); const c = await at();
+  ok(Math.hypot(c[0] - a[0], c[1] - a[1]) < 9 && await P(`__app.world.canStand !== undefined && __app.world.free.pos.y <= 3.1`), 'it stays near you, in the room');
+  await P(`(() => { const F = __app.world.free; F.pos.set(-1, 1.7, 0.2); F.yaw = Math.PI; F.pitch = -0.08; const s = document.querySelector('#photo select'); s.value = 'cheer'; s.dispatchEvent(new Event('change')); })()`);
+  await D.press('[data-look=film]'); await D.press('#photo [data-p=soft]'); await sleep(1300); await D.shot('photo-film');
+  ok(await P(`__app.world.mine().avatar.action && __app.world.mine().avatar.action.name === 'cheer'`), 'you hold your pose');
+  await D.press('.ph-shot'); await sleep(700);
+  const spread = (sel) => P(`(() => { const c = document.querySelector('${sel}'); const g = c.getContext('2d'); const d = g.getImageData(0, 0, c.width, c.height).data; const s = new Set(); for (let i = 0; i < d.length; i += 404) s.add(d[i] >> 3); return s.size; })()`);
+  ok(await spread('#photo .ph-pic') > 10, 'there is something on the picture'); await D.shot('photo-card'); await D.screen('the picture', ['[data-p=pin]', '[data-p=save]', '[data-p=again]']);
+  await P(`document.querySelector('.ph-card input').value = 'The best night'`); await D.press('#photo [data-p=pin]');
+  ok(await until(D, '__app.world.fame.list.length === 1', 6000, 'the pin').catch(() => false), 'pinned to the Wall of Fame', await P(`document.querySelector('#toast').innerText`));
+  await sleep(300); await key('Escape', 'Escape'); await sleep(300);
+  ok(await P(`!__app.photo.on && !__app.world.free && Math.abs(__app.world.camera.fov - 70) < 0.1 && !__app.world.mine().avatar.hold`), 'and back in your own head');
+
+  // ---- the wall ----
+  const r = await P(`new Promise((r) => __b[0].emit('photo', { op: 'star', id: 1 }, r))`); ok(r.ok, 'a friend gives it a star', r.error);
+  await go(0.2, 18.2, -Math.PI / 2, 0.02); ok(await until(D, `[...__app.world.fame.pics.values()].some((i) => i.width > 300)`, 9000, 'the picture on the wall').catch(() => false), 'the picture hangs in the hallway'); await sleep(500); await D.shot('fame-wall');
+  await go(0.4, 18.2, Math.PI / 2, 0.02); await sleep(700); await D.shot('fame-honour');
+  await go(1.9, 18.2, -Math.PI / 2); await sleep(700); ok(await P('__app.world.nearFame'), 'close enough to look');
+  if (D.phone) await D.press('#m-use'); else await key('KeyE', 'e');
+  await until(D, `Boolean(document.querySelector('.fame-pic img'))`, 4000, 'the gallery'); await sleep(300); await D.shot('fame-gallery'); await D.screen('the gallery', ['[data-f=star]', '#float-panel [data-close]']);
+  await D.press('#float-panel [data-close]');
+
+  // ---- a bounty ----
+  await go(0, 4.6, 0.1, 0); await sleep(600);
+  const before = await P('__cash()');
+  const put = await emit(D, 'bounty', { id: await P('__b[0].id_'), amount: 50 }); ok(put.ok, 'a bounty on a friend', put.error); await sleep(700);
+  ok(await P('__cash()') === before - 50 && await P('__app.world.mood.tags.size') === 1, 'paid, and it hangs over their head'); await D.shot('bounty');
+  await P('void __b[0].emit("leave", null)'); ok(await until(D, '__cash() === ' + before, 6000, 'the refund').catch(() => false), 'they go home: the Maka comes back');
+
+  // ---- asleep, tipsy ----
+  const id = await P('__b[1].id_');
+  await P(`void __b[1].emit('asleep', { on: true })`); await until(D, `__app.world.players.get('${id}').asleep`, 4000, 'somebody asleep'); await go(0.2, 4.3, 0, -0.06); await sleep(2600);
+  ok(await P(`__app.world.players.get('${id}').avatar.dozeW > 0.9`), 'asleep on their feet'); await D.shot('asleep');
+  await P(`void __b[1].emit('asleep', { on: false })`); ok(await until(D, `!__app.world.players.get('${id}').asleep`, 4000, 'awake').catch(() => false), 'and awake again');
+  await P('(() => { __app.world.lastInput = performance.now() - 200000; __app.world.mood.check(); })()');
+  ok(await until(D, `(__app.room.players.find((p) => p.id === __app.session.clientId) || {}).asleep`, 4000, 'dozing off').catch(() => false), 'three minutes without a touch: you doze off');
+  await P(`window.dispatchEvent(new MouseEvent('mousemove'))`); ok(await until(D, `!(__app.room.players.find((p) => p.id === __app.session.clientId) || {}).asleep`, 4000, 'waking up').catch(() => false), 'the first touch wakes you');
+  const drunk = '(() => { __app.world.mine().tipsyUntil = performance.now() + 300000; return __app.world.mood.sway(); })()';
+  // (Windows with animations switched off asks for less movement: then nothing sways.)
+  await P(`import('/js/a11y.js').then((m) => m.setAccess('calm', true))`); ok(await P(drunk) === 0, 'less movement: no swaying');
+  await P(`import('/js/a11y.js').then((m) => m.setAccess('calm', false))`); const sway = await P(drunk); ok(sway > 0.5, 'tipsy: the view sways', String(sway));
+  await must(D, 'sit', { table: 'poker', seat: 0 }); await sleep(900);
+  ok(await P(drunk) === 0, 'but never at a table'); await must(D, 'stand', null);
+
+  // ---- the sky ----
+  await go(11, 7, -Math.PI / 2, 0.03);
+  for (const [n, h, kind] of [['day', 12, 'clear'], ['sunset', 16.3, 'cloudy'], ['snow', 9, 'snow'], ['night', 23, 'clear'], ['rain', 15, 'rain']]) { await P(`__app.world.sky.pretend({ month: 1, day: 12, h: ${h} }, '${kind}')`); await sleep(900); await D.shot(`sky-${n}`); }
+  const light = await P(`(() => { const S = __app.world.sky; S.pretend({ month: 1, day: 12, h: 12 }, 'clear'); const d = S.light; S.pretend({ month: 1, day: 12, h: 23 }, 'clear'); const n = S.light; S.pretend(null); return [d, n]; })()`);
+  ok(light[0] > 0.9 && light[1] === 0, 'day is light and night is dark', light);
+}

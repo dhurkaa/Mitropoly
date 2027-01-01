@@ -1,0 +1,62 @@
+/* Photo mode, and the pictures on the Wall of Fame up close. */
+body.photo-on #hud, body.photo-on #raid { visibility: hidden; }
+body.photo-on #toast { visibility: visible; z-index: 70; }
+#photo { position: fixed; inset: 0; z-index: 60; color: #fff; }
+#photo .ph-view { position: absolute; inset: 0; cursor: grab; touch-action: none; }
+#photo .ph-view:active { cursor: grabbing; }
+#photo .ph-soft { position: absolute; inset: 0; pointer-events: none; backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px); -webkit-mask: radial-gradient(ellipse 50% 50%, transparent 42%, #000 110%); mask: radial-gradient(ellipse 50% 50%, transparent 42%, #000 110%); }
+#photo .ph-grain { position: absolute; inset: 0; pointer-events: none; opacity: .2; background: repeating-radial-gradient(circle at 17% 32%, #fff 0 .5px, transparent .5px 2px), repeating-radial-gradient(circle at 71% 64%, #000 0 .5px, transparent .5px 3px); }
+/* What fits on the Polaroid: the 4:3 middle. */
+#photo .ph-frame { position: absolute; inset: 0; margin: auto; aspect-ratio: 4 / 3; max-width: 100%; max-height: 100%; height: 100%; pointer-events: none; border-inline: 1px solid rgba(255, 255, 255, .3); }
+#photo .ph-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+#photo .ph-flash.go { animation: ph-flash .45s ease-out; }
+@keyframes ph-flash { from { opacity: .9; } to { opacity: 0; } }
+html.calm #photo .ph-flash.go { animation: none; }
+#photo .ph-top { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; pointer-events: none; text-shadow: 0 1px 4px #000; font-size: 15px; }
+#photo .ph-top button { pointer-events: auto; }
+#photo .ph-touch { display: none; }
+#photo .ph-bar { position: absolute; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 12px 16px; display: grid; gap: 10px; max-width: calc(100vw - 24px); }
+#photo .ph-row { display: flex; align-items: center; justify-content: center; gap: 12px; }
+#photo .ph-looks { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+#photo [aria-pressed='true'] { background: #f0c873; color: #221503; border-color: #f0c873; }
+#photo .ph-sl { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+#photo .ph-sl input { width: 110px; }
+#photo select { padding: 8px 10px; max-width: 150px; background: #1b2030; color: #fff; border: 1px solid rgba(255, 255, 255, .22); border-radius: 10px; }
+#photo:has(.ph-card) :is(.ph-bar, .ph-top) { visibility: hidden; }
+#photo .ph-shot { font-size: 26px; width: 60px; height: 52px; padding: 0; }
+#photo .ph-card { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 26px; background: rgba(6, 7, 12, .72); }
+#photo .ph-pol { background: #f7f4ea; color: #1e2026; padding: 14px 14px 10px; width: min(440px, 52vw, 88vh); transform: rotate(-1.5deg); box-shadow: 0 18px 50px rgba(0, 0, 0, .6); display: grid; gap: 6px; text-align: center; }
+#photo .ph-pic { width: 100%; display: block; }
+#photo .ph-pol input { background: none; border: 0; border-bottom: 1px dashed #b9b19c; color: #1e2026; font: italic 700 18px Georgia, serif; text-align: center; padding: 6px; }
+#photo .ph-pol input::placeholder { color: #756e5c; }
+#photo .ph-pol small { color: #6a6455; font-size: 13px; }
+#photo .ph-btns { display: grid; gap: 10px; }
+.fame-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; max-height: 56vh; overflow: auto; margin: 10px 0; }
+.fame-grid figure { margin: 0; background: #f7f4ea; color: #1e2026; padding: 8px; }
+.fame-pic { aspect-ratio: 4 / 3; background: #23262e; }
+.fame-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fame-grid figcaption { display: grid; gap: 4px; padding-top: 6px; }
+.fame-grid figcaption b { overflow-wrap: anywhere; }
+.fame-grid figcaption small { color: #6a6455; }
+.fame-grid figcaption span { display: flex; gap: 6px; }
+.fame-grid .btn { background: #e7e1d0; color: #1e2026; border-color: #cfc7b2; }
+.fame-grid .btn[aria-pressed='true'] { background: #f0c873; }
+@media (pointer: coarse) {
+  #photo .ph-keys { display: none; }
+  #photo .ph-touch { display: inline; }
+  #photo .ph-bar { padding: 8px 10px; gap: 6px; }
+  #photo .ph-looks { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; max-width: min(620px, 92vw); scrollbar-width: none; }
+  #photo .ph-looks .btn { flex: none; }
+  .fame-grid { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); margin: 4px 0; }
+  .fame-grid figure { padding: 6px; display: grid; grid-template-columns: 130px 1fr; gap: 10px; align-items: center; }
+  .fame-grid figcaption small { font-size: 14px; }
+  #float-panel:has(.fame-grid) > p { display: none; }
+  .fame-grid figcaption { gap: 1px; padding-top: 3px; }
+  #photo .btn.small, .fame-grid .btn { min-height: 44px; }
+  #photo .ph-pol { padding: 10px 10px 6px; gap: 2px; }
+  #photo .ph-pol input { min-height: 44px; }
+  #photo .ph-pol small { font-size: 14px; }
+  #photo select { min-height: 44px; font-size: 15px; }
+  #photo .ph-sl input { width: 90px; height: 44px; }
+  #photo .ph-pol { width: min(46vw, 78vh); }
+}
