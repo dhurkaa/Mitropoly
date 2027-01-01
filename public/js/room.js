@@ -6,6 +6,7 @@ import { wantedPoster, moviePoster, fightPoster } from './posters.js';
 import { mergeStatic } from './perf.js';
 import { enhance, surface, upgrade } from './materials.js';
 import { wallGeo, VIP_WINDOWS } from './venue.js';
+import { look } from './interior.js';
 import { VENUE, holesOf, pieces } from './venueLayout.js';
 
 /**
@@ -26,9 +27,13 @@ export const TABLES = {
  * from the room itself (atmosphere.js), which is dim, so the fill is set here by eye.
  */
 export const ROOM_THEMES = {
-  classic: { label: 'Classic den', bg: '#120c08', hemi: ['#ffeedd', '#3a2a20', 0.8], warm: ['#ffc27a', 1], spot: ['#ffe0ad', 1], fire: 1, felt: { monopoly: '#1b5e20', poker: '#1d7a3a' } },
+  classic: { label: 'Mitrovica Classic', bg: '#120c08', hemi: ['#ffeedd', '#3a2a20', 0.8], warm: ['#ffc27a', 1], spot: ['#ffe0ad', 1], fire: 1, felt: { monopoly: '#1b5e20', poker: '#1d7a3a' } },
   night: { label: 'Midnight', bg: '#070a14', moon: 1.6, hemi: ['#9db8ff', '#10162a', 0.65], warm: ['#7f9cff', 0.55], spot: ['#dfe8ff', 0.95], fire: 0.6, felt: { monopoly: '#1f3466', poker: '#22407a' } },
   casino: { label: 'High roller', bg: '#12060a', hemi: ['#ffd3a8', '#3a1018', 0.85], warm: ['#ff4f9a', 1.15], spot: ['#fff0c8', 1.1], fire: 0.9, felt: { monopoly: '#8a1626', poker: '#9a1a2c' } },
+  speakeasy: { label: 'Speakeasy 1920s', bg: '#0d0906', hemi: ['#ffe6bd', '#2a1c12', 0.72], warm: ['#ffbe66', 1.05], spot: ['#ffdf9e', 1], fire: 0.9, felt: { monopoly: '#12372f', poker: '#14453a' } },
+  neon: { label: 'Neon Lounge', bg: '#08070f', moon: 1.3, hemi: ['#c9b8ff', '#181626', 0.72], warm: ['#b05cff', 1.1], spot: ['#e9e2ff', 1], fire: 0.7, felt: { monopoly: '#2a2350', poker: '#1c3a5c' } },
+  chalet: { label: 'Winter Chalet', bg: '#100b08', moon: 1.5, hemi: ['#ffead0', '#3a2818', 0.85], warm: ['#ffb765', 1.1], spot: ['#ffe2b4', 1], fire: 1.5, felt: { monopoly: '#1f4d3a', poker: '#1f4d6a' } },
+  tavern: { label: 'Balkan Tavern', bg: '#120b07', hemi: ['#ffe4c0', '#3a2416', 0.85], warm: ['#ffb05a', 1.1], spot: ['#ffdca4', 1], fire: 1.2, felt: { monopoly: '#6a1a22', poker: '#1f5a3c' } },
 };
 
 const M = (color, rough = 0.7, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, ...extra });
@@ -90,7 +95,7 @@ function directionalLights(scene, low) {
   return { fill, moon, moonBase: moon.intensity };
 }
 
-export function buildRoom(scene, { low = false } = {}) {
+export function buildRoom(scene, { low = false, theme = 'classic' } = {}) {
   const { halfX: HX, halfZ: HZ, height: H } = ROOM;
   const colliders = [];
   const animated = [];
@@ -119,14 +124,18 @@ export function buildRoom(scene, { low = false } = {}) {
   const velvet = new THREE.MeshStandardMaterial({ map: TX.fabric('#1f3b5a'), roughness: 0.95 });
 
   // ---------- shell ----------
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(HX * 2, HZ * 2), new THREE.MeshStandardMaterial({ map: TX.plankFloor(), roughness: 0.55, color: '#bdb0a4' }));
-  floor.material.map.repeat.set(8, 6);
+  // What the hall is made of when its theme says nothing else (interior.js). Sizes are in metres.
+  const metres = (t, x, y = x) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1 / x, 1 / y); return t; };
+  const own = { wall: () => metres(TX.wallpaper(), 3, 1.68), floor: () => metres(TX.plankFloor(), 3.75, 3.67), ceiling: () => metres(TX.darkWood(), 3, 3.14), floorRough: 0.55 };
+  const L = look(theme, 'main');
+  const perMetre = (geo) => { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * HX * 2, uv.getY(i) * HZ * 2); return geo; };
+  const floor = new THREE.Mesh(perMetre(new THREE.PlaneGeometry(HX * 2, HZ * 2)), new THREE.MeshStandardMaterial({ map: (L.floor || own.floor)(), roughness: own.floorRough, color: '#bdb0a4' }));
   enhance(surface(floor.material), { noise: 0.3, scale: 30, reflect: true }); // varnished: postfx.js draws the reflection
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   root.add(floor);
 
-  const wallpaper = new THREE.MeshStandardMaterial({ map: TX.wallpaper(), roughness: 0.9 });
+  const wallpaper = new THREE.MeshStandardMaterial({ map: (L.wall || own.wall)(), roughness: 0.92 });
   const panelMat = new THREE.MeshStandardMaterial({ map: TX.darkWood([3, 1]), roughness: 0.55 });
   const walls = [
     { len: HX * 2, x: 0, z: -HZ, ry: 0 }, { len: HX * 2, x: 0, z: HZ, ry: Math.PI },
@@ -141,7 +150,7 @@ export function buildRoom(scene, { low = false } = {}) {
     root.add(g);
     // Doorways, measured from the left end of the wall as you face it.
     const holes = holesOf('main', sides[side]).map(([a, b]) => (side === 1 || side === 2 ? [w.len / 2 - b, w.len / 2 - a] : [a + w.len / 2, b + w.len / 2]));
-    const upper = new THREE.Mesh(wallGeo(w.len, WAIN, H, holes), wallpaper);
+    const upper = new THREE.Mesh(wallGeo(w.len, WAIN, H, holes, { uv: [1, 1] }), wallpaper);
     upper.receiveShadow = true;
     g.add(upper);
     const lower = new THREE.Mesh(wallGeo(w.len, 0, WAIN, holes), panelMat);
@@ -169,9 +178,9 @@ export function buildRoom(scene, { low = false } = {}) {
       });
     });
   });
-  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(HX * 2, HZ * 2), (() => {
+  const ceiling = new THREE.Mesh(perMetre(new THREE.PlaneGeometry(HX * 2, HZ * 2)), (() => {
     // A little glow of its own stands in for the light bouncing up off the floor and tables.
-    const map = TX.darkWood([10, 7]);
+    const map = (L.ceiling || own.ceiling)();
     return new THREE.MeshStandardMaterial({ map, color: '#c9a585', roughness: 0.85, emissive: '#ffcf9e', emissiveMap: map, emissiveIntensity: 0.5 });
   })());
   ceiling.rotation.x = Math.PI / 2;
@@ -376,9 +385,18 @@ export function buildRoom(scene, { low = false } = {}) {
   // ---------- fireplace lounge (south wall) ----------
   const fpZ = HZ - 0.45;
   const brickMat = new THREE.MeshStandardMaterial({ map: TX.brick(), roughness: 0.9 });
-  box(3.2, 2.4, 0.9, brickMat, 0, 1.2, fpZ, { cast: true });
+  // A chimney with a real opening for the fire. The bricks are laid by position, so they line up
+  // from one piece to the next.
+  const bricks = (w, h, x, y) => {
+    const m = box(w, h, 0.9, brickMat, x, y, fpZ, { cast: true });
+    m.geometry = m.geometry.clone();
+    const p = m.geometry.attributes.position, n = m.geometry.attributes.normal, uv = m.geometry.attributes.uv;
+    for (let i = 0; i < p.count; i++) uv.setXY(i, (Math.abs(n.getX(i)) > 0.5 ? p.getZ(i) : p.getX(i) + x) / 3.2, (Math.abs(n.getY(i)) > 0.5 ? p.getZ(i) : p.getY(i) + y) / 2.4);
+  };
+  bricks(0.8, 2.4, -1.2, 1.2); bricks(0.8, 2.4, 1.2, 1.2); bricks(1.6, 1.3, 0, 1.75);
   box(3.6, 0.12, 1.1, woodDark, 0, 2.45, fpZ - 0.1, { cast: true }); // mantel
-  box(1.6, 1.0, 0.3, M('#0a0705', 1), 0, 0.6, fpZ - 0.33); // firebox
+  const soot = M('#1a100a', 1);
+  box(1.6, 1.1, 0.06, soot, 0, 0.55, fpZ + 0.2); box(0.02, 1.1, 0.64, soot, -0.79, 0.55, fpZ - 0.12); box(0.02, 1.1, 0.64, soot, 0.79, 0.55, fpZ - 0.12); // firebox
   box(3.4, 0.08, 1.4, M('#3a3a3a', 0.6), 0, 0.04, fpZ - 0.4); // hearth
   collide(-1.8, 1.8, fpZ - 1.1, HZ);
   // logs
@@ -390,26 +408,33 @@ export function buildRoom(scene, { low = false } = {}) {
   });
   // flames
   const flames = [];
-  const flameMat = (c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  // Nine flames drawn as one thing.
+  const tongue = new THREE.LatheGeometry([[0.25, -0.5], [0.8, -0.38], [1, -0.2], [0.85, 0], [0.5, 0.2], [0.2, 0.38], [0, 0.5]].map(([x, y]) => new THREE.Vector2(x, y)), 12);
+  const fire = new THREE.InstancedMesh(tongue, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), 9);
+  fire.position.set(0, 0.42, fpZ - 0.38); fire.userData.dynamic = true; fire.frustumCulled = false;
   for (let i = 0; i < 9; i++) {
-    const f = new THREE.Mesh(new THREE.ConeGeometry(0.09 + TX.rand() * 0.06, 0.4 + TX.rand() * 0.3, 10, 1, true), flameMat(i % 3 ? new THREE.Color(3, 1.2, 0.2) : new THREE.Color(3, 2.2, 0.6)));
-    f.position.set(-0.45 + i * 0.11, 0.42, fpZ - 0.38 + (TX.rand() - 0.5) * 0.15);
-    root.add(f);
-    f.userData.dynamic = true;
-    flames.push({ f, phase: TX.rand() * 10, base: f.position.y });
+    const r = 0.09 + TX.rand() * 0.06, h = 0.4 + TX.rand() * 0.3;
+    fire.setColorAt(i, i % 3 ? new THREE.Color(1.5, 0.42, 0.05) : new THREE.Color(1.7, 0.85, 0.16));
+    flames.push({ r, h, x: -0.45 + i * 0.11, z: (TX.rand() - 0.5) * 0.15, phase: TX.rand() * 10 });
   }
+  root.add(fire);
+  const flameAt = new THREE.Object3D();
   let fireScale = 1;
   const fireLight = new THREE.PointLight('#ff8a2a', 9, 9, 1.6);
   fireLight.position.set(0, 0.8, fpZ - 1.0);
   glows.push({ light: fireLight, k: 0.0042 });
   root.add(fireLight);
   animated.push((dt, t) => {
-    flames.forEach(({ f, phase, base }) => {
+    flames.forEach(({ r, h, x, z, phase }, i) => {
       const s = 0.75 + Math.sin(t * 9 + phase) * 0.15 + Math.sin(t * 23 + phase * 2) * 0.1;
-      f.scale.set(1 - (s - 1) * 0.5, s, 1 - (s - 1) * 0.5);
-      f.position.y = base + (s - 1) * 0.15;
-      f.rotation.y = t * 2 + phase;
+      const wide = r * (1 - (s - 1) * 0.5);
+      flameAt.scale.set(wide, s * h, wide);
+      flameAt.position.set(x, (s - 1) * 0.15, z);
+      flameAt.rotation.y = t * 2 + phase;
+      flameAt.updateMatrix();
+      fire.setMatrixAt(i, flameAt.matrix);
     });
+    fire.instanceMatrix.needsUpdate = true;
     fireLight.intensity = (8 + Math.sin(t * 13) * 1.2 + Math.sin(t * 31) * 0.8) * fireScale;
   });
   // Couch + armchairs facing the fire
@@ -826,6 +851,7 @@ export function buildRoom(scene, { low = false } = {}) {
   return {
     root,
     floor,
+    shell: { wall: wallpaper, floor: floor.material, ceiling: ceiling.material, own }, // for the interior themes
     colliders,
     /** Lights that show in the air and in the shadows' quality (postfx.js, world.js). */
     atmosphere: { lamps, moon: sun.moon, fill: sun.fill, glows },

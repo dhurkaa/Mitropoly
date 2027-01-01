@@ -19,6 +19,7 @@ import { renderCustomizer, loadProfile, saveProfile } from './customizer.js';
 import * as sfx from './sfx.js';
 import * as audio from './audio.js';
 import { ROOM_THEMES } from './room.js';
+import { suggested } from './interior.js';
 import { DRINKS } from './drinks.js';
 import { scoreTableHtml } from './chalkboard.js';
 import { LinePlayer, mountRecorder, getLines, hasAnyLine, announce, announcerEnabled, setAnnouncer } from './voiceLines.js';
@@ -49,6 +50,8 @@ const LOW = new URLSearchParams(location.search).has('lowgfx');
 const EMOTE_KEYS = ['wave', 'dance', 'laugh', 'facepalm', 'cheer', 'clap'];
 const VOLUME_KEY = 'mitropoly.volume';
 const VOICE_ASKED_KEY = 'mitropoly.voiceLinesAsked';
+/** The interior themes, for the host: the one that fits the time of year says so. */
+const themeOptions = (now) => Object.entries(ROOM_THEMES).map(([k, T]) => `<option value="${k}" ${k === (now || 'classic') ? 'selected' : ''}>${T.label}${k === suggested() ? ' ❄️ (suggested)' : ''}</option>`).join('');
 const VOLUMES = [['master', 'Master', 0.9], ['sfx', 'Sound effects', 0.85], ['vo', 'Character voices & announcer', 0.9], ['voice', 'Voice chat', 1], ['music', 'Menu music', 0.5]];
 
 function loadVolumes() {
@@ -236,7 +239,7 @@ function openHostSetup() {
     <p class="muted">Your friends join with a 5-letter code, and everyone can sit wherever they like. You can change most of this later in 🏠 House rules.</p>
     <div class="host-grid">
       <label class="field wide"><span>Lobby name</span><input id="h-name" maxlength="28" value="${esc(saved.lobbyName || `${app.profile.name.trim()}'s Game Night`)}"></label>
-      <label class="field wide"><span>Room mood</span><select id="h-theme">${opt(Object.keys(ROOM_THEMES), saved.theme || 'classic', (v) => ROOM_THEMES[v].label)}</select></label>
+      <label class="field wide"><span>Interior</span><select id="h-theme">${themeOptions(saved.theme)}</select></label>
       <div class="host-card m">
         <div class="hc-title">🎲 Monopoly</div>
         <label class="field"><span>Starting money</span><select id="h-cash">${opt([1000, 1500, 2000, 3000, 5000], saved.startingCash || 1500, (v) => `${v} Maka${v === 1500 ? ' (classic)' : ''}`)}</select></label>
@@ -342,7 +345,6 @@ function enterRoom(res) {
 
 /** Everything in the room is made here, in one go: the loading screen is already up. */
 function buildRoom3D(res, loading) {
-
   $('#menu').classList.add('hidden');
   $('#hud').classList.remove('hidden');
   document.documentElement.classList.add('in-room');
@@ -351,6 +353,7 @@ function buildRoom3D(res, loading) {
 
   app.world = new World($('#scene'), {
     board: res.board,
+    theme: (app.pending.room && app.pending.room.settings.theme) || 'classic',
     low: LOW,
     mobile: isMobile() && touchDevice() || new URLSearchParams(location.search).has('phonegfx') ? { tablet: isTablet() } : null,
     onHover: (i, x, y) => app.hud && app.hud.hoverBoard(i, x, y),
@@ -1144,12 +1147,13 @@ function openHouseRules() {
     <label class="field"><span>Pack of cigarettes (Maka)</span><input id="hr-cig" type="number" min="0" max="10000" value="${S.cigPrice ?? 50}"></label>
     <label class="field"><span>Darts entry fee (Maka, 0 = off)</span><input id="hr-darts" type="number" min="0" max="10000" value="${S.dartsFee || 0}"></label>
     <label class="field"><span>Who can change the Monopoly board</span><select id="hr-board">${['host', 'seated'].map((v) => `<option value="${v}" ${S.boardPicker === v ? 'selected' : ''}>${v === 'host' ? 'The host only' : 'Anyone seated at the table'}</option>`).join('')}</select></label>
+    <label class="field"><span>Interior</span><select id="hr-theme">${themeOptions(S.theme)}</select></label>
     ${box('entrances', '🎤 Announce everyone who walks in')}${box('happyHour', '🔔 Happy hour about once an hour (double XP)')}${box('outages', '🕯️ A power cut now and then (one minute by candlelight)')}
     <div class="host-grid">${clubFieldsHtml(S)}</div>
     <div class="modal-btns"><button class="btn" id="hr-places">🕵️ Your own Spy places…</button><button class="btn primary" id="hr-save">Save</button></div>`);
   $('#hr-places', f.el).onclick = showPlaces;
   $('#hr-save', f.el).onclick = () => {
-    emit('houseRules', { rebuyWaits: $('#hr-waits', f.el).value, cigPrice: Number($('#hr-cig', f.el).value), dartsFee: Number($('#hr-darts', f.el).value), boardPicker: $('#hr-board', f.el).value, ...Object.fromEntries([...f.el.querySelectorAll('[data-life]')].map((c) => [c.dataset.life, c.checked])), ...readClubFields(f.el) }, (res) => {
+    emit('houseRules', { rebuyWaits: $('#hr-waits', f.el).value, cigPrice: Number($('#hr-cig', f.el).value), dartsFee: Number($('#hr-darts', f.el).value), boardPicker: $('#hr-board', f.el).value, theme: $('#hr-theme', f.el).value, ...Object.fromEntries([...f.el.querySelectorAll('[data-life]')].map((c) => [c.dataset.life, c.checked])), ...readClubFields(f.el) }, (res) => {
       if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); else { toast('🏠 House rules saved.', 'good'); closeFloat(); }
     });
   };

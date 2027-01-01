@@ -5,6 +5,8 @@ import * as TX from './textures.js';
 import { wantedPoster, moviePoster, fightPoster } from './posters.js';
 import { mergeStatic } from './perf.js';
 import { enhance, surface, upgrade } from './materials.js';
+import { checker, planks, slabs, damask, plaster, carpet, whiteTiles, speckle } from './paint.js';
+import { look } from './interior.js';
 import { VENUE, ZONES, DOORS, DOOR_H, CLUB_TABLES, pieces, holesOf, wallColliders, visibleFrom, inSight, zoneAt } from './venueLayout.js';
 
 /**
@@ -39,53 +41,6 @@ export function wallGeo(len, y0, y1, holes, { uv = null } = {}) {
   holes.forEach(([a, b]) => part(a, b, Math.max(y0, DOOR_H), y1));
   return mergeGeometries(geos);
 }
-
-// ---------------- paint ----------------
-const tile = (w, h, draw, sx, sy = sx) => TX.canvasTex(w, h, draw, { repeat: [1 / sx, 1 / sy] });
-const speckle = (g, W, HH, n, a) => { for (let i = 0; i < n; i++) { g.fillStyle = `rgba(${TX.rand() > 0.5 ? '255,255,255' : '0,0,0'},${TX.rand() * a})`; g.fillRect(TX.rand() * W, TX.rand() * HH, 2, 2); } };
-const checker = (a, b, size) => tile(512, 512, (g, W) => {
-  const s = W / 2;
-  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
-    g.fillStyle = (i + j) % 2 ? a : b; g.fillRect(i * s, j * s, s, s);
-    g.save(); g.beginPath(); g.rect(i * s, j * s, s, s); g.clip();
-    for (let k = 0; k < 7; k++) { g.strokeStyle = (i + j) % 2 ? 'rgba(0,0,0,.1)' : 'rgba(255,255,255,.1)'; g.lineWidth = 1 + TX.rand() * 2; g.beginPath(); let x = i * s + TX.rand() * s, y = j * s; g.moveTo(x, y); while (y < (j + 1) * s) { x += TX.rand() * 50 - 25; y += 24; g.lineTo(x, y); } g.stroke(); }
-    g.restore();
-    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 3; g.strokeRect(i * s, j * s, s, s);
-  }
-}, size);
-const planks = (rgb, size, wear = 0) => tile(512, 512, (g, W, HH) => {
-  for (let i = 0; i < 6; i++) {
-    const s = 0.72 + TX.rand() * 0.45;
-    g.fillStyle = `rgb(${rgb.map((c) => Math.round(c * s)).join(',')})`; g.fillRect(0, (i * HH) / 6, W, HH / 6);
-    for (let k = 0; k < 60; k++) { g.fillStyle = `rgba(0,0,0,${TX.rand() * 0.16})`; g.fillRect(TX.rand() * W, ((i + TX.rand()) * HH) / 6, 30 + TX.rand() * 120, 1 + TX.rand()); }
-    g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(0, (i * HH) / 6, W, 3); g.fillRect((i * 197) % W, (i * HH) / 6, 3, HH / 6);
-    for (const nx of [6, -8]) { g.fillStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.arc(((i * 197) % W) + nx, ((i + 0.5) * HH) / 6, 2.5, 0, 7); g.fill(); }
-  }
-  if (wear) for (let k = 0; k < 900 * wear; k++) { g.fillStyle = `rgba(214,178,118,${TX.rand() * 0.3})`; g.fillRect(TX.rand() * W, TX.rand() * HH, 3 + TX.rand() * 5, 1.5); } // sawdust
-}, size);
-const slabs = (base, size) => tile(512, 512, (g, W, HH) => {
-  g.fillStyle = '#17130f'; g.fillRect(0, 0, W, HH);
-  for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) {
-    const s = 0.75 + TX.rand() * 0.4; g.fillStyle = `rgb(${base.map((v) => Math.round(v * s)).join(',')})`;
-    const x = ((c + (r % 2) * 0.5) * W) / 3; [x, x - W].forEach((px) => { g.beginPath(); g.roundRect(px + 4, (r * HH) / 4 + 4, W / 3 - 8, HH / 4 - 8, 10); g.fill(); });
-  }
-  speckle(g, W, HH, 5000, 0.12);
-}, size);
-const damask = (bg, ink) => tile(256, 256, (g, W, HH) => {
-  g.fillStyle = bg; g.fillRect(0, 0, W, HH); speckle(g, W, HH, 1800, 0.05);
-  g.strokeStyle = ink; g.lineWidth = 3;
-  [[64, 64], [192, 192]].forEach(([x, y]) => { for (let k = 0; k < 4; k++) { g.save(); g.translate(x, y); g.rotate((k * Math.PI) / 2); g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(20, -14, 26, -40, 0, -56); g.bezierCurveTo(-26, -40, -20, -14, 0, 0); g.stroke(); g.restore(); } });
-}, 0.9);
-const plaster = (bg, stain = 0) => tile(512, 512, (g, W, HH) => {
-  g.fillStyle = bg; g.fillRect(0, 0, W, HH); speckle(g, W, HH, 9000, 0.05);
-  for (let i = 0; i < 14; i++) { const x = TX.rand() * W, y = TX.rand() * HH, r = 40 + TX.rand() * 90; const f = g.createRadialGradient(x, y, 0, x, y, r); f.addColorStop(0, `rgba(40,22,10,${0.05 + stain * TX.rand() * 0.2})`); f.addColorStop(1, 'rgba(40,22,10,0)'); g.fillStyle = f; g.fillRect(0, 0, W, HH); }
-}, 3);
-const carpet = (a, b) => tile(256, 256, (g, W, HH) => {
-  g.fillStyle = a; g.fillRect(0, 0, W, HH);
-  g.strokeStyle = b; g.lineWidth = 5; [[0, 0], [W, 0], [0, HH], [W, HH], [W / 2, HH / 2]].forEach(([x, y]) => { [60, 34, 10].forEach((r) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); }); });
-  speckle(g, W, HH, 4000, 0.09);
-}, 1.6);
-const whiteTiles = () => tile(256, 256, (g, W) => { g.fillStyle = '#8b9296'; g.fillRect(0, 0, W, W); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { const s = 205 + TX.rand() * 28; g.fillStyle = `rgb(${s},${s + 4},${s + 3})`; g.fillRect(i * 64 + 2, j * 64 + 2, 60, 60); } }, 0.8);
 
 /** A wooden board with gold letters. */
 function signTexture(text, sub = '', { bg = '#23140a', ink = '#e8c069' } = {}) {
@@ -136,7 +91,9 @@ const STYLE = {
 export const VIP_WINDOWS = [14.4, 18.1, 21.8];
 
 export class Venue {
-  constructor(scene, { lamps = 4 } = {}) {
+  constructor(scene, { lamps = 4, theme = 'classic' } = {}) {
+    this.theme = theme;
+    this.shells = {}; // the big surfaces of each area, for the interior themes (interior.js)
     this.scene = scene;
     this.groups = {};
     this.colliders = [];
@@ -186,6 +143,8 @@ export class Venue {
   /** Floor, walls with doorways, panelling, ceiling. */
   shell(zone, g, S) {
     const Z = ZONES[zone];
+    const own = { ...S };
+    S = { ...S, ...look(this.theme, zone) };
     const w = Z.x1 - Z.x0, d = Z.z1 - Z.z0, cx = (Z.x0 + Z.x1) / 2, cz = (Z.z0 + Z.z1) / 2;
     const metres = (geo, a, b) => { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * a, uv.getY(i) * b); return geo; };
     const floorMat = new THREE.MeshStandardMaterial({ map: S.floor(), roughness: S.floorRough });
@@ -194,10 +153,13 @@ export class Venue {
     floor.userData.dynamic = true; // stays its own mesh: the mirror pass leaves it out
     (this.floors = this.floors || []).push(floor);
     const top = S.low ? 3.5 : H;
-    this.add(g, metres(new THREE.PlaneGeometry(w, d), w / 2, d / 2), M(S.ceiling, 0.9, { emissive: S.ceiling, emissiveIntensity: 0.35 }), cx, top, cz, { rx: Math.PI / 2 });
+    const ceiling = M(S.ceiling, 0.9, { emissive: S.ceiling, emissiveIntensity: 0.35 });
+    this.add(g, metres(new THREE.PlaneGeometry(w, d), w / 2, d / 2), ceiling, cx, top, cz, { rx: Math.PI / 2 });
     const upper = new THREE.MeshStandardMaterial({ map: S.wall(), roughness: 0.92 });
     const lower = zone === 'rest' ? upper : M(S.lower, 0.55);
     const trim = S.metalTrim ? M(S.trim, 0.3, { metalness: 0.85 }) : M(S.trim, 0.45);
+    lower.userData.keep = trim.userData.keep = true; // a theme recolours them: not to be baked into another mesh
+    this.shells[zone] = { wall: upper, floor: floorMat, lower, trim, ceiling, own };
     [['z0', w, 0, cx, Z.z0], ['z1', w, Math.PI, cx, Z.z1], ['x0', d, Math.PI / 2, Z.x0, cz], ['x1', d, -Math.PI / 2, Z.x1, cz]].forEach(([side, len, ry, x, z]) => {
       const s = new THREE.Group();
       s.position.set(x, 0, z);
@@ -598,7 +560,7 @@ export class Venue {
     const moving = zone !== this.lampZone;
     if (moving && (this.fade = Math.max(0, (this.fade ?? 0) - dt * 9)) === 0) {
       this.lampZone = zone;
-      this.lamps.forEach(({ l }, i) => { const [x, y, z, c, , reach] = S.lamps[i]; l.position.set(x, y, z); l.color.set(c); l.distance = reach; });
+      this.lamps.forEach(({ l }, i) => { const [x, y, z, c, , reach] = S.lamps[i]; const { tone } = look(this.theme, zone); l.position.set(x, y, z); l.color.set(c); if (tone) l.color.lerp(new THREE.Color(tone[0]), tone[1]); l.distance = reach; });
     }
     if (!moving) this.fade = Math.min(1, (this.fade ?? 0) + dt * 5);
     const now = STYLE[this.lampZone || zone];

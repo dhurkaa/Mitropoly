@@ -2,7 +2,7 @@
  * The newer tables and the map in a real (headless) browser on a desktop: poker and Blackjack with their dealers,
  * Liar's Table, Spy, Werewolf. Each group has its own server and browser, so they run side by side:
  *
- *   node test/browser-club.mjs poker | blackjack | liars | spy | werewolf | pool | map | life | menu
+ *   node test/browser-club.mjs poker | blackjack | liars | spy | werewolf | pool | map | life | menu | themes
  *
  * Without a group, all of them run. SHOTS=<folder> saves screenshots, LEVEL=low|medium|high|ultra.
  */
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { startKit, sleep } from './browserKit.mjs';
 import * as play from './clubPlay.mjs';
 
-const GROUPS = ['werewolf', 'poker', 'liars', 'blackjack', 'pool', 'spy', 'map', 'life', 'menu'];
+const GROUPS = ['werewolf', 'poker', 'liars', 'blackjack', 'pool', 'spy', 'map', 'life', 'menu', 'themes'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -102,6 +102,22 @@ try {
       await A('__app.imm.onMenuAction("profile")'); await kit.until(A, `document.querySelector('.pf-tabs')`, 5000, 'the profile');
       await A(`document.querySelector('[data-pf="${t}"]').click()`); await sleep(200); await D.shot(`profile-${t}`);
     }
+  } else if (group === 'themes') {
+    // Every interior theme: paint and decor change, nothing you can sit on, bump into or look at does.
+    const where = () => A(`(() => { const w = __app.world; return JSON.stringify([w.colliders, Object.entries(w.tables).map(([k, t]) => [k, t.seats.map((s) => [s.x, s.z, s.ry])]), w.room.bar.zone, w.room.cigMachine.zone, w.club.spots || null]); })()`);
+    const first = await where(); const looks = new Map(); let tex = 0;
+    for (const t of ['classic', 'speakeasy', 'neon', 'chalet', 'tavern', 'night', 'casino', 'classic']) {
+      const r = await A(`new Promise((r) => __app.socket.emit('houseRules', { theme: '${t}' }, r))`);
+      if (!r.ok) throw new Error(r.error);
+      await kit.until(A, `__app.world.interior.theme === '${t}'`, 8000, `the theme ${t}`); await sleep(500);
+      looks.set(t, await A(`(() => { const c = document.createElement('canvas'); c.width = c.height = 8; const g = c.getContext('2d'); g.drawImage(__app.world.room.shell.wall.map.image, 0, 0, 8, 8); return [...g.getImageData(0, 0, 8, 8).data].join(); })()`));
+      const bad = await A(`(async () => { const T = await import('three'); const w = __app.world; const I = w.interior; const decor = [...I.always, ...(I.decor || [])]; decor.forEach((g) => g.updateMatrixWorld(true)); const out = [];
+        Object.entries(w.tables).forEach(([k, t]) => t.seats.forEach((s, i) => { const c = t.collider(); const eye = new T.Vector3(s.x, 1.35, s.z); const to = new T.Vector3((c.minX + c.maxX) / 2, 0.85, (c.minZ + c.maxZ) / 2); const ray = new T.Raycaster(eye, to.clone().sub(eye).normalize(), 0.05, eye.distanceTo(to)); ray.camera = w.camera; if (ray.intersectObjects(decor, true).length) out.push(k + ' seat ' + i); })); return out.join(); })()`);
+      kit.ok(!bad && (await where()) === first, `${t}: seats, walls and tables stay put, and no decor stands between a seat and its table`, bad);
+      if (t === 'classic') { const n = await A('__app.world.renderer.info.memory.textures'); if (tex) kit.ok(n <= tex + 3, `back where it began: textures ${tex} → ${n}`); tex = n; }
+    }
+    const n = new Set([...looks].map(([t, v]) => (['night', 'casino'].includes(t) ? 'old' : v))).size;
+    kit.ok(n === 6, `the walls look different in every theme (${n}; the two older moods share theirs)`);
   } else if (group === 'map') {
     await play.map(D, () => key('keydown', 'KeyM', 'm'));
     await key('keydown', 'KeyM', 'm'); await kit.until(A, `Boolean(document.querySelector('#mini-on'))`, 4000);

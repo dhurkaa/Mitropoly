@@ -8,6 +8,7 @@ import { Venue } from './venue.js';
 import { VENUE, ZONES, zoneAt, outside, hearing } from './venueLayout.js';
 import * as audio from './audio.js';
 import { Atmosphere } from './atmosphere.js';
+import { Interior } from './interior.js';
 import { MonopolyTable, TABLE_TOP as MONO_TOP } from './monopolyTable.js';
 import { PokerTable } from './pokerTable.js';
 import { createDrink, DRINKS, DRINK_SIPS } from './drinks.js';
@@ -89,7 +90,7 @@ const FADE_TO = 0.25; // what something in the way of the table fades to
 const OKEY_GESTURES = { reach: 1, flick: 1, slam: 1, sipSeated: 1, puffSeated: 0, light: 0, give: 1, take: 1, lightOther: 0, stub: 0, grind: 0 };
 
 export class World {
-  constructor(canvas, { board, low = false, mobile = null, onHover, onLocalMove, onPrompt }) {
+  constructor(canvas, { board, theme = 'classic', low = false, mobile = null, onHover, onLocalMove, onPrompt }) {
     this.canvas = canvas;
     this.board = board;
     this.low = low;
@@ -161,8 +162,9 @@ export class World {
     this.tagMoney = { monopoly: new Map(), poker: new Map() };
     this.okeyDrag = null;
 
-    this.room = buildRoom(this.scene, { low });
-    this.venue = new Venue(this.scene, { lamps: this.lite ? 2 : 4 });
+    this.room = buildRoom(this.scene, { low, theme });
+    this.venue = new Venue(this.scene, { lamps: this.lite ? 2 : 4, theme });
+    this.interior = new Interior(this.scene, this.room, this.venue, { lite: this.lite, theme, fine: !low });
     this.monopoly = new MonopolyTable(this.scene, board, TABLES.monopoly, this.renderer);
     this.poker = new PokerTable(this.scene, TABLES.poker);
     this.okey = new OkeyTable(this.scene, TABLES.okey);
@@ -1823,11 +1825,12 @@ export class World {
       }
   }
 
-  /** Table-room mood picked by the host: 'classic' | 'night' | 'casino'. */
+  /** The interior theme picked by the host (ROOM_THEMES in room.js, interior.js). */
   setTheme(name) {
     if (!name || name === this.theme) return;
     this.theme = name;
     const T = this.room.setTheme(name);
+    this.interior.set(name);
     this.monopoly.setFelt(T.felt.monopoly);
     this.poker.setFelt(T.felt.poker);
     this.atmo.setTint(T.spot[0]);

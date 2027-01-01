@@ -31,7 +31,7 @@ const MONOPOLY_AROUND = [0, 1, 6, 7, 4, 5, 2, 3]; // turn order goes around the 
 const EMOTES = ['wave', 'dance', 'laugh', 'facepalm', 'cheer', 'clap'];
 const BLINDS = [[5, 10], [10, 20], [25, 50], [50, 100]];
 const GO_OPTIONS = [0, 100, 200, 300, 400]; // 0: the board's own GO salary
-const THEMES = ['classic', 'night', 'casino'];
+const THEMES = ['classic', 'speakeasy', 'neon', 'chalet', 'tavern', 'night', 'casino']; // the looks are in public/js/interior.js
 const DRINKS = ['beer', 'wine', 'cocktail', 'rakia', 'coffee', 'soda'];
 const DRINK_SIPS = 8;
 const SIP_GAP_MS = 1100;
@@ -1080,7 +1080,7 @@ class Room {
     this.settings.rebuyWaits = next.rebuyWaits;
     this.settings.cigPrice = next.cigPrice;
     this.settings.dartsFee = next.dartsFee;
-    ['entrances', 'happyHour', 'outages'].forEach((k) => { this.settings[k] = next[k]; });
+    ['entrances', 'happyHour', 'outages', 'theme'].forEach((k) => { this.settings[k] = next[k]; });
     Object.keys(clubSettings()).forEach((k) => { this.settings[k] = next[k]; });
     this.applyClubSettings();
     CLUB.forEach((n) => this.broadcastClub(n));

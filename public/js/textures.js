@@ -23,11 +23,11 @@ export function capCanvas(c, max = maxSize) {
   return s;
 }
 
-export function canvasTex(w, h, draw, { repeat, srgb = true, aniso = 8 } = {}) {
+export function canvasTex(w, h, draw, { repeat, srgb = true, aniso = 8, max = 0 } = {}) { // max: enough for a phone
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   draw(c.getContext('2d'), w, h, c);
-  const t = new THREE.CanvasTexture(capCanvas(c));
+  const t = new THREE.CanvasTexture(capCanvas(c, max ? phoneCap(max) : maxSize));
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
   t.anisotropy = maxSize < 2048 ? Math.min(2, aniso) : aniso;
@@ -118,7 +118,7 @@ export const wallpaper = () => material('wallpaper', '', 256, 256, (g, W, H) => 
 
 export const brick = () => material('brick', '', 512, 512, (g, W, H) => {
   g.fillStyle = '#4a2a20'; g.fillRect(0, 0, W, H);
-  const bh = 32, bw = 96;
+  const bh = 32, bw = W / 5;
   for (let r = 0; r < H / bh; r++) {
     for (let c = -1; c < W / bw + 1; c++) {
       const x = c * bw + (r % 2 ? bw / 2 : 0);
@@ -288,7 +288,7 @@ export const POSTERS = [
 ];
 
 const posterMaps = new Map(); // the same poster hangs in more than one area
-export const posterTex = (p) => { if (!posterMaps.has(p)) posterMaps.set(p, canvasTex(720, 960, p.draw)); return posterMaps.get(p); };
+export const posterTex = (p) => { if (!posterMaps.has(p)) posterMaps.set(p, canvasTex(720, 960, p.draw, { max: 640 })); return posterMaps.get(p); };
 
 export function cardTexture(code) {
   return canvasTex(256, 356, (g, W, H) => {
