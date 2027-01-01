@@ -13,6 +13,7 @@ import { PokerTable } from './pokerTable.js';
 import { createDrink, DRINKS, DRINK_SIPS } from './drinks.js';
 import { Chalkboard } from './chalkboard.js';
 import { ClubWorld } from './clubWorld.js';
+import { ClubLife } from './clubLife.js';
 import { TABLES as LIST } from './tableList.js';
 import { OkeyTable } from './okeyTable.js';
 import { DartsArea, DARTS, STANCE, WAIT_SPOT, nearOche, worldToBoard, boardToWorld, createDart } from './dartsArea.js';
@@ -169,8 +170,11 @@ export class World {
     this.smoke = new Smoke(this.scene);
     this.club = new ClubWorld(this); // Blackjack, Spy, Werewolf, Liar's Table
     this.setupPoker();
-    this.colliders = [...this.room.colliders, ...this.venue.colliders, this.monopoly.collider(), this.poker.collider(), this.okey.collider(), ...this.club.colliders(), ...this.darts.colliders];
+    this.life = new ClubLife(this); // the wheel, the bouncer, the cat, victory moves
+    this.colliders = [...this.room.colliders, ...this.venue.colliders, this.monopoly.collider(), this.poker.collider(), this.okey.collider(), ...this.club.colliders(), ...this.darts.colliders, this.ropeBox, this.life.postBox];
     this.tables = { monopoly: this.monopoly, poker: this.poker, okey: this.okey, ...this.club.tables };
+    // What people wear at their seat: card backs, cues (the locker).
+    Object.entries(this.tables).forEach(([name, tb]) => { tb.look = (k) => { for (const e of this.players.values()) if (e.table === name && e.seat === k) return e.avatar.look || {}; return {}; }; });
     this.room.rugs.push({ x: TABLES.okey.x, z: TABLES.okey.z, hw: 2.1, hd: 2.1 });
     this.darts.onClatter = (at) => sfx.play('clatter', { at, ref: 1.2 });
     // New marks are chalked on the cabinet doors with a scratch; the coin flip clinks.
@@ -202,6 +206,7 @@ export class World {
     this.trayCounts = SPOTS.ASHTRAYS.map(() => 0);
     this.butts = [];    // butts lying around (floor, dartboard)
     this.flights = [];  // flicked butts in the air
+    this.onBouncer = () => {};  // (text) => void
     this.onFlickNote = null; // (text) => void: "BULLSEYE?!"
     this.fpHand = this.buildFpHand();
     // At the Okey table your own arms are hidden; these two hands rest just below the screen and
@@ -278,6 +283,7 @@ export class World {
     [[this.monopoly, 3.9], [this.poker, 3], [this.okey, 2.3]].forEach(([tb, r]) => { tb.root.userData.reach = r; });
     this.bartender.group.userData.reach = 0.8;
     this.club.addTo(this.byArea);
+    this.life.addTo(this.byArea);
     this.poker.dealer.group.userData.reach = 1;
     this.byArea.main.push(this.poker.dealer.group);
     this.trays.forEach((t) => { const p = t.mesh.position; (this.byArea[zoneAt(p.x, p.z)] = this.byArea[zoneAt(p.x, p.z)] || []).push(t.mesh); });
@@ -319,6 +325,7 @@ export class World {
     liteLights(this.scene, [...air.lamps, this.okey.lights[0][0], fire, this.shadowLights.find((l) => l.isDirectionalLight && l !== air.moon)].filter(Boolean));
     liteMaterials(this.scene);
     liteAvatar(this.bartender);
+    liteAvatar(this.life.bouncer.avatar);
     [this.poker, ...Object.values(this.club.tables)].forEach((t) => { if (t.dealer) liteAvatar(t.dealer.avatar); });
     this.room.hemiBoost = 2.3;
     const T = TABLES;
@@ -541,6 +548,7 @@ export class World {
       e.connected = p.connected;
       e.avatar.setName(p.name);
       e.avatar.setConfig(p.avatar);
+      if (p.level) { e.avatar.setCard(p.level, p.title || null); e.avatar.look = p.look; e.vip = Boolean(p.vip); }
       e.avatar.seatKind = p.table || null;
       e.avatar.group.visible = p.connected || Boolean(p.table);
       if (p.id === this.localId) {
@@ -2105,6 +2113,7 @@ export class World {
     this.monopoly.update(now, dt, this.camera);
     this.poker.update(now, dt);
     this.club.update(now, dt);
+    this.life.update(now, dt);
     this.updateBartender(dt);
     this.updateCamera(dt, now);
     this.updateVenue(dt, t);
@@ -2308,6 +2317,9 @@ export class World {
     this.drawRoute(points);
     return true;
   }
+
+  /** A way through the club for somebody else (the cat): [{ x, z }, …], or null. */
+  pathBetween(x0, z0, x1, z1) { return findPath({ x: x0, z: z0 }, { x: x1, z: z1 }, (x, z) => this.canStand(x, z), VENUE); }
 
   stopRoute() {
     if (this.routeDots) this.routeDots.count = 0;
@@ -2561,7 +2573,7 @@ export class World {
   }
 
   updatePrompt() {
-    if (this.mySeat() || !this.mine()) { this.nearSeat = null; this.nearBar = false; this.nearOche = false; this.nearMachine = false; this.setPrompt(null); return; }
+    if (this.mySeat() || !this.mine()) { this.nearSeat = null; this.nearBar = false; this.nearCat = false; this.nearWheel = false; this.nearOche = false; this.nearMachine = false; this.setPrompt(null); return; }
     const me = this.me;
     let best = null;
     const occupied = new Set([...this.players.values()].filter((p) => p.table).map((p) => `${p.table}:${p.seat}`));
@@ -2576,6 +2588,10 @@ export class World {
     const C = this.compactPrompts;
     if (best) { this.setPrompt(C ? `<kbd>E</kbd> – ${best.table === 'pool' ? 'Play' : 'Sit'} <span class="ph">${TABLE_NAMES[best.table]}</span>` : best.table === 'pool' ? 'Press <kbd>E</kbd> to take a cue' : `Press <kbd>E</kbd> to sit at the ${TABLE_NAMES[best.table]} table`); return; }
     this.nearMachine = false;
+    this.nearCat = !this.stance && !this.nearBar && this.life.nearCat();
+    this.nearWheel = !this.stance && !this.nearCat && !this.nearBar && this.life.nearWheel();
+    if (this.nearCat) { this.nearOche = false; this.setPrompt(C ? '<kbd>E</kbd> – Pet the cat' : '🐈 Press <kbd>E</kbd> to pet the cat'); return; }
+    if (this.nearWheel) { this.nearOche = false; this.setPrompt(C ? '<kbd>E</kbd> – Spin the wheel' : '🎡 Press <kbd>E</kbd> to spin the wheel: free, once a day'); return; }
     this.nearOche = !this.stance && nearOche(me.x, me.z, 2.2);
     if (this.stance) {
       if (C) this.setPrompt(this.myDartsTurn() ? '<kbd>LMB</kbd> hold – Throw · <kbd>RMB</kbd> – Steady' : '<span class="ph">Waiting…</span> <kbd>WASD</kbd> – Step back');

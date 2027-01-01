@@ -2,7 +2,7 @@
  * The whole game with touch only, on emulated phones and an iPad, with a desktop player in the same
  * lobby. Every group is independent (its own server and browser), so they can run side by side:
  *
- *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | pool | map
+ *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | pool | map | life
  *
  * Without a group, all of them run, two at a time. SHOTS=<folder> saves screenshots.
  */
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { start, sleep } from './phone.mjs';
 import * as play from './clubPlay.mjs';
 
-const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map'];
+const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map', 'life'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -30,6 +30,7 @@ if (!group) {
   process.exit(bad ? 1 : 0);
 }
 
+if (!GROUPS.includes(group)) throw new Error(`no such group: ${group}`);
 const T = await start(`Phone test, ${group}`);
 const { ok } = T;
 
@@ -496,7 +497,7 @@ await T.run(async () => {
   }
 
   // ======================================================================
-  if (['blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map'].includes(group)) {
+  if (['blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map', 'life'].includes(group)) {
     const A = await T.page('Ana', 'android');
     await T.host(A);
     const D = {
@@ -510,6 +511,12 @@ await T.run(async () => {
       shot: (name) => A.shot(`club-${name}`),
     };
     if (group === 'map') await play.map(D, () => menu(A, 'map')); else await play[group](D);
+    if (group === 'life') {
+      for (const t of ['me', 'ach', 'locker', 'record']) {
+        await menu(A, 'profile'); await A.until(`document.querySelector('.pf-tabs')`, 5000, 'the profile'); await A.tap(`[data-pf="${t}"]`); await sleep(200);
+        await D.screen(`profile: ${t}`, ['.pf-tabs']); await D.shot(`profile-${t}`);
+      }
+    }
   }
 
   // ======================================================================

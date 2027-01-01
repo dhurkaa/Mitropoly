@@ -16,6 +16,10 @@ const { SessionBoard } = require('./session');
 const { publicStats } = require('./store');
 const B = require('./game/board');
 const BOARDS = require('./game/boards');
+const PD = require('./game/progressData');
+const { Progress, SPIN_MS } = require('./progress');
+const { ClubLife } = require('./clubLife');
+const { hookProgress, hookMonopoly } = require('./progressHooks');
 
 const MAX_PLAYERS = 8 + 8 + 4; // every table full
 const MONOPOLY_SEATS = 8;
@@ -169,6 +173,9 @@ function sanitizeSettings(s = {}) {
     rebuyWaits: sanitizeWaits(s.rebuyWaits),
     cigPrice: int(s.cigPrice, 0, 10000, 50),
     dartsFee: int(s.dartsFee, 0, 10000, 0),
+    entrances: s.entrances !== false,
+    happyHour: s.happyHour !== false,
+    outages: s.outages !== false,
     ...clubSettings(s),
   };
 }
@@ -231,6 +238,17 @@ class Room {
       },
     });
     this.buildClub();
+    this.owed = new Map(); // id -> Maka that waits for the end of their hand
+    this.vipGuests = new Map(); // guest -> the Diamond member who brought them
+    this.progress = new Progress({
+      record: (id) => this.record(id), save: (id, patch) => this.store.update(id, patch), now: () => this.now(),
+      pay: (id, n) => this.credit(id, n),
+      tell: (id, msg) => { const p = this.players.get(id); if (p && p.connected) this.io.to(p.socketId).emit('progress', msg); if (msg.t === 'level') this.broadcastRoom(); },
+      cheer: (msg) => this.io.to(this.channel).emit('progress', msg),
+    });
+    hookProgress(this);
+    this.entrances = []; // who is still to be announced
+    this.life = new ClubLife(this);
     this.okey.onBroke = (id) => {
       const p = this.players.get(id);
       if (p && p.table === 'okey') { this.stand(id); this.notice(id, `You need ${this.okey.stake()} Maka to stay at this Okey table.`); }
@@ -312,6 +330,47 @@ class Room {
     this.players.forEach((p) => { if (p.connected) this.push(p, name, this.clubView(name, p.id)); });
   }
 
+  /** Maka that was won outside the games. In a poker hand, nothing is added to a stack: it waits. */
+  credit(id, n) {
+    if (!(n > 0)) return;
+    const hp = this.poker.handPlayer(id);
+    if (hp && this.poker.phase === 'playing') this.owed.set(id, (this.owed.get(id) || 0) + n); else this.adjustWallet(id, n);
+  }
+
+  payOwed(id) { const n = this.owed.get(id); if (n) { this.owed.delete(id); this.adjustWallet(id, n); } }
+
+  /** Somebody won a game: their victory move, when the screens have got there. */
+  celebrate(id, at = 0) {
+    const p = this.players.get(id);
+    if (!p) return;
+    this.progress.say(null, { t: 'victory', id, fx: (PD.cosmetic(this.progress.card(id).look.victory) || { look: { fx: 'cheer' } }).look.fx }, at);
+  }
+
+  /** A turn at the wheel by the bar. */
+  spinWheel(id) {
+    const p = this.players.get(id);
+    if (!p || p.table) throw new Error('Stand up first');
+    if (p.transform && Math.hypot(p.transform.x - SPOTS.WHEEL.x, p.transform.z - SPOTS.WHEEL.z) > 3.2) throw new Error('Walk up to the wheel first');
+    if (this.now() < (this.wheelUntil || 0)) throw new Error('The wheel is still turning');
+    const stop = this.progress.spin(id);
+    this.wheelUntil = this.now() + SPIN_MS + 500;
+    this.io.to(this.channel).emit('wheel', { id, stop, ms: SPIN_MS });
+    return { stop };
+  }
+
+  // ---------- the VIP Lounge ----------
+  isVip(id) { return PD.tierOf(this.progress.card(id).level).id === 'diamond' || this.vipGuests.has(id); }
+  /** A Diamond member brings one guest at a time. */
+  bringGuest(id, guest) {
+    if (PD.tierOf(this.progress.card(id).level).id !== 'diamond') throw new Error('Only Diamond members can bring a guest');
+    const o = this.players.get(guest);
+    if (!o || guest === id) throw new Error('Pick another player');
+    [...this.vipGuests].forEach(([g, by]) => { if (by === id) this.vipGuests.delete(g); });
+    this.vipGuests.set(guest, id);
+    this.notice(guest, `💎 ${this.players.get(id).name} put you on the list: the VIP Lounge is open to you`);
+    this.broadcastRoom();
+  }
+
   clubAct(id, table, type, data) {
     const p = this.players.get(id);
     if (!CLUB.includes(table)) throw new Error('Unknown table');
@@ -341,6 +400,7 @@ class Room {
     if (!TIPS.includes(amount)) throw new Error('Tip 5, 10 or 25 Maka');
     this.spend(id, amount, 'a tip');
     this.tips[table] = (this.tips[table] || 0) + amount;
+    this.progress.add(id, 'so.tips');
     this.io.to(this.channel).emit('tip', { id, table, amount, total: this.tips[table] });
   }
 
@@ -361,6 +421,7 @@ class Room {
       drink: p.drink ? { type: p.drink.type, sips: p.drink.sips, cloudy: Boolean(p.drink.cloudy) } : null,
       smoke: p.smoke ? { age: this.now() - p.smoke.since, puffs: p.smoke.puffs, finishing: Boolean(p.smoke.finishAt) } : null,
       lines: Object.fromEntries(Object.entries(p.lines || {}).map(([k, v]) => [k, v.v])),
+      ...this.progress.card(p.id), vip: this.isVip(p.id),
     }));
   }
 
@@ -401,6 +462,7 @@ class Room {
       code: this.code,
       hostId: this.hostId,
       settings: this.settings,
+      life: this.life.state(),
       monopolyStarted: Boolean(this.monopoly),
       players: this.publicPlayers(),
       scoreboard,
@@ -456,6 +518,7 @@ class Room {
       p.walletError = null;
       p.walletDenied = false;
       this.sendWallet(id);
+      if (!p.announced) { p.announced = true; this.broadcastRoom(); if (this.settings.entrances) this.entrances.push(id); } // (level and title are known now)
       return rec;
     } catch (err) {
       p.walletError = err.message;
@@ -653,6 +716,7 @@ class Room {
     if (this.store.activeLobby(id) === this.code) this.store.setActive(id, null);
     this.session.stand(id, chips);
     if (p) p.peeking = false;
+    this.payOwed(id);
   }
 
   /** Save what's in front of a seated poker player right now (e.g. they lost connection). */
@@ -707,6 +771,8 @@ class Room {
       if (p.drink) throw new Error('One drink at a time. Press X to put yours down first.');
       if (p.table || (p.transform && !nearBar(p.transform))) throw new Error('Walk up to the bar first');
       p.drink = { type, sips: DRINK_SIPS };
+      this.progress.add(id, 'so.drinks');
+      if (type === 'rakia') this.progress.add(id, 'so.rakia');
     } else if (op === 'sip') {
       if (!p.drink) throw new Error('Get a drink at the bar first');
       if (p.drink.sips <= 0) throw new Error('Your glass is empty. Press X to put it down.');
@@ -883,6 +949,8 @@ class Room {
     } else {
       text = 'into the fireplace. Whoosh!';
     }
+    this.progress.add(p.id, 'so.flicks');
+    if (outcome === 'drink') this.progress.add(p.id, 'so.flickDrink');
     this.io.to(this.channel).emit('flickFx', fx);
     this.systemChat(`😎 ${p.name} flicked a cigarette… ${text}`);
     this.broadcastRoom();
@@ -945,6 +1013,7 @@ class Room {
       if (me.smoke) throw new Error("You're already smoking");
       if (!this.takeCigarette(id)) throw new Error('You have no cigarettes left');
       this.io.to(this.channel).emit('giftFx', { from: o.from, to: id, kind: 'light' });
+      this.progress.add(o.from, 'so.gifts');
       this.lightUp(me, o.from);
       return;
     }
@@ -960,6 +1029,7 @@ class Room {
       this.store.update(id, { cigarettes: b.cigarettes + 1 });
     }
     this.io.to(this.channel).emit('giftFx', { from: o.from, to: id, kind: o.kind });
+    this.progress.add(o.from, 'so.gifts');
     this.sendWallet(o.from);
     this.sendWallet(id);
   }
@@ -1010,6 +1080,7 @@ class Room {
     this.settings.rebuyWaits = next.rebuyWaits;
     this.settings.cigPrice = next.cigPrice;
     this.settings.dartsFee = next.dartsFee;
+    ['entrances', 'happyHour', 'outages'].forEach((k) => { this.settings[k] = next[k]; });
     Object.keys(clubSettings()).forEach((k) => { this.settings[k] = next[k]; });
     this.applyClubSettings();
     CLUB.forEach((n) => this.broadcastClub(n));
@@ -1058,13 +1129,15 @@ class Room {
     const { board, errors } = BOARDS.check(BOARDS.clone(this.board.spec));
     if (errors.length) throw new Error(`This board can't be played: ${errors[0].msg}`);
     const compiled = BOARDS.compile(board);
-    this.monopoly = new Game(list.map((o) => ({ id: o.id, name: o.name, seat: o.seat })), {
+    const game = new Game(list.map((o) => ({ id: o.id, name: o.name, seat: o.seat })), {
       board: compiled,
       startingCash: this.settings.startingCash,
       goSalary: this.settings.goSalary || undefined,
       isConnected: (pid) => { const o = this.players.get(pid); return Boolean(o && o.connected); },
       rentGraceMs: 2500, // the 8 seconds start once the token has landed on screen
     });
+    hookMonopoly(this, game);
+    this.monopoly = game;
     this.broadcastRoom();
     this.broadcastMonopoly();
   }
@@ -1138,6 +1211,8 @@ class Room {
     this.leaveClub(id);
     this.darts.leave(id);
     [...this.offers.values()].forEach((o) => { if (o.from === id || o.to === id) this.offers.delete(o.id); });
+    this.payOwed(id);
+    [...this.vipGuests].forEach(([g, by]) => { if (by === id || g === id) this.vipGuests.delete(g); });
     this.players.delete(id);
     this.io.to(this.channel).emit('playerLeft', { id });
     this.reassignHost();
@@ -1176,6 +1251,17 @@ class Room {
     }
   }
 
+  /** Newcomers are announced one at a time. */
+  announce(now) {
+    if (!this.entrances.length || now < (this.nextEntrance || 0)) return;
+    const id = this.entrances.shift();
+    const p = this.players.get(id);
+    if (!p || !p.connected || !this.settings.entrances) return;
+    this.nextEntrance = now + 5000;
+    const c = this.progress.card(id);
+    this.io.to(this.channel).emit('entrance', { id, name: p.name, title: c.title, tune: c.look.tune || PD.DEFAULTS.tune });
+  }
+
   /** Once a second: cigarettes burn down, gift offers run out, darts and Okey timers. */
   tick() {
     const now = this.now();
@@ -1186,6 +1272,9 @@ class Room {
       else if (p.smoke && p.smoke.finishAt && now >= p.smoke.finishAt) { this.putOut(p); room = false; }
     });
     this.offers.forEach((o) => { if (now > o.expires) this.offers.delete(o.id); });
+    if (this.owed.size && this.poker.phase !== 'playing') [...this.owed.keys()].forEach((id) => this.payOwed(id));
+    this.announce(now);
+    this.life.tick();
     if (room) this.broadcastRoom();
     if (this.darts.tick()) this.broadcastDarts();
     if (this.okey.tick()) this.broadcastOkey();
@@ -1197,8 +1286,10 @@ class RoomManager {
     this.io = io;
     this.store = store;
     this.rooms = new Map();
+    // The same records, for the menu: no lobby around them.
+    this.progress = new Progress({ record: (id) => store.peek(id), save: (id, patch) => store.update(id, patch) });
     setInterval(() => this.tick(), 1000).unref();
-    setInterval(() => { for (const room of this.rooms.values()) room.tickClub(); }, 200).unref();
+    setInterval(() => { for (const room of this.rooms.values()) { room.tickClub(); room.progress.flush(); } }, 200).unref();
   }
 
   newCode() {
@@ -1249,6 +1340,7 @@ class RoomManager {
   async saveAll() {
     for (const room of this.rooms.values()) {
       room.refundPots();
+      [...room.owed].forEach(([id, n]) => { const chips = room.poker.seatChips(id); if (chips === null) room.payOwed(id); else { room.owed.delete(id); room.poker.seats[room.poker.seatOf(id)].chips += n; } });
       room.players.forEach((p) => {
         const chips = p.table === 'poker' ? room.poker.seatChips(p.id) : null;
         if (chips !== null) room.store.update(p.id, { chips: chips + room.poker.inPot(p.id) });

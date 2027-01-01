@@ -16,6 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Gochi+Hand&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/progress.css">
   <link rel="stylesheet" href="/css/mobile.css">
   <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.min.js", "three/addons/": "/vendor/three/addons/" } }</script>
   <link rel="modulepreload" href="/vendor/three/three.module.min.js">
@@ -64,6 +65,9 @@
   <link rel="modulepreload" href="/js/blackjackTable.js">
   <link rel="modulepreload" href="/js/clubHud.js">
   <link rel="modulepreload" href="/js/clubKit.js">
+  <link rel="modulepreload" href="/js/clubLife.js">
+  <link rel="modulepreload" href="/js/profileView.js">
+  <link rel="modulepreload" href="/js/progressHud.js">
   <link rel="modulepreload" href="/js/clubMenus.js">
   <link rel="modulepreload" href="/js/clubRules.js">
   <link rel="modulepreload" href="/js/clubWorld.js">
@@ -176,6 +180,7 @@
     <div id="tooltip" class="hidden"></div>
     <div id="card-pop" class="hidden"></div>
     <div id="toast"></div>
+    <div id="prog" aria-live="polite"></div>
 
     <!-- Phones and tablets (mobileHud.js, touch.js). Hidden on desktop. -->
     <div id="m-left" class="m-corner"><button id="m-menu" class="m-btn" aria-label="Menu">☰</button><button id="m-chat-btn" class="m-btn" aria-label="Chat">💬<i class="hidden"></i></button><button id="m-score" class="m-btn" aria-label="Scores and players">📊</button></div>

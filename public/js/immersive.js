@@ -132,6 +132,7 @@ export class Immersive {
         ${table ? item('view', '🗺️ Overhead view', '', 'V') : ''}
         ${table === 'poker' ? item('lines', '🎙️ My voice lines') + item('board', '📋 Poker scoreboard') + item('tip', '🎩 Tip the dealer') : ''}
         ${CLUB.includes(table) ? item('rules', `📜 ${TABLES[table].name}: rules`) : ''}
+        ${item('profile', '🏅 Profile &amp; locker')}
         ${table ? '' : item('character', '🎨 Edit character')}
         ${item('settings', '⚙️ Settings')}
         ${item('help', '❔ Controls &amp; rules')}
@@ -197,7 +198,7 @@ export class Immersive {
     const feed = [...document.querySelectorAll('#feed .feed-line')].slice(-40).map((l) => `<div class="${l.className}">${l.innerHTML}</div>`).join('');
     this.el.tab.innerHTML = `
       <div class="tb-grid">
-        <div class="tb-col">${lobby}${wallet}</div>
+        <div class="tb-col">${lobby}${wallet}${a.progress ? a.progress.challengesHtml() : ''}</div>
         <div class="tb-col wide">${tableHtml}</div>
         <div class="tb-col"><section><h4>💬 Chat &amp; log</h4><div class="tb-feed">${feed || '<span class="muted">Nothing yet.</span>'}</div></section></div>
       </div>

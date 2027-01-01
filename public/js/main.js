@@ -1,3 +1,4 @@
+import PD from '/shared/progressData.js';
 import { World } from './world.js';
 import { surfacesOn } from './materials.js';
 import { setDetail } from './geo.js';
@@ -30,6 +31,7 @@ import { CLUB_RULES } from './clubRules.js';
 import { TABLES, CLUB } from './tableList.js';
 import { PoolControls } from './poolHud.js';
 import { clubFieldsHtml, readClubFields, openMap, walkToPlace, openPlaces, savedPlaces, setupMiniMap } from './clubMenus.js';
+import { ProgressHud, showsOn, setShows } from './progressHud.js';
 import { Ambience } from './ambience.js';
 import { openFull } from './mobileHud.js';
 
@@ -344,6 +346,8 @@ function enterRoom(res) {
     onPeek: (on) => setPeek(on), onVoiceLines: () => openVoicePanel(), onScoreboard: () => openScoreboard(), onTip: () => openTip(),
   });
   setupClub();
+  app.progress = new ProgressHud(app);
+  app.world.onBouncer = (text) => toast(`💎 “${esc(text)}”`);
   app.world.lines = app.lines;
   app.world.onAnnounce = (text) => announce(text);
   app.world.setShowSmoking(showSmoking());
@@ -479,6 +483,7 @@ function openMenu() {
       ${item('voice', V.enabled ? '🔇' : '🎤', V.enabled ? 'Leave voice' : 'Join voice')}
       ${!amSmoking() ? item('light', '🚬', 'Light up') : ''}
       ${table ? '' : item('character', '🎨', 'Character')}
+      ${item('profile', '🏅', 'Profile')}
       ${item('panel-log', '📜', 'Chat & log')}
       ${table === 'monopoly' ? item('cam', '🎥', `Dice camera ${app.world.autoCam ? 'on' : 'off'}`) : ''}
       ${item('settings', '⚙️', 'Settings')}
@@ -490,7 +495,7 @@ function openMenu() {
       const url = `${location.origin}/?room=${app.code}`;
       try { if (navigator.share) await navigator.share({ title: 'MAK PUB', text: `Join my game night, code ${app.code}`, url }); else { await navigator.clipboard.writeText(url); toast('📋 Invite link copied'); } } catch { /* closed the share sheet */ }
     },
-    stand: () => stand(), view: () => toggleView(), light: () => smokeKey(), character: () => openCharacterEditor(), map: () => showMap(), tip: () => openTip(),
+    stand: () => stand(), view: () => toggleView(), light: () => smokeKey(), character: () => openCharacterEditor(), profile: () => app.progress.open(openFloat), map: () => showMap(), tip: () => openTip(),
     voice: () => (V.enabled ? V.disable() : toggleVoice()),
     cam: () => $('#btn-cam').click(), settings: () => openSettings(), help: () => app.hud.showHelp(), leave: () => $('#btn-leave').click(),
   };
@@ -508,6 +513,8 @@ function useNearby() {
   const w = app.world;
   if (w.nearSeat) sitAt(w.nearSeat.table, w.nearSeat.seat);
   else if (w.nearBar) openDrinkMenu();
+  else if (w.nearCat) emit('petCat', null, (r) => { if (!r.ok) toast(`🐈 ${esc(r.error)}`, 'err'); });
+  else if (w.nearWheel) app.progress.spin();
   else if (w.nearMachine) openShop('machine');
   else if (w.nearOche || w.stance) dartsKey();
   else return false;
@@ -546,6 +553,8 @@ function onRoom(room) {
     toast(`🎲 Let's play! ${n} players · ${room.settings ? room.settings.startingCash : 1500} ${esc(app.board.currency)} each`, 'good');
   }
   app.world.setRoomPlayers(room.players);
+  app.progress.start(room.life);
+  app.progress.nemesis();
   app.hud.setRoom(room);
   app.poker.setActive(myTable() === 'poker');
   app.okey.setActive(myTable() === 'okey');
@@ -563,7 +572,7 @@ function onRoom(room) {
   if (myTable() === 'okey' && tableBefore !== 'okey' && isMobile()) app.world.me.pitch = -0.78; // the table above the rack
   if (hadRoom && myTable() !== tableBefore) {
     if (tableBefore) app.imm.dropHint(tableBefore);
-    if (myTable()) { app.imm.dropHint('room'); app.imm.hint(myTable()); }
+    if (myTable()) { app.imm.dropHint('room'); app.imm.hint(myTable()); app.progress.grudge(myTable()); }
   }
 }
 
@@ -778,6 +787,7 @@ function openGift(targetId, viaLobby = false) {
   const t = app.room.players.find((p) => p.id === targetId);
   if (!t) return;
   const w = app.wallet || {};
+  const diamond = PD.tierOf((app.room.players.find((p) => p.id === app.session.clientId) || {}).level || 1).id === 'diamond';
   const f = openFloat('gift', `
     <div class="fp-head"><h3>🤝 ${esc(t.name)}</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
     <div class="gift-btns">
@@ -785,7 +795,9 @@ function openGift(targetId, viaLobby = false) {
       <button class="btn" data-g="pack" ${w.packs ? '' : 'disabled'}>📦 Offer a whole pack</button>
       ${viaLobby ? '' : `<button class="btn" data-g="light" ${t.smoke ? 'disabled' : ''}>🔥 Light their cigarette</button>`}
     </div>
-    <p class="muted small">${esc(t.name)} gets to say yes or no.</p>`);
+    <p class="muted small">${esc(t.name)} gets to say yes or no.</p>
+    ${diamond && !t.vip ? `<button class="btn" id="g-vip">💎 Take ${esc(t.name)} into the VIP Lounge</button>` : ''}`);
+  if ($('#g-vip', f.el)) $('#g-vip', f.el).onclick = () => emit('vipGuest', { id: targetId }, (r) => { toast(r.ok ? `💎 ${esc(t.name)} is your guest in the VIP Lounge.` : `⚠️ ${esc(r.error)}`, r.ok ? 'good' : 'err'); closeFloat(); });
   f.el.querySelectorAll('[data-g]').forEach((b) => {
     b.onclick = () => {
       app.socket.emit('gift', { to: targetId, kind: b.dataset.g, viaLobby }, (res) => {
@@ -1090,17 +1102,19 @@ function goThere(key) {
 // ======================= HOUSE RULES (host) =======================
 function openHouseRules() {
   const S = app.room.settings;
+  const box = (k, text) => `<label class="check-row"><input type="checkbox" data-life="${k}" ${S[k] === false ? '' : 'checked'}> ${text}</label>`;
   const f = openFloat('rules', `
     <div class="fp-head"><h3>🏠 House rules</h3><button class="x" data-close title="Close (Esc)">✕</button></div>
     <label class="field"><span>Poker rebuy waits (minutes, then doubling, max 24 h)</span><input id="hr-waits" value="${esc((S.rebuyWaits || [5, 15, 30]).join(', '))}"></label>
     <label class="field"><span>Pack of cigarettes (Maka)</span><input id="hr-cig" type="number" min="0" max="10000" value="${S.cigPrice ?? 50}"></label>
     <label class="field"><span>Darts entry fee (Maka, 0 = off)</span><input id="hr-darts" type="number" min="0" max="10000" value="${S.dartsFee || 0}"></label>
     <label class="field"><span>Who can change the Monopoly board</span><select id="hr-board">${['host', 'seated'].map((v) => `<option value="${v}" ${S.boardPicker === v ? 'selected' : ''}>${v === 'host' ? 'The host only' : 'Anyone seated at the table'}</option>`).join('')}</select></label>
+    ${box('entrances', '🎤 Announce everyone who walks in')}${box('happyHour', '🔔 Happy hour about once an hour (double XP)')}${box('outages', '🕯️ A power cut now and then (one minute by candlelight)')}
     <div class="host-grid">${clubFieldsHtml(S)}</div>
     <div class="modal-btns"><button class="btn" id="hr-places">🕵️ Your own Spy places…</button><button class="btn primary" id="hr-save">Save</button></div>`);
   $('#hr-places', f.el).onclick = showPlaces;
   $('#hr-save', f.el).onclick = () => {
-    emit('houseRules', { rebuyWaits: $('#hr-waits', f.el).value, cigPrice: Number($('#hr-cig', f.el).value), dartsFee: Number($('#hr-darts', f.el).value), boardPicker: $('#hr-board', f.el).value, ...readClubFields(f.el) }, (res) => {
+    emit('houseRules', { rebuyWaits: $('#hr-waits', f.el).value, cigPrice: Number($('#hr-cig', f.el).value), dartsFee: Number($('#hr-darts', f.el).value), boardPicker: $('#hr-board', f.el).value, ...Object.fromEntries([...f.el.querySelectorAll('[data-life]')].map((c) => [c.dataset.life, c.checked])), ...readClubFields(f.el) }, (res) => {
       if (!res.ok) toast(`⚠️ ${esc(res.error)}`, 'err'); else { toast('🏠 House rules saved.', 'good'); closeFloat(); }
     });
   };
@@ -1154,6 +1168,7 @@ function menuAction(m) {
     case 'voice': toggleVoice(); break;
     case 'cam': $('#btn-cam').click(); break;
     case 'map': showMap(); break;
+    case 'profile': app.progress.open(openFloat); break;
     case 'tip': openTip(); break;
     case 'rules': openClubRules(myTable()); break;
     case 'view': toggleView(); break;
@@ -1312,6 +1327,7 @@ function openSettings() {
     ${deviceSettingsHtml()}
     <label class="check-row"><input type="checkbox" id="set-ann" ${announcerEnabled() ? 'checked' : ''}> Poker announcer reads out actions for lines nobody recorded</label>
     <label class="check-row"><input type="checkbox" id="set-smoke" ${showSmoking() ? 'checked' : ''}> Show smoking (cigarettes, smoke and offers; only on your screen)</label>
+    <label class="check-row"><input type="checkbox" id="set-shows" ${showsOn() ? 'checked' : ''}> Show other players’ victory moves</label>
     <h4>Graphics</h4>
     <label class="vol"><span>Quality</span><select id="set-gfx">${gfxOptions()}</select><b></b></label>
     <p class="muted small">${tip('Auto watches the first 10 seconds, picks a level for this computer, and lowers the render resolution for a moment when things get busy. Ultra is only ever picked by hand.', 'It adjusts itself to stay smooth and cool.')} <span id="set-gfx-now"></span></p>
@@ -1350,6 +1366,7 @@ function openSettings() {
   showGfx();
   $('#set-bjhint', f.el).onchange = (e) => { setBjHint(e.target.checked); app.clubHud.html = null; app.clubHud.render(); };
   $('#set-autotip', f.el).onchange = (e) => setAutoTip(e.target.checked);
+  $('#set-shows', f.el).onchange = (e) => setShows(e.target.checked);
   $('#set-ann', f.el).onchange = (e) => setAnnouncer(e.target.checked);
   $('#set-smoke', f.el).onchange = (e) => { localStorage.setItem(SMOKING_KEY, e.target.checked ? 'on' : 'off'); app.world.setShowSmoking(e.target.checked); };
   if (!isMobile()) {
@@ -1412,6 +1429,10 @@ CLUB.forEach((n) => onState(n, (s) => onClub(n, s)));
 S.on('poolShot', (rec) => app.world && app.world.club.tables.pool.addRec(rec));
 S.on('poolAim', (d) => app.world && app.world.club.tables.pool.aimFrom(d));
 S.on('tip', (t) => app.world && app.world.club.tip(t));
+S.on('progress', (m) => app.progress && app.progress.message(m));
+S.on('wheel', (m) => app.world && app.world.life.spin(m));
+S.on('entrance', (m) => app.progress && app.progress.entrance(m));
+S.on('life', (m) => app.progress && app.progress.life(m));
 S.on('wallet', (w) => { app.wallet = w; if (app.hud) renderWallet(); });
 S.on('smokeFx', (fx) => {
   if (!app.world) return;

@@ -28,6 +28,20 @@ const ASHTRAYS = [
 ];
 
 const FIREPLACE = { x: 0, y: 0.45, z: 10.15 };
+/** The daily wheel on the north wall, right of the bar. */
+const WHEEL = { x: 6.6, y: 1.95, z: -10.9 };
+/** Where the cat goes: on the floor, or up on something (y). On a card table only while nobody sits there. */
+const CAT = [
+  { x: 1.5, y: 0, z: 8.9, ry: 0.9, pose: 'sleep' },                    // by the fire
+  { x: 5.5, y: 0.79, z: 1.0, ry: 2.2, pose: 'sleep', table: 'poker' },
+  { x: -10.6, y: 0.76, z: 7.3, ry: -0.6, pose: 'sit', table: 'okey' },
+  { x: -4.3, y: 1.1, z: -8.9, ry: 2.9, pose: 'sit' },                  // on the end of the bar
+  { x: -2.2, y: 0, z: -2.5, ry: 1.7, pose: 'sit' },                    // in everybody's way
+  { x: 10.8, y: 0, z: 3.2, ry: -2, pose: 'sit' },
+  { x: -9.6, y: 0, z: 15.5, ry: 0.4, pose: 'sit' },                    // watching who comes in
+  { x: -22.5, y: 0, z: -2, ry: 1, pose: 'sleep' },                     // the Games Room
+  { x: -27.5, y: 0.87, z: -4.8, ry: 0.5, pose: 'sleep', table: 'pool' },
+];
 const SMOKE_ALARM = { x: 2, y: 4.57, z: 3 };
 const UNDER_TABLES = [
   { x: -6.2, y: 0.01, z: 0.5, name: 'the Monopoly table' },
@@ -75,4 +89,4 @@ function nearestAshtray(x, z) {
   return { index: best, dist };
 }
 
-module.exports = { ASHTRAYS, FIREPLACE, SMOKE_ALARM, UNDER_TABLES, AREAS, areaAt, nearestAshtray };
+module.exports = { ASHTRAYS, FIREPLACE, WHEEL, CAT, SMOKE_ALARM, UNDER_TABLES, AREAS, areaAt, nearestAshtray };

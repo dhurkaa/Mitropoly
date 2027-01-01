@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import P from '/shared/poolPhysics.js';
 import { Cyl, Ball, Rounded, TurnedSmooth } from './geo.js';
 import * as TX from './textures.js';
+import PD from '/shared/progressData.js';
 import { ClubTable, TOP, Label, wood, brass } from './clubKit.js';
 
 const { R, HX, HZ, POCKETS, HEAD, FOOT } = P;
@@ -111,7 +112,17 @@ function cueMesh(color) {
   // Cylinders point their top along −z here: swap the radii back.
   g.children.forEach((m) => m.rotation.set(-Math.PI / 2, 0, 0));
   g.userData.dynamic = true;
+  g.userData.mats = { dark, maple, house: [`#${maple.color.getHexString()}`, color] };
   return g;
+}
+/** The cue from your locker: its shaft and its butt. */
+function paintCue(cue, id) {
+  const U = cue.userData;
+  if (U.cue === id) return;
+  U.cue = id;
+  const c = PD.cosmetic(id);
+  const own = c && c.slot === 'cue' && c.id !== PD.DEFAULTS.cue;
+  U.mats.maple.color.set(own ? c.look.a : U.mats.house[0]); U.mats.dark.color.set(own ? c.look.b : U.mats.house[1]);
 }
 
 /**
@@ -487,7 +498,8 @@ export class PoolTable3D extends ClubTable {
     if (this.hands) this.hands.forEach((h) => { h.visible = false; });
     this.cues.forEach((cue, k) => {
       const s = this.state && this.state.seats[k];
-      if (!s) { this.hang(cue, k); cue.visible = true; return; }
+      if (!s) { this.hang(cue, k); cue.visible = true; paintCue(cue, null); return; }
+      if (this.look) paintCue(cue, this.look(k).cue);
       const st = this.strokes[k];
       const aiming = st || (k === turn && !this.shot && !(k === this.mySeat() && this.placing()) && !this.racking);
       if (aiming) {

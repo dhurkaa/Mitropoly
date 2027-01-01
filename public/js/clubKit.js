@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Cyl, Ball, Rounded, Cushion, TurnedSmooth } from './geo.js';
+import PD from '/shared/progressData.js';
 import * as TX from './textures.js';
 import { enhance, surface } from './materials.js';
 
@@ -15,7 +16,7 @@ const easeOut = (t) => 1 - (1 - t) ** 3;
 const RANKS = '23456789TJQKA';
 const SUITS = 'shdc';
 const COLS = 8;
-const ROWS = 7;
+const ROWS = 8;
 /** Every card of the deck, the joker and the back share one picture and one material: a card is one draw call. */
 let atlas = null;
 function deck() {
@@ -43,16 +44,18 @@ function deck() {
     };
     SUITS.split('').forEach((s) => RANKS.split('').forEach((r) => cell(r + s, () => face(r === 'T' ? '10' : r, { s: '♠', h: '♥', d: '♦', c: '♣' }[s], s === 'h' || s === 'd' ? '#c8202b' : '#14161c'))));
     cell('JK', () => { face('★', '★', '#6a1b9a', '🃏'); });
-    cell('??', () => {
+    PD.COSMETICS.filter((c) => c.slot === 'back').forEach((c) => cell(c.id === PD.DEFAULTS.back ? '??' : c.id, () => {
+      const [A, B] = c.id === PD.DEFAULTS.back ? ['#8e1a24', '#ffdc96'] : [c.look.a, c.look.b];
       g.fillStyle = '#fdfdfb'; g.fillRect(0, 0, CW, CH);
-      g.fillStyle = '#8e1a24'; g.fillRect(10, 10, CW - 20, CH - 20);
-      g.strokeStyle = 'rgba(255,220,150,.45)'; g.lineWidth = 2;
+      g.fillStyle = A; g.fillRect(10, 10, CW - 20, CH - 20);
+      g.strokeStyle = B; g.globalAlpha = 0.45; g.lineWidth = 2;
       g.beginPath(); for (let i = -CH; i < CW + CH; i += 16) { g.moveTo(i, 10); g.lineTo(i + CH, CH - 10); g.moveTo(i, CH - 10); g.lineTo(i + CH, 10); } g.save(); g.beginPath(); g.rect(10, 10, CW - 20, CH - 20); g.clip();
       g.beginPath(); for (let i = -CH; i < CW + CH; i += 16) { g.moveTo(i, 0); g.lineTo(i + CH, CH); g.moveTo(i, CH); g.lineTo(i + CH, 0); } g.stroke(); g.restore();
-      g.fillStyle = '#8e1a24'; g.beginPath(); g.arc(CW / 2, CH / 2, 42, 0, 7); g.fill();
-      g.strokeStyle = '#ffdc96'; g.lineWidth = 3; g.stroke();
-      g.fillStyle = '#ffdc96'; g.textAlign = 'center'; g.font = `700 44px ${FONT}`; g.fillText('M', CW / 2, CH / 2 + 15);
-    });
+      g.globalAlpha = 1;
+      g.fillStyle = A; g.beginPath(); g.arc(CW / 2, CH / 2, 42, 0, 7); g.fill();
+      g.strokeStyle = B; g.lineWidth = 3; g.stroke();
+      g.fillStyle = B; g.textAlign = 'center'; g.font = `700 44px ${FONT}`; g.fillText('M', CW / 2, CH / 2 + 15);
+    }));
   });
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.92, metalness: 0, envMapIntensity: 0 });
   // Lamps never make a card glow: its colour stops just under the bloom's threshold.
@@ -63,10 +66,11 @@ function deck() {
   return atlas;
 }
 
-/** The shape of one card: this face on top, the back below. */
-export function cardGeo(code) {
+/** The shape of one card: this face on top, the back below (your own back on your own cards). */
+export function cardGeo(code, back = '??') {
   const D = deck();
-  if (D.geos.has(code)) return D.geos.get(code);
+  const key = `${code}|${back}`;
+  if (D.geos.has(key)) return D.geos.get(key);
   const plane = (c, down) => {
     const g = new THREE.PlaneGeometry(CARD.w, CARD.h);
     const [cx, cy] = D.cells.get(c) || D.cells.get('??');
@@ -76,21 +80,22 @@ export function cardGeo(code) {
     g.translate(0, (down ? -1 : 1) * CARD.t / 2, 0);
     return g;
   };
-  const geo = mergeGeometries([plane(code, false), plane('??', true)]);
-  D.geos.set(code, geo);
+  const geo = mergeGeometries([plane(code === '??' ? back : code, false), plane(back, true)]);
+  D.geos.set(key, geo);
   return geo;
 }
 export const cardMaterial = () => deck().material;
 
-export function makeCard(code = '??') {
-  const m = new THREE.Mesh(cardGeo(code), cardMaterial());
+export function makeCard(code = '??', back = '??') {
+  const m = new THREE.Mesh(cardGeo(code, back), cardMaterial());
+  m.userData.back = back;
   m.castShadow = false;
   m.receiveShadow = true;
   m.userData.dynamic = true;
   m.userData.code = code;
   return m;
 }
-export function setFace(m, code) { if (m.userData.code !== code) { m.userData.code = code; m.geometry = cardGeo(code); } }
+export function setFace(m, code) { if (m.userData.code !== code) { m.userData.code = code; m.geometry = cardGeo(code, m.userData.back); } }
 /** Lying flat, readable from the side `yaw` looks from. turn: turned sideways (doubled). */
 export const cardQuat = (up, yaw, turn = 0) => new THREE.Quaternion().setFromEuler(new THREE.Euler(up ? 0 : Math.PI, yaw + turn, 0, 'YXZ'));
 

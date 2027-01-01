@@ -880,9 +880,19 @@ export function buildRoom(scene, { low = false } = {}) {
     /** The chalkboard scoreboard: world.js paints its texture. */
     chalkboard: { material: slateMat, width: CB.w, height: CB.h, center: new THREE.Vector3(HX - 0.05, CB.y, CB.z) },
     update(dt, t) { animated.forEach((f) => f(dt, t)); },
+    /** The power is out (k = 1): what is left is candlelight, strongest over the tables, so cards stay readable. */
+    setDark(k, flicker = 1) {
+      const T = this.theme || ROOM_THEMES.classic;
+      const less = (x, to) => x * (1 - k + k * to);
+      const c = new THREE.Color('#ff9d45');
+      hemi.intensity = less(T.hemi[2] * (this.hemiBoost || 1), 0.3);
+      lights.warm.forEach(([l, base]) => { l.color.set(T.warm[0]).lerp(c, k * 0.7); l.intensity = less(base * T.warm[1], 0.14 * flicker); });
+      lights.spots.forEach(([l, base]) => { l.color.set(T.spot[0]).lerp(c, k * 0.7); l.intensity = less(base * T.spot[1], 0.45 * flicker); });
+    },
     /** Re-light the room for a theme (see ROOM_THEMES). */
     setTheme(name) {
       const T = ROOM_THEMES[name] || ROOM_THEMES.classic;
+      this.theme = T;
       scene.background = new THREE.Color(T.bg);
       hemi.color.set(T.hemi[0]); hemi.groundColor.set(T.hemi[1]); hemi.intensity = T.hemi[2] * (this.hemiBoost || 1);
       lights.warm.forEach(([l, base]) => { l.color.set(T.warm[0]); l.intensity = base * T.warm[1]; });

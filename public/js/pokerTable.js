@@ -202,7 +202,8 @@ export class PokerTable extends ClubTable {
 
   // ---------------- cards ----------------
   fresh(key, code, pos = this.deckPos) {
-    const m = makeCard(code);
+    const hole = key && /^h(\d+)_/.exec(key);
+    const m = makeCard(code, hole && this.look ? this.look(Number(hole[1])).back : undefined);
     m.scale.set(CARD_W / CARD.w, 1, CARD_H / CARD.h);
     m.position.copy(pos);
     m.quaternion.copy(cardQuat(false, 0));

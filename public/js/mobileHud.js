@@ -84,6 +84,8 @@ export class MobileHud {
       if (w.stance) act = { label: w.myDartsTurn() ? 'Steady' : 'Step back', icon: w.myDartsTurn() ? '🫁' : '↩️', run: () => (w.myDartsTurn() ? this.api.steady() : this.api.stepBack()) };
       else if (w.nearSeat) act = { label: w.nearSeat.table === 'poker' ? 'Cards' : w.nearSeat.table === 'pool' ? 'Play' : 'Sit', icon: TABLES[w.nearSeat.table].icon, run: this.api.useNearby };
       else if (w.nearOche) act = { label: 'Darts', icon: '🎯', run: this.api.useNearby };
+      else if (w.nearCat) act = { label: 'Pet', icon: '🐈', run: this.api.useNearby };
+      else if (w.nearWheel) act = { label: 'Spin', icon: '🎡', run: this.api.useNearby };
       else if (w.nearMachine) act = { label: 'Cigarettes', icon: '🚬', run: this.api.useNearby };
       else if (w.nearBar) act = me.drink ? { label: 'Put down', icon: '⬇️', run: () => this.api.drink('drop') } : { label: 'Drink', icon: '🍸', run: this.api.useNearby };
     }

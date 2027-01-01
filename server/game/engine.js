@@ -123,7 +123,7 @@ class Game {
       from.cash -= amount;
       if (to) to.cash += amount;
       this.addLog(`${from.name} paid ${this.money(amount)} ${to ? `to ${to.name}` : 'to the bank'}${reason ? ` (${reason})` : ''}.`);
-      this.emit({ t: 'pay', from: from.id, to: to ? to.id : null, amount });
+      this.emit({ t: 'pay', from: from.id, to: to ? to.id : null, amount, rent: /^rent /.test(reason || '') });
     } else {
       this.debts.push({ debtor: from.id, creditor: to ? to.id : null, amount, reason: reason || 'payment' });
       this.addLog(`${from.name} owes ${this.money(amount)} ${to ? `to ${to.name}` : 'to the bank'} and must raise money.`);
@@ -540,7 +540,7 @@ class Game {
     if (winner && !winner.bankrupt && winner.cash >= a.highBid) {
       winner.cash -= a.highBid;
       this.props[a.space].owner = winner.id;
-      this.emit({ t: 'buy', pid: winner.id, space: a.space });
+      this.emit({ t: 'buy', pid: winner.id, space: a.space, auction: true });
       this.addLog(`${winner.name} won ${this.B.label(a.space)} for ${this.money(a.highBid)}.`);
     } else {
       this.addLog(`No one bought ${this.B.label(a.space)}.`);
@@ -651,7 +651,7 @@ class Game {
     if (creditor && !creditor.bankrupt) creditor.cash += d.amount;
     this.debts.splice(this.debts.indexOf(d), 1);
     this.addLog(`${p.name} paid ${this.money(d.amount)} ${creditor ? `to ${creditor.name}` : 'to the bank'}.`);
-    this.emit({ t: 'pay', from: p.id, to: creditor ? creditor.id : null, amount: d.amount });
+    this.emit({ t: 'pay', from: p.id, to: creditor ? creditor.id : null, amount: d.amount, rent: /^rent /.test(d.reason) });
   }
 
   a_bankrupt(p) {

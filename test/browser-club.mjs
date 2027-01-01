@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { startKit, sleep } from './browserKit.mjs';
 import * as play from './clubPlay.mjs';
 
-const GROUPS = ['werewolf', 'poker', 'liars', 'blackjack', 'pool', 'spy', 'map'];
+const GROUPS = ['werewolf', 'poker', 'liars', 'blackjack', 'pool', 'spy', 'map', 'life'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -51,7 +51,13 @@ try {
   await kit.until(A, `Boolean(document.querySelector('#h-go'))`, 5000);
   await A(`document.querySelector('#h-go').click()`);
   await kit.until(A, 'Boolean(__app.code && __app.world && __app.world.ready && __app.room && __app.socket.connected)', 60000, 'the room');
-  if (group === 'map') {
+  if (group === 'life') {
+    await play.life(D);
+    for (const t of ['me', 'ach', 'locker', 'record']) {
+      await A('__app.imm.onMenuAction("profile")'); await kit.until(A, `document.querySelector('.pf-tabs')`, 5000, 'the profile');
+      await A(`document.querySelector('[data-pf="${t}"]').click()`); await sleep(200); await D.shot(`profile-${t}`);
+    }
+  } else if (group === 'map') {
     await play.map(D, () => key('keydown', 'KeyM', 'm'));
     await key('keydown', 'KeyM', 'm'); await kit.until(A, `Boolean(document.querySelector('#mini-on'))`, 4000);
     await A(`(() => { const c = document.querySelector('#mini-on'); c.checked = true; c.onchange(); })()`); await key('keydown', 'KeyM', 'm');

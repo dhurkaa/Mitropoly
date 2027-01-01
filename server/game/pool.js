@@ -301,6 +301,9 @@ class PoolTable extends TableGame {
     return null;
   }
 
+  /** Balls the shooter potted fairly (for the statistics). */
+  potted(n) { const s = this.seats[this.game.turn]; if (n && s && this.onPotted) this.onPotted(s.id, n); }
+
   sayFoul(name) {
     this.game.foul = name;
     this.addLog(`Foul by ${this.seats[this.game.turn] ? this.seats[this.game.turn].name : 'the shooter'}: ${name.toLowerCase()}.`);
@@ -324,7 +327,7 @@ class PoolTable extends TableGame {
     this.cueBack();
     const toRail = Object.keys(res.rails).filter((n) => n !== '0').length;
     const legal = res.down.some((b) => b.n > 0) || toRail >= 4;
-    if (foul) this.sayFoul(foul);
+    if (foul) this.sayFoul(foul); else this.potted(res.down.filter((b) => b.n > 0).length);
     if (!legal) {
       if (!foul) this.step(1300, { t: 'foul', name: 'Not a legal break', seat: g.turn, say: 'Not a legal break' });
       g.hand = foul ? (this.kitchen ? 'kitchen' : 'any') : null;
@@ -371,13 +374,14 @@ class PoolTable extends TableGame {
       if (!eight) this.winFrame(rival, 'The 8 left the table');
       else if (foul) { this.sayFoul(foul); this.winFrame(rival, 'The 8 went down on a foul'); } else if (!onEight) this.winFrame(rival, 'The 8 went down too early');
       else if (eight.pocket !== g.called) this.winFrame(rival, 'The 8 went in the wrong pocket');
-      else this.winFrame(g.team, 'The 8, where it was called');
+      else { this.potted(1); this.winFrame(g.team, 'The 8, where it was called'); }
       return;
     }
     this.putBack(res.off);
     this.cueBack();
     if (foul) { this.sayFoul(foul); this.giveTurn(rival, 'any'); return; }
     const potted = res.down.filter((b) => b.n > 0);
+    this.potted(potted.filter((b) => !T.group || groupOf(b.n) === T.group).length);
     if (!T.group && potted.length) {
       T.group = groupOf(potted[0].n);
       g.teams[rival].group = other(T.group);
@@ -421,7 +425,7 @@ class PoolTable extends TableGame {
     winners.forEach((p) => { const s = this.session[p.id] = this.session[p.id] || { wins: 0 }; s.name = p.name; s.wins += 1; });
     this.step(1500, { t: 'match', team, pot });
     this.addLog(`${this.names(team)} ${winners.length > 1 ? 'win' : 'wins'} the match${pot ? ` and ${pot} Maka` : ''}.`);
-    if (this.onOver) this.onOver({ winners: winners.map((p) => p.id), losers: g.teams[1 - team].players.map((p) => p.id), pot });
+    if (this.onOver) this.onOver({ winners: winners.map((p) => p.id), losers: g.teams[1 - team].players.map((p) => p.id), pot, frames: g.frame });
     g.pot = 0;
     this.deadline = this.readyAt + OVER_MS;
   }

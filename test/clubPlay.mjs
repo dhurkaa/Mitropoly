@@ -205,7 +205,7 @@ export async function werewolf(D) {
 export async function map(D, open) {
   const { P, ok } = D;
   await open(); await until(D, `document.querySelectorAll('.map-go').length > 0`, 4000, 'the map');
-  ok(await P(`document.querySelectorAll('.map-go').length`) === 9, 'the map lists the seven tables, the darts and the bar');
+  ok(await P(`document.querySelectorAll('.map-go').length`) === 10, 'the map lists the eight tables, the darts and the bar');
   await D.screen('the map', ['#club-map']); await D.shot('map');
   await P(`window.__most = 0; window.__zt = setInterval(() => { __most = Math.max(__most, __app.world.venue.visible.size); }, 50)`);
   await D.press('.map-go[data-go="liars"]');
@@ -358,4 +358,49 @@ export async function pool(D) {
   await must(D, 'stand', null);
   ok(await until(D, '!__app.world.mySeat()', 4000, 'her to leave').catch(() => false), 'and she walks away');
   await noErrors(D);
+}
+
+/** What the club does besides the tables: the wheel, the cat, the rope, levels and the profile. */
+export async function life(D) {
+  const { P, ok } = D;
+  const go = (x, z, yaw, pitch = 0) => P(`(() => { const m = __app.world.me; m.x = ${x}; m.z = ${z}; m.yaw = ${yaw}; m.pitch = ${pitch}; })()`);
+  await until(D, '__app.progress.view', 8000, 'the profile');
+  ok(await P('__app.progress.view.level') === 1 && await P('__app.progress.view.day.length') === 3, 'a new player starts at level 1 with three challenges for today');
+  const before = await P('__app.wallet.maka');
+  await go(6.6, -8.9, 0, 0.12); await sleep(1200);
+  ok(await P('__app.world.nearWheel') && /wheel/i.test(await P('__app.world.promptHtml || document.querySelector("#m-use").textContent')) || D.phone, 'at the wheel you can spin it');
+  await D.shot('wheel');
+  await P('__app.progress.spin()');
+  await until(D, '__app.world.life.wheel.spinning', 3000, 'the wheel turning'); await sleep(1500); await D.shot('wheel-turning');
+  await until(D, `document.querySelector('.pg-card.spin, .pg-xp:not(.hidden)')`, 12000, 'the prize'); await D.shot('wheel-prize');
+  await until(D, '__app.progress.view.spun', 6000, 'the spin in the profile');
+  const at = await P(`(() => { const PD = __app.world.life; const a = PD.wheel.angle / (Math.PI * 2) * 12; return ((Math.round(a) % 12) + 12) % 12; })()`);
+  ok(await P('__app.progress.view.xp > 0 || __app.wallet.maka > ' + before + ' || __app.progress.view.own.length > 5'), `the prize is paid out (stopped at ${at})`);
+  const again = await P(`new Promise((r) => __app.socket.emit('spin', null, r))`);
+  ok(!again.ok, 'only one spin a day');
+  // The cat
+  await P(`__app.world.life.catTo(0, true)`);
+  const walks = await P(`(async () => { const L = __app.world.life, p = L.cat.group.position; const out = []; for (let i = 1; i < 9; i++) { L.catTo(0, true); L.catTo(i); out.push(L.cat.path.length); } L.catTo(0, true); L.catTo(4); const x = p.x; await new Promise((r) => setTimeout(r, 1500)); return [out, Math.hypot(p.x - x) > 0.3]; })()`);
+  ok(walks[0].every((n) => n > 1) && walks[1], 'the cat walks to each of her spots', JSON.stringify(walks));
+  await P(`__app.world.life.catTo(0, true)`);
+  await P(`(() => { const c = __app.world.life.cat.group.position, m = __app.world.me; m.x = c.x - 0.7; m.z = c.z - 0.9; m.yaw = Math.atan2(-(c.x - m.x), -(c.z - m.z)); m.pitch = -0.75; })()`); await sleep(1200);
+  await D.shot('cat');
+  // A friend walks in: their level and title are on the name tag, and the bouncer announces them.
+  await friends(D, 1, 'blackjack', [3, 0]);
+  ok(await until(D, `/Hama/.test((document.querySelector('.pg-banner') || {}).innerText || '')`, 9000, 'the entrance').catch(() => false), 'the club announces who walks in');
+  ok(await P(`[...__app.world.players.values()].every((e) => e.avatar.card && e.avatar.card.level >= 1)`), 'everybody wears their level');
+  await P(`[...__app.world.players].forEach(([id, e]) => { if (id !== __app.session.clientId) { e.avatar.setCard(41, 'The Tax Collector'); __app.world.life.victory(id, 'confetti'); } })`);
+  await P(`(() => { const w = __app.world; const a = w.mine().avatar.group.position; const b = [...w.players].find(([id]) => id !== w.localId)[1].avatar.group.position; w.me.yaw = Math.atan2(-(b.x - a.x), -(b.z - a.z)); w.me.pitch = -0.05; })()`); await sleep(500); await D.shot('tag');
+  await P(`__b.forEach((s) => s.close())`); await must(D, 'stand', null); await sleep(600);
+  // The rope
+  await go(1.5, 15.3, -Math.PI / 2); await sleep(1500); await D.shot('rope');
+  await P(`(() => { const w = __app.world; for (let i = 0; i < 60; i++) { if (w.canStand(w.me.x + 0.06, w.me.z)) w.me.x += 0.06; } })()`);
+  ok(await P('__app.world.me.x') < 2.9, 'the rope keeps you out of the VIP Lounge');
+  // Victory, a new tier, the power cut
+  await go(-2, -1, 2.4); await P(`__app.progress.message({ t: 'tier', id: __app.session.clientId, tier: 'gold', level: 20 })`); await sleep(500); await D.shot('tier');
+  await sleep(3500);
+  await go(3, 4, -0.75, -0.2); await P(`__app.progress.life({ t: 'dark', ms: 60000 })`); await sleep(1600); await D.shot('dark');
+  await P(`__app.progress.life({ t: 'dark', ms: 0 })`); await sleep(1200);
+  ok(await P('__app.world.life.darkNow') === 0, 'the lights come back');
+  await P(`__app.progress.message({ t: 'ach', id: 'cat100' })`); await P(`__app.progress.message({ t: 'xp', n: 25, why: '♠ Poker', total: 430, level: 4 })`); await sleep(700); await D.shot('toasts');
 }

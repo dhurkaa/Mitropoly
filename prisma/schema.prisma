@@ -29,6 +29,7 @@ model PokerPlayer {
   darts21Best  Int      @default(0) // retired: the old Cricket-Style 21 best (fewest darts), kept so old rows still load
   darts21Points Int     @default(0) // 21 personal best in points (0 = none yet)
   darts21Marks  Int     @default(0) // 21 personal best in marks (0 = none yet)
+  progress     Json? // levels, achievements, challenges, cosmetics (server/progress.js)
   updatedAt    DateTime @updatedAt
 }
 

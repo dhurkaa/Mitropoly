@@ -52,6 +52,7 @@ export class Overview {
       const s = this.app.club[t];
       if (s && s.seats.some(Boolean)) cards.push(`<section><h4>${TABLES[t].icon} ${TABLES[t].name}</h4>${this.app.clubHud.scores(t)}</section>`);
     });
+    if (this.app.progress) cards.push(this.app.progress.challengesHtml());
     cards.push(`<section><h4>🏠 Tables</h4>${[...Object.entries(TABLES), ['darts', { icon: '🎯', name: 'Darts' }]].map(([k, T]) => `<div class="ov-row"><span>${T.icon} ${T.name} <small>${esc(placeLine(this.app, k))}</small></span><button class="btn small" data-go="${k}">Go there</button></div>`).join('')}</section>`);
     const html = `<div class="ov-box"><header><div><h3>${esc(room.settings.lobbyName)}</h3><span class="muted">Code <b class="code">${room.code}</b></span></div><button class="x" data-close aria-label="Close">✕</button></header><div class="ov-grid">${cards.join('')}</div></div>`;
     if (html !== this.html) { this.html = html; const box = this.el.querySelector('.ov-box'); const top = box ? box.scrollTop : 0; this.el.innerHTML = html; this.el.firstChild.scrollTop = top; }

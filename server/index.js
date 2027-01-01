@@ -6,7 +6,7 @@ const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
 const { CLUB, RoomManager, sanitizeAvatar, sanitizeImage, sanitizeName, EMOTES } = require('./rooms');
-const { PlayerStore } = require('./store');
+const { PlayerStore, publicStats } = require('./store');
 const { sendState } = require('./diff');
 const { compressed, serviceWorker } = require('./shell');
 const { limiter } = require('./rateLimit');
@@ -35,7 +35,7 @@ const AGE = PROD ? 3600 : 0;
  * Rule files shared with the browser (dart scoring, Okey hand checks): the same CommonJS file
  * the server runs, wrapped as an ES module. The server and the players can never disagree.
  */
-const SHARED = { 'dartsBoard.js': 'game/dartsBoard.js', 'okeyRules.js': 'game/okeyRules.js', 'roomSpots.js': 'game/roomSpots.js', 'poolPhysics.js': 'game/poolPhysics.js' };
+const SHARED = { 'dartsBoard.js': 'game/dartsBoard.js', 'okeyRules.js': 'game/okeyRules.js', 'roomSpots.js': 'game/roomSpots.js', 'poolPhysics.js': 'game/poolPhysics.js', 'progressData.js': 'game/progressData.js' };
 /**
  * Bundles of server files that require each other (CommonJS), served as one ES module with a
  * tiny require: the board editor checks boards with exactly the code the server uses.
@@ -390,6 +390,57 @@ io.on('connection', (socket) => {
     const { room, player } = ctx(socket);
     throttle(socket, 'club');
     room.tipDealer(player.id, Number(payload.amount));
+  }));
+
+  // ---- your profile: from the menu as well as from inside a lobby ----
+  /** { op: 'get' | 'title' | 'wear' | 'buy' | 'reroll', id }. Only with the player's own key. */
+  socket.on('profile', safe(async (payload = {}) => {
+    throttle(socket, 'profile');
+    const { clientId, secret, op, id } = payload || {};
+    await admit({ clientId, secret });
+    const room = socket.data.roomCode && socket.data.clientId === clientId ? rooms.get(socket.data.roomCode) : null;
+    const pr = room ? room.progress : rooms.progress;
+    const rec = store.peek(clientId);
+    if (!rec) return { profile: null }; // a new player: nothing saved yet
+    if (op === 'title') pr.setTitle(clientId, id);
+    else if (op === 'wear') pr.wear(clientId, id);
+    else if (op === 'reroll') pr.reroll(clientId, id);
+    else if (op === 'buy') {
+      pr.buy(clientId, id, (n) => {
+        if (room) { room.spend(clientId, n, 'that'); return; }
+        if (store.activeLobby(clientId)) throw new Error('You are at a table in a lobby: buy it there');
+        if (rec.chips < n) throw new Error(`You need ${n} Maka for that (you have ${rec.chips})`);
+        store.update(clientId, { chips: rec.chips - n });
+      });
+    }
+    if (room && op !== 'get') room.broadcastRoom();
+    return { profile: pr.view(clientId), maka: room ? room.walletOf(clientId) : rec.chips, stats: publicStats(rec), darts21: [rec.darts21Points, rec.darts21Marks] };
+  }));
+
+  /** Which of the lobbies you were in are still open. You have to know the code, as for joining. */
+  socket.on('lobbies', safe((payload = {}) => {
+    throttle(socket, 'profile');
+    const codes = Array.isArray(payload && payload.codes) ? payload.codes.slice(0, 6).map(String) : [];
+    return { open: codes.map((c) => rooms.get(c)).filter(Boolean).map((r) => ({ code: r.code, name: r.settings.lobbyName, host: (r.players.get(r.hostId) || {}).name || '', players: [...r.players.values()].filter((p) => p.connected).length, playing: r.inMonopoly(payload.clientId) })) };
+  }));
+
+  /** The daily wheel by the bar. */
+  socket.on('spin', safe(() => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'profile');
+    return room.spinWheel(player.id);
+  }));
+
+  socket.on('petCat', safe(() => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'profile');
+    room.life.pet(player.id);
+  }));
+
+  socket.on('vipGuest', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'profile');
+    room.bringGuest(player.id, String((payload || {}).id));
   }));
 
   /** The host's own secret locations for the Spy table. */

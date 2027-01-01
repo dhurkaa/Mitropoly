@@ -19,6 +19,7 @@ const RULES = {
   voiceLine: [14, 0.5],  // 7 lines uploaded on join, then the odd re-record
   lobby: [6, 0.1],       // create / join
   club: [20, 6],         // Blackjack, Spy, Werewolf, Liar's Table: every action re-sends the table
+  profile: [20, 3],      // your profile, titles, the locker, recent lobbies
   boards: [20, 1],       // the board editor: list, open, save, delete, import (saves carry pictures)
 };
 

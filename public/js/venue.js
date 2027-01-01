@@ -602,7 +602,7 @@ export class Venue {
     }
     if (!moving) this.fade = Math.min(1, (this.fade ?? 0) + dt * 5);
     const now = STYLE[this.lampZone || zone];
-    this.lamps.forEach(({ l }, i) => { l.intensity = now.lamps[i][4] * this.fade * this.dim * ((this.zoneDim && this.zoneDim[this.lampZone]) ?? 1) * (this.lampZone === 'liars' && i === 0 ? this.flicker ?? 1 : 1); });
+    this.lamps.forEach(({ l }, i) => { l.intensity = now.lamps[i][4] * this.fade * this.dim * (1 - (this.dark || 0) * 0.82) * ((this.zoneDim && this.zoneDim[this.lampZone]) ?? 1) * (this.lampZone === 'liars' && i === 0 ? this.flicker ?? 1 : 1); });
     return changed || moved;
   }
 

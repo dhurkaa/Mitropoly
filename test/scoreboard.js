@@ -116,11 +116,14 @@ silence();
     let seed = 11 + game;
     const rng = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
     const exp = {}; // independent bookkeeping per player
+    // Prizes for challenges land in the same stack, but they are not won at poker.
+    const credit = room.credit.bind(room);
+    room.credit = (id, n) => { exp[id].prize += n; credit(id, n); };
     for (const [i, id] of ids.entries()) {
       join(room, id);
       store.create(id, `secret-of-${id}`, id, 100 + Math.floor(rng() * 900)); // they arrive with different saved bankrolls
       await room.sit(id, 'poker', i);
-      exp[id] = { start: room.poker.seatChips(id), rebuyChips: 0, rebuys: 0, lost: 0, left: null };
+      exp[id] = { start: room.poker.seatChips(id), rebuyChips: 0, rebuys: 0, lost: 0, left: null, prize: 0 };
     }
     const seated = (id) => room.poker.seatChips(id) !== null;
     let before = null;
@@ -133,7 +136,7 @@ silence();
       ids.forEach((id) => {
         const r = rows.find((x) => x.id === id);
         const e = exp[id];
-        const now = (seated(id) ? room.poker.seatChips(id) : e.left) + room.poker.inPot(id);
+        const now = (seated(id) ? room.poker.seatChips(id) : e.left) + room.poker.inPot(id) - e.prize;
         assert.strictEqual(r.profit, now - e.start - e.rebuyChips, `${label}: profit of ${id}`);
         assert.strictEqual(r.rebuys, e.rebuys, `${label}: rebuys of ${id}`);
         assert.strictEqual(r.lost, e.lost, `${label}: loss of ${id}`);
@@ -147,7 +150,7 @@ silence();
           // hand over: each player's net from their stack before and after
           Object.entries(before).forEach(([id, b]) => {
             const after = seated(id) ? room.poker.seatChips(id) : exp[id].left;
-            const net = after - b;
+            const net = after - exp[id].prize - b;
             if (net < 0) exp[id].lost += -net;
           });
           const r = room.poker.hand && room.poker.hand.results;
@@ -173,7 +176,7 @@ silence();
         if (room.poker.tick() && room.poker.phase === 'playing') {
           hands++;
           before = {};
-          room.poker.hand.players.forEach((p) => { before[p.id] = room.poker.seatChips(p.id) + room.poker.inPot(p.id); });
+          room.poker.hand.players.forEach((p) => { before[p.id] = room.poker.seatChips(p.id) + room.poker.inPot(p.id) - exp[p.id].prize; });
           check(`start of hand ${hands}`);
         }
         continue;

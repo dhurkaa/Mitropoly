@@ -3,6 +3,7 @@ import { TurnedSmooth, Box, Rounded, Cushion } from './geo.js';
 import { createToken } from './avatar.js';
 import { mergeStatic } from './perf.js';
 import * as TX from './textures.js';
+import PD from '/shared/progressData.js';
 import { enhance, surface } from './materials.js';
 import { simulateThrow } from './dicePhysics.js';
 import {
@@ -39,10 +40,10 @@ function wrapText(g, text, maxW) {
   return lines;
 }
 
-function dieFace(n) {
+function dieFace(n, a = '#fafafa', b = '#c62828') {
   return TX.canvasTex(128, 128, (g) => {
-    g.fillStyle = '#fafafa'; g.fillRect(0, 0, 128, 128);
-    g.fillStyle = '#c62828';
+    g.fillStyle = a; g.fillRect(0, 0, 128, 128);
+    g.fillStyle = b;
     const P = { 1: [[64, 64]], 2: [[34, 34], [94, 94]], 3: [[30, 30], [64, 64], [98, 98]], 4: [[34, 34], [94, 34], [34, 94], [94, 94]], 5: [[32, 32], [96, 32], [64, 64], [32, 96], [96, 96]], 6: [[34, 28], [94, 28], [34, 64], [94, 64], [34, 100], [94, 100]] }[n];
     P.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 13, 0, Math.PI * 2); g.fill(); });
   });
@@ -314,8 +315,16 @@ export class MonopolyTable {
     });
   }
 
+  /** The dice of whoever rolls (the locker); made once for each kind. */
+  dieMats(id = PD.DEFAULTS.dice) {
+    const made = this.dieSets = this.dieSets || {};
+    const c = PD.cosmetic(id) || PD.cosmetic(PD.DEFAULTS.dice);
+    if (!made[c.id]) made[c.id] = DIE_FACES.map((n) => new THREE.MeshStandardMaterial({ map: c.id === PD.DEFAULTS.dice ? dieFace(n) : dieFace(n, c.look.a, c.look.b), roughness: 0.3 }));
+    return made[c.id];
+  }
+
   buildDice() {
-    const mats = DIE_FACES.map((n) => new THREE.MeshStandardMaterial({ map: dieFace(n), roughness: 0.3 }));
+    const mats = this.dieMats();
     this.dice = [0, 1].map((k) => {
       const d = new THREE.Mesh(Rounded(DIE_SIZE, DIE_SIZE, DIE_SIZE, 3, 0.025), mats);
       d.castShadow = true;
@@ -366,6 +375,8 @@ export class MonopolyTable {
    * (or null for a bonus roll). Returns when the dice settle.
    */
   rollDice(values, getHand, avatar) {
+    const mats = this.dieMats(avatar && avatar.look && avatar.look.dice);
+    this.dice.forEach((d) => { d.material = mats; });
     const now = performance.now();
     const shakeMs = getHand ? 900 : 0;
     if (avatar) avatar.play('shake', shakeMs / 1000 + 0.1);

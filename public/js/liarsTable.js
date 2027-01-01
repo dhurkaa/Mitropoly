@@ -125,7 +125,7 @@ export class LiarsTable extends ClubTable {
   deal(k, n) { // n cards, face down
     const row = this.rows[k];
     while (row.length > n) row.pop().removeFromParent();
-    while (row.length < n) { const m = makeCard('??'); m.quaternion.copy(cardQuat(false, this.seats[k].yaw)); m.position.set(0, TOP + 0.06, 0); this.root.add(m); row.push(m); }
+    while (row.length < n) { const m = makeCard('??', this.look && this.look(k).back); m.quaternion.copy(cardQuat(false, this.seats[k].yaw)); m.position.set(0, TOP + 0.06, 0); this.root.add(m); row.push(m); }
     return row;
   }
   sweepPile() { this.pile.forEach((m) => this.tween(m, { to: new THREE.Vector3(0.06, TOP + 0.003, 0.05), dur: 200, done: () => m.removeFromParent() })); this.pile = []; this.under = 0; if (this.old) { this.old.forEach((m) => m.removeFromParent()); this.old = []; } }
@@ -146,7 +146,7 @@ export class LiarsTable extends ClubTable {
         const gap = Math.min(80, (ms * 0.65) / (ev.seats.length * 5));
         for (let n = 0; n < 5; n++) {
           ev.seats.forEach((k) => {
-            const m = makeCard('??');
+            const m = makeCard('??', this.look && this.look(k).back);
             m.position.set(0, TOP + 0.05, 0);
             m.quaternion.copy(cardQuat(false, 0));
             this.root.add(m);

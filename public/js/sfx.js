@@ -52,7 +52,7 @@ function env(c, dest, t, { attack = 0.002, dur, gain }) {
   return g;
 }
 
-function tone(c, dest, t, { f, f2, type = 'sine', dur = 0.1, gain = 0.2, attack = 0.002 }) {
+export function tone(c, dest, t, { f, f2, type = 'sine', dur = 0.1, gain = 0.2, attack = 0.002 }) {
   const o = c.createOscillator();
   o.type = type;
   o.frequency.setValueAtTime(f, t);
@@ -459,6 +459,16 @@ const SOUNDS = {
   howl(c, d, t) { tone(c, d, t, { type: 'triangle', f: 330, f2: 620, attack: 0.25, dur: 0.6, gain: 0.07 }); return tone(c, d, t + 0.75, { type: 'triangle', f: 620, f2: 360, attack: 0.08, dur: 1.5, gain: 0.07 }) + 0.75; },
   rooster(c, d, t) { [[700, 0.12], [940, 0.12], [1180, 0.3], [820, 0.45]].reduce((k, [f, dur]) => { tone(c, d, t + k, { type: 'sawtooth', f, f2: f * 0.94, dur, gain: 0.03 }); return k + dur + 0.03; }, 0); return 1.2; },
   paper(c, d, t) { hiss(c, d, t, { type: 'bandpass', f: 3200, f2: 1800, q: 0.7, attack: 0.03, dur: 0.12, gain: 0.12 }); hiss(c, d, t + 0.13, { type: 'highpass', f: 2600, attack: 0.02, dur: 0.08, gain: 0.08 }); return 0.3; },
+
+  // ---- the club ----
+  fanfare(c, d, t) { [[0, 392], [0.14, 392], [0.28, 392], [0.42, 523], [0.72, 466], [0.9, 523], [1.05, 659]].forEach(([k, f], i) => [1, 1.5].forEach((m) => tone(c, d, t + k, { type: 'sawtooth', f: f * m, attack: 0.02, dur: i === 6 ? 0.9 : i === 3 ? 0.3 : 0.14, gain: 0.03 }))); return 2; },
+  purr(c, d, t) { for (let i = 0; i < 22; i++) hiss(c, d, t + i * 0.042, { type: 'lowpass', f: 190 + Math.sin(i * 0.3) * 50, dur: 0.03, gain: 0.3 }); return 0.95; },
+  meow(c, d, t) { tone(c, d, t, { type: 'sawtooth', f: 520, f2: 820, attack: 0.06, dur: 0.2, gain: 0.03 }); return tone(c, d, t + 0.17, { type: 'sawtooth', f: 820, f2: 430, attack: 0.03, dur: 0.38, gain: 0.03 }) + 0.17; },
+  bell(c, d, t) { [0, 0.28, 0.56].forEach((k) => [880, 2217, 3520].forEach((f, i) => tone(c, d, t + k, { f, dur: 0.9 / (i + 1), gain: 0.12 / (i + 1) }))); return 1.5; },
+  powerDown(c, d, t) { tone(c, d, t, { f: 90, f2: 45, dur: 0.16, gain: 0.5 }); hiss(c, d, t, { type: 'lowpass', f: 700, dur: 0.1, gain: 0.3 }); return tone(c, d, t + 0.06, { type: 'sawtooth', f: 220, f2: 36, dur: 0.9, gain: 0.05 }) + 0.06; },
+  powerUp(c, d, t) { tone(c, d, t, { type: 'sawtooth', f: 50, f2: 118, attack: 0.2, dur: 0.7, gain: 0.06 }); tone(c, d, t + 0.6, { type: 'square', f: 1200, dur: 0.02, gain: 0.08 }); return 0.8; },
+  levelUp(c, d, t) { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(c, d, t + i * 0.09, { type: 'triangle', f, dur: i === 4 ? 0.6 : 0.16, gain: 0.1 })); return 1; },
+  peg(c, d, t) { hiss(c, d, t, { type: 'bandpass', f: 2400, q: 2, dur: 0.02, gain: 0.3 }); tone(c, d, t, { type: 'triangle', f: 1100, f2: 700, dur: 0.03, gain: 0.1 }); return 0.05; },
 
   // ---- interface cues ----
   /** The rebuy button lights up again. */

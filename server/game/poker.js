@@ -407,14 +407,14 @@ class PokerGame {
   }
 
   /** Report who put what in and who won what (bankrolls and the scoreboard listen). */
-  finishHand(winnings) {
+  finishHand(winnings, evals = null) {
     if (!this.onHandEnd) return;
     const h = this.hand;
     const players = h.players.map((p) => {
       const s = this.seatOf(p.id);
-      return { id: p.id, name: p.name, put: p.total, won: winnings.get(p.id) || 0, chips: s >= 0 ? this.seats[s].chips : null };
+      return { id: p.id, name: p.name, put: p.total, won: winnings.get(p.id) || 0, chips: s >= 0 ? this.seats[s].chips : null, folded: p.folded, allIn: Boolean(p.allIn), hole: p.hole, cat: evals && evals.has(p.id) ? evals.get(p.id).score[0] : null };
     });
-    this.onHandEnd({ handNo: h.no, players });
+    this.onHandEnd({ handNo: h.no, byFold: !evals, players }); // (stays on the server: it has everybody's cards)
   }
 
   /** Chips this player has in the pot of the hand being played (0 between hands). */
@@ -493,7 +493,7 @@ class PokerGame {
     this.emit({ t: 'win', winners: winnersList, showdown: true });
     this.phase = 'showdown';
     this.nextHandAt = this.ready() + (this.pace ? NEXT_HAND_MS : SHOWDOWN_MS);
-    this.finishHand(winnings);
+    this.finishHand(winnings, evals);
   }
 
   // ---------- timers ----------

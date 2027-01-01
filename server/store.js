@@ -3,7 +3,8 @@
 /**
  * Saved players, keyed by the player ID the browser keeps in localStorage: the poker bankroll
  * (which is also everyone's Maka wallet), poker stats, the rebuy cooldown, the cigarettes
- * they carry and their darts personal bests (21: highest total in points and in marks).
+ * they carry, their darts personal bests (21: highest total in points and in marks) and their
+ * progress (levels, achievements, challenges, cosmetics: see progress.js).
  *
  *   - PostgreSQL through Prisma when DATABASE_URL is set (e.g. a Render Postgres database).
  *   - Otherwise a JSON file (data/players.json) for running on your own PC.
@@ -30,7 +31,7 @@ function hashKey(secret) {
 function blank(id, keyHash, name, chips) {
   return {
     id, keyHash, name, chips, handsPlayed: 0, handsWon: 0, biggestPot: 0, totalWon: 0, rebuys: 0,
-    rebuyStep: 0, lastRebuyAt: 0, rebuyReadyAt: 0, cigarettes: 0, packs: 0, darts21Best: 0, darts21Points: 0, darts21Marks: 0, updatedAt: new Date().toISOString(),
+    rebuyStep: 0, lastRebuyAt: 0, rebuyReadyAt: 0, cigarettes: 0, packs: 0, darts21Best: 0, darts21Points: 0, darts21Marks: 0, progress: {}, updatedAt: new Date().toISOString(),
   };
 }
 
@@ -38,6 +39,7 @@ function blank(id, keyHash, name, chips) {
 function upgrade(rec) {
   if (!rec) return rec;
   EXTRA_FIELDS.forEach((k) => { if (!Number.isFinite(Number(rec[k]))) rec[k] = 0; else rec[k] = Number(rec[k]); });
+  if (!rec.progress || typeof rec.progress !== 'object') rec.progress = {};
   return rec;
 }
 
@@ -127,6 +129,7 @@ class PrismaBackend {
     for (const col of ['"rebuyStep" INTEGER NOT NULL DEFAULT 0', '"lastRebuyAt" BIGINT NOT NULL DEFAULT 0', '"rebuyReadyAt" BIGINT NOT NULL DEFAULT 0', '"cigarettes" INTEGER NOT NULL DEFAULT 0', '"packs" INTEGER NOT NULL DEFAULT 0', '"darts21Best" INTEGER NOT NULL DEFAULT 0', '"darts21Points" INTEGER NOT NULL DEFAULT 0', '"darts21Marks" INTEGER NOT NULL DEFAULT 0']) {
       await this.db.$executeRawUnsafe(`ALTER TABLE "PokerPlayer" ADD COLUMN IF NOT EXISTS ${col}`);
     }
+    await this.db.$executeRawUnsafe('ALTER TABLE "PokerPlayer" ADD COLUMN IF NOT EXISTS "progress" JSONB');
   }
 
   async get(id) {
@@ -138,6 +141,7 @@ class PrismaBackend {
     await Promise.all(records.map((r) => {
       const data = { keyHash: r.keyHash, name: r.name };
       ALL_FIELDS.forEach((k) => { data[k] = k === 'lastRebuyAt' || k === 'rebuyReadyAt' ? BigInt(Math.round(r[k] || 0)) : r[k]; });
+      data.progress = r.progress || {};
       return this.db.pokerPlayer.upsert({ where: { id: r.id }, create: { id: r.id, ...data }, update: data });
     }));
   }

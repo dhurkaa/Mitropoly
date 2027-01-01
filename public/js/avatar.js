@@ -3,6 +3,7 @@ import { Cyl, Ball, Pill, Ring3, TurnedSmooth, Box, Rounded, seg, withDetail, de
 import { mergeRig } from './perf.js';
 import { enhance } from './materials.js';
 import { TABLE_POSES } from './avatarPoses.js';
+import PD from '/shared/progressData.js';
 
 /**
  * Caricature character (big droopy nose, bushy beard, floppy hood, skinny limbs, big hands,
@@ -149,22 +150,35 @@ function blobs(points, material) {
   return g;
 }
 
-function nameTexture(name, color, speaking, sub) {
+/** The name on its pill, with the level on the colour of its tier; the title underneath. */
+function nameTexture(name, color, speaking, sub, { level, title, skull } = {}) {
   const c = document.createElement('canvas');
-  c.width = 512; c.height = 128;
+  c.width = 512; c.height = title ? 176 : 128;
   const g = c.getContext('2d');
   // "Eris · 1,240": the money at their table rides along on the name tag.
   if (sub) name = `${name} · ${sub}`;
+  if (skull) name = `💀 ${name}`;
+  const mark = level ? 62 : 0;
   g.font = `700 ${sub ? 46 : 54}px "Segoe UI", system-ui, sans-serif`;
-  const w = Math.min(500, g.measureText(name).width + 76);
+  const w = Math.min(500, g.measureText(name).width + 76 + mark);
   const x = (512 - w) / 2;
   g.fillStyle = speaking ? 'rgba(46,160,67,0.95)' : 'rgba(15,18,28,0.8)';
   g.beginPath(); g.roundRect(x, 18, w, 90, 45); g.fill();
-  if (color) { g.fillStyle = color; g.beginPath(); g.arc(x + 42, 63, 15, 0, Math.PI * 2); g.fill(); }
+  if (level) {
+    g.fillStyle = PD.tierOf(level).color; g.beginPath(); g.arc(x + 47, 63, 32, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#14161f'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.save(); g.font = '800 36px Fredoka, "Segoe UI", sans-serif'; g.fillText(String(level), x + 47, 66); g.restore();
+  }
+  if (color) { g.fillStyle = color; g.beginPath(); g.arc(x + 42 + mark, 63, 15, 0, Math.PI * 2); g.fill(); }
   g.fillStyle = '#fff';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(name, 256 + (color ? 16 : 0), 66, 420);
+  g.fillText(name, 256 + (color ? 16 : 0) + mark / 2, 66, 420 - mark);
+  if (title) {
+    g.font = 'italic 600 38px "Segoe UI", system-ui, sans-serif';
+    g.lineWidth = 7; g.lineJoin = 'round'; g.strokeStyle = 'rgba(10,12,20,0.85)'; g.strokeText(title, 256, 146, 490);
+    g.fillStyle = '#ffd98a'; g.fillText(title, 256, 146, 490);
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -654,10 +668,22 @@ export class Avatar {
   refreshTag() {
     if (!this.tag) return;
     const old = this.tag.material.map;
-    this.tag.material.map = nameTexture(this.name || '', this.tagColor, this.speaking, this.tagSub);
+    this.tag.material.map = nameTexture(this.name || '', this.tagColor, this.speaking, this.tagSub, { ...this.card, skull: this.skull });
+    const tall = this.card && this.card.title ? 176 / 512 : 0.25;
+    this.tag.scale.y = tall;
+    this.tag.center.y = 1 - 0.125 / tall; // the title hangs below, the name stays where it was
     this.tag.material.needsUpdate = true;
     if (old) old.dispose();
   }
+
+  /** Level and title (server/progress.js). */
+  setCard(level, title) {
+    if (this.card && this.card.level === level && this.card.title === title) return;
+    this.card = { level, title };
+    this.refreshTag();
+  }
+  /** Your nemesis, on your screen only. */
+  setSkull(on) { if (Boolean(this.skull) !== on) { this.skull = on; this.refreshTag(); } }
 
   /** Play an action: an emote name, or 'shake' / 'throw' for dice. */
   play(name, dur, dir = 0) {
@@ -808,6 +834,16 @@ export class Avatar {
           const s = clamp(k / 0.25, 0, 1);
           mix('shR', lerp(1.35, 0.85, s), 0.1, 0.15); mix('elR', lerp(1.1, 0.05, s), 0, 0);
           mix('handR', lerp(0.3, -0.4, s), 0, 0); mix('spine', 0.32, 0.1, 0);
+          break;
+        }
+        case 'no': // a slow shake of the head, arms folded
+          mix('neck', 0.05, Math.sin(k * 7) * 0.5, 0); mix('shL', 0.75, 0, 0.5); mix('shR', 0.75, 0, -0.5); mix('elL', 1.7, 0.9, 0); mix('elR', 1.7, -0.9, 0);
+          break;
+        case 'pet': { // down to the cat
+          const u = k / a.dur;
+          const w = bump(u, 0, 0.2, 0.75, 1);
+          mixW('spine', 0.95, 0, 0, w); mixW('shR', 1.1, 0, 0.1 + Math.sin(k * 7) * 0.2, w); mixW('elR', 0.2, 0, 0, w); mixW('neck', -0.3, 0, 0, w);
+          mixW('kneeL', -0.9, 0, 0, w); mixW('kneeR', -0.9, 0, 0, w); mixW('hipL', 0.8, 0, 0, w); mixW('hipR', 0.8, 0, 0, w); bodyY -= 0.2 * w;
           break;
         }
         case 'wave':

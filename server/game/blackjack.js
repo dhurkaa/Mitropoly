@@ -433,6 +433,7 @@ class BlackjackTable extends TableGame {
       x.hands += 1;
       if (h.pay > h.bet) x.won += 1;
       if (h.result === 'blackjack') x.blackjack = true;
+      if (h.doubled && h.pay > h.bet) x.doubled = true;
       by.set(h.id, x);
     });
     Object.entries(r.insurance).forEach(([seat, n]) => { by.get(r.hands.find((h) => h.seat === Number(seat)).id).put += n; });
