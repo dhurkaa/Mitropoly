@@ -7,6 +7,17 @@
  */
 const DOWN = Math.PI; // palm to the table (avatar.js turns the hand over)
 export const TABLE_POSES = {
+  // ---- a police raid ----
+  innocent(u, k, mixW, bump) { // hands behind the back, eyes on the ceiling, whistling
+    const w = bump(u, 0, 0.06, 0.92, 1);
+    mixW('shL', -0.5, 0, -0.12, w); mixW('shR', -0.5, 0, 0.12, w); mixW('elL', 0.55, -0.9, 0, w); mixW('elR', 0.55, 0.9, 0, w);
+    mixW('spine', 0.12, Math.sin(k * 1.6) * 0.08, 0, w); mixW('neck', -0.5, Math.sin(k * 0.9) * 0.45, Math.sin(k * 1.6) * 0.07, w);
+  },
+  cuffed(u, k, mixW, bump) { // wrists together in front, head down
+    const w = bump(u, 0, 0.06, 0.94, 1);
+    mixW('shL', 0.5, 0, 0.22, w); mixW('shR', 0.5, 0, -0.22, w); mixW('elL', 0.75, 0.25, 0, w); mixW('elR', 0.75, -0.25, 0, w);
+    mixW('neck', 0.15, Math.sin(k * 1.1) * 0.2, 0, w);
+  },
   // ---- the dealer (standing) ----
   deal(u, k, mixW, bump, dir) { // a card off the shoe with the left, out with the right
     const w = bump(u, 0, 0.25, 0.7, 1);

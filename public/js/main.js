@@ -33,6 +33,7 @@ import { TABLES, CLUB } from './tableList.js';
 import { PoolControls } from './poolHud.js';
 import { clubFieldsHtml, readClubFields, openMap, walkToPlace, openPlaces, savedPlaces, setupMiniMap } from './clubMenus.js';
 import { ProgressHud, showsOn, setShows } from './progressHud.js';
+import { RaidHud } from './raid.js';
 import { Menu, showLoading, rememberLobby } from './menu.js';
 import { MenuScene } from './menuScene.js';
 import { t } from './i18n.js';
@@ -378,6 +379,8 @@ function buildRoom3D(res, loading) {
   });
   setupClub();
   app.progress = new ProgressHud(app);
+  app.raid = new RaidHud(app, { toast, openFloat, closeFloat });
+  if (app.pending.raid) { app.raid.message(app.pending.raid); app.pending.raid = null; }
   app.world.onBouncer = (text) => toast(`💎 “${esc(text)}”`);
   app.world.lines = app.lines;
   app.world.onAnnounce = (text) => announce(text);
@@ -554,6 +557,7 @@ function useNearby() {
   else if (w.nearBar) openDrinkMenu();
   else if (w.nearCat) emit('petCat', null, (r) => { if (!r.ok) toast(`🐈 ${esc(r.error)}`, 'err'); });
   else if (w.nearWheel) app.progress.spin();
+  else if (w.nearLocker) app.raid.openLocker();
   else if (w.nearMachine) openShop('machine');
   else if (w.nearOche || w.stance) dartsKey();
   else return false;
@@ -594,6 +598,7 @@ function onRoom(room) {
   }
   app.world.setRoomPlayers(room.players);
   app.progress.start(room.life);
+  app.raid.room(room.players);
   app.progress.nemesis();
   app.hud.setRoom(room);
   app.poker.setActive(myTable() === 'poker');
@@ -744,6 +749,8 @@ function renderWallet() {
   el.classList.toggle('hidden', !show);
   if (!show) return;
   const cigs = (w.cigarettes || 0) + (w.packs || 0) * 20;
+  const held = w.locked ? Math.ceil((w.locked - (performance.now() - w.at)) / 1000) : 0;
+  if (held > 0) { el.innerHTML = `🔒 <b>0</b> Maka <span class="muted">– confiscated (${Math.floor(held / 60)}:${String(held % 60).padStart(2, '0')})</span>`; return; }
   el.innerHTML = `👛 <b>${Number(w.maka).toLocaleString('en-US')}</b> Maka <span class="muted">·</span> <span class="${cigs ? '' : 'muted'}">🚬 ${cigs} left</span>`;
 }
 
@@ -1461,8 +1468,10 @@ S.on('tip', (t) => app.world && app.world.club.tip(t));
 S.on('progress', (m) => app.progress && app.progress.message(m));
 S.on('wheel', (m) => app.world && app.world.life.spin(m));
 S.on('entrance', (m) => app.progress && app.progress.entrance(m));
+S.on('raid', (m) => { if (app.raid) app.raid.message(m); else if (m.t === 'wall') app.pending.raid = m; });
 S.on('life', (m) => app.progress && app.progress.life(m));
-S.on('wallet', (w) => { app.wallet = w; if (app.hud) renderWallet(); });
+S.on('wallet', (w) => { app.wallet = w; w.at = performance.now(); if (app.hud) renderWallet(); });
+setInterval(() => { if (app.wallet && app.wallet.locked && app.hud && app.room) renderWallet(); }, 1000);
 S.on('smokeFx', (fx) => {
   if (!app.world) return;
   app.world.smokeFx(fx);

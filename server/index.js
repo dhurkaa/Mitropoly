@@ -195,6 +195,7 @@ function enterRoom(socket, room, payload) {
   const images = [...room.players.values()].filter((o) => o.image).map((o) => ({ id: o.id, image: o.image, version: o.imageVersion }));
   socket.emit('images', images);
   socket.emit('chatHistory', room.chat);
+  if (room.raid.wall.length) socket.emit('raid', { t: 'wall', wall: room.raid.wall });
   if (p.image) socket.to(room.channel).emit('avatarImage', { id: p.id, image: p.image, version: p.imageVersion });
   room.broadcastRoom();
   sendState(socket, 'monopoly', room.monopoly ? room.monopoly.snapshot() : null);
@@ -271,10 +272,10 @@ io.on('connection', (socket) => {
     if (!room || !t || typeof t !== 'object' || !allow(socket.data, 'move')) return;
     const player = room.players.get(socket.data.clientId);
     if (!player) return;
-    player.transform = {
+    player.transform = room.raid.hold(player, {
       x: finite(t.x, -36, 16), y: finite(t.y, -5, 10), z: finite(t.z, -12, 26),
       ry: finite(t.ry, -100, 100), rx: finite(t.rx, -2, 2), m: finite(t.m, 0, 2),
-    };
+    });
     const cm = (v) => Math.round(v * 100) / 100; // centimetres are plenty, and much less data
     const p = player.transform;
     socket.volatile.to(room.channel).emit('move', { id: player.id, x: cm(p.x), y: cm(p.y), z: cm(p.z), ry: cm(p.ry), rx: cm(p.rx), m: p.m });
@@ -309,6 +310,7 @@ io.on('connection', (socket) => {
   socket.on('action', safe((payload = {}) => {
     const { room, player } = ctx(socket);
     if (!room.monopoly) throw new Error('The game has not started');
+    room.notNow();
     const res = room.monopoly.act(player.id, String(payload.type || ''), payload.data);
     if (!res.ok) throw new Error(res.error);
     room.broadcastMonopoly();
@@ -408,6 +410,7 @@ io.on('connection', (socket) => {
     else if (op === 'buy') {
       pr.buy(clientId, id, (n) => {
         if (room) { room.spend(clientId, n, 'that'); return; }
+        if (pr.locked(clientId)) throw new Error('🔒 Your Maka is in the evidence locker');
         if (store.activeLobby(clientId)) throw new Error('You are at a table in a lobby: buy it there');
         if (rec.chips < n) throw new Error(`You need ${n} Maka for that (you have ${rec.chips})`);
         store.update(clientId, { chips: rec.chips - n });
@@ -435,6 +438,18 @@ io.on('connection', (socket) => {
     const { room, player } = ctx(socket);
     throttle(socket, 'profile');
     room.life.pet(player.id);
+  }));
+
+  // ---- police raids ----
+  socket.on('hide', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'club');
+    room.raid.hide(player.id, String((payload || {}).key || ''));
+  }));
+  socket.on('bail', safe((payload = {}) => {
+    const { room, player } = ctx(socket);
+    throttle(socket, 'profile');
+    return room.raid.bail(player.id, String((payload || {}).id || ''));
   }));
 
   socket.on('vipGuest', safe((payload = {}) => {
@@ -545,6 +560,7 @@ io.on('connection', (socket) => {
       r.deadline = room.okey.now() + 90000; // headless browsers are slow: more time for this turn
       room.broadcastOkey();
     }));
+    socket.on('test:raid', safe(({ real } = {}) => { const { room } = ctx(socket); room.raid.start(Boolean(real)); }));
     // Which pull is the loud one, by seat (0: the first).
     socket.on('test:liarsBullets', safe(({ bullets } = {}) => {
       const { room } = ctx(socket);

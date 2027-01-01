@@ -253,7 +253,7 @@ export class Avatar {
   }
 
   buildRig() {
-    const c = this.cfg;
+    const c = this.cfg.prisoner ? { ...this.cfg, top: '#e9e5d8', pants: '#e9e5d8', hatColor: '#e9e5d8' } : this.cfg;
     srand(JSON.stringify(c));
     const build = { skinny: 0.85, normal: 1, chubby: 1.3 }[c.build];
     const limbR = { skinny: 0.85, normal: 1, chubby: 1.2 }[c.build];
@@ -373,6 +373,14 @@ export class Avatar {
       hand.add(thumb);
       J[`sh${s}`] = sh; J[`el${s}`] = el; J[`hand${s}`] = hand;
     });
+
+    // A prisoner's stripes: dark bands round the body, the arms and the legs.
+    if (c.prisoner) {
+      const band = (joint, y, rx, rz, h = 0.034) => { const b = new THREE.Mesh(cached('stripeBand', () => new THREE.CylinderGeometry(1, 1, 1, 22, 1, true)), M.dark); b.scale.set(rx, h, rz); b.position.y = y; joint.add(b); };
+      const belly = c.build === 'chubby' ? 0.05 : 0;
+      [[0.07, 0.15], [0.16, 0.157], [0.25, 0.149], [0.34, 0.138]].forEach(([y, r]) => band(J.spine, y, (r + belly * (y < 0.3 ? 0.9 : 0.3)) * build * 1.05 + 0.002, (r + belly * (y < 0.3 ? 0.9 : 0.3)) * build * 0.82 + 0.002));
+      ['L', 'R'].forEach((s) => { const a = 0.038 * limbR + 0.002, l = 0.048 * limbR + 0.002; [-0.07, -0.16, -0.25].forEach((y) => { band(J[`sh${s}`], y, a, a, 0.03); band(J[`el${s}`], y + 0.02, a - 0.003, a - 0.003, 0.03); band(J[`hip${s}`], y - 0.03, l, l, 0.03); band(J[`knee${s}`], y, l - 0.005, l - 0.005, 0.03); }); });
+    }
 
     // Neck + head
     J.neck = new THREE.Group(); J.neck.position.y = 0.48; J.spine.add(J.neck);

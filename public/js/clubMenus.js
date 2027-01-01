@@ -41,6 +41,14 @@ export function clubFieldsHtml(s = {}) {
       <label class="check-row"><input type="checkbox" data-club="poolKitchen" ${s.poolKitchen === false ? '' : 'checked'}> After a foul on the break: only behind the line</label>
       <label class="check-row"><input type="checkbox" data-club="poolSwerve" ${s.poolSwerve === false ? '' : 'checked'}> Strong side spin bends the path</label>
       <label class="check-row"><input type="checkbox" data-club="poolLift" ${s.poolLift ? 'checked' : ''}> Jump and massé shots (raise the cue)</label>
+    </div>
+    <div class="host-card m"><div class="hc-title">🚔 Police raids</div>
+      ${sel('raids', 'Raids', ['on', 'fake', 'off'], 'on', (v) => ({ on: 'On', fake: 'False alarms only', off: 'Off' }[v]))}
+      ${sel('raidReal', 'How many are real', [10, 33, 50, 100], 33, (v) => (v === 33 ? '1 in 3' : v === 50 ? 'Half' : v === 100 ? 'All of them' : '1 in 10'))}
+      ${sel('raidLuck', 'Everybody hid: they take one anyway', [0, 20, 50], 20, (v) => (v ? `${v} % of the time` : 'Never'))}
+      ${sel('raidMinutes', 'Maka confiscated for', [2, 5, 10, 15], 5, (v) => `${v} minutes`)}
+      ${sel('raidFine', 'Fine', [0, 5, 10], 0, (v) => (v ? `${v} %` : 'None'))}
+      ${sel('raidGap', 'At least this long between two', [30, 60, 120], 30, (v) => `${v} minutes`)}
     </div>`;
 }
 export function readClubFields(root) {

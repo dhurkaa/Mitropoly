@@ -45,9 +45,10 @@ class Progress {
    * @param {function} [o.pay]   (id, maka): into their wallet
    * @param {function} [o.tell]  (id, message): to that player only
    * @param {function} [o.cheer] (message): to the whole lobby
+   * @param {function} [o.lag]   how far the games' clock is behind (ms): it stops during a police raid
    */
-  constructor({ record, save, pay = () => {}, tell = () => {}, cheer = () => {}, now = Date.now, rng = Math.random }) {
-    Object.assign(this, { record, save, pay, tell, cheer, now, rng });
+  constructor({ record, save, pay = () => {}, tell = () => {}, cheer = () => {}, now = Date.now, lag = () => 0, rng = Math.random }) {
+    Object.assign(this, { record, save, pay, tell, cheer, now, lag, rng });
     this.queue = [];
     this.boost = 1; // happy hour: 2
   }
@@ -80,9 +81,10 @@ class Progress {
   /** Send what may be shown by now. */
   flush() {
     const now = this.now();
-    const due = this.queue.filter((q) => q.at <= now);
+    const lag = this.lag();
+    const due = this.queue.filter((q) => !q.at || q.at + lag <= now);
     if (!due.length) return;
-    this.queue = this.queue.filter((q) => q.at > now);
+    this.queue = this.queue.filter((q) => q.at && q.at + lag > now);
     due.forEach((q) => (q.id ? this.tell(q.id, q.msg) : this.cheer(q.msg)));
   }
 
@@ -218,6 +220,14 @@ class Progress {
     return id ? { id, name: r.name, n: r.ml } : null;
   }
 
+  // ---------------- confiscated ----------------
+  /** The police have their Maka until then: { until, amount, charge }. It stays in the wallet; it just can't be spent. */
+  lock(id, l) { const p = this.of(id); if (p) { p.lock = l; this.keep(id, p); } }
+  locked(id) { const rec = this.record(id); const l = rec && rec.progress && rec.progress.lock; return l && l.until > this.now() ? l : null; }
+  unlock(id) { const p = this.of(id); if (p && p.lock) { delete p.lock; this.keep(id, p); } }
+  /** The one that has just run out, once. */
+  expired(id) { const rec = this.record(id); const l = rec && rec.progress && rec.progress.lock; if (!l || l.until > this.now()) return null; this.unlock(id); return l; }
+
   // ---------------- choosing ----------------
   has(p, c) {
     if (p.own.includes(c.id)) return true;
@@ -279,7 +289,7 @@ class Progress {
     if (k < 0) k = 0;
     const prize = D.WHEEL[k];
     p.spin = today;
-    const at = this.now() + D_SPIN_MS;
+    const at = this.now() - this.lag() + D_SPIN_MS;
     let gift = null;
     if (prize.kind === 'cosmetic') gift = this.gift(p);
     if (prize.kind === 'maka' || (prize.kind === 'cosmetic' && !gift)) this.pay(id, gift ? 0 : prize.kind === 'maka' ? prize.n : 200);

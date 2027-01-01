@@ -19,11 +19,8 @@ async function makeStore(file) {
 
 /** A lobby whose clocks (poker, rebuy cooldowns, Okey, darts) we control. */
 function makeRoom(manager, settings = {}, clock = { t: 0 }) {
-  const room = manager.create(settings);
-  room.poker.now = () => clock.t;
-  room.now = () => clock.t;
-  room.okey.now = () => clock.t;
-  room.darts.now = () => clock.t;
+  const room = manager.create({ raids: 'off', ...settings }); // a raid stops the clocks
+  room.now = () => clock.t; // every table runs on the room's clock
   return room;
 }
 

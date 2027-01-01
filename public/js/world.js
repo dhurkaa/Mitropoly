@@ -15,6 +15,7 @@ import { createDrink, DRINKS, DRINK_SIPS } from './drinks.js';
 import { Chalkboard } from './chalkboard.js';
 import { ClubWorld } from './clubWorld.js';
 import { ClubLife } from './clubLife.js';
+import { RaidShow, inStripes } from './raid.js';
 import { TABLES as LIST } from './tableList.js';
 import { OkeyTable } from './okeyTable.js';
 import { DartsArea, DARTS, STANCE, WAIT_SPOT, nearOche, worldToBoard, boardToWorld, createDart } from './dartsArea.js';
@@ -173,6 +174,7 @@ export class World {
     this.club = new ClubWorld(this); // Blackjack, Spy, Werewolf, Liar's Table
     this.setupPoker();
     this.life = new ClubLife(this); // the wheel, the bouncer, the cat, victory moves
+    this.raid = new RaidShow(this); // the police
     this.colliders = [...this.room.colliders, ...this.venue.colliders, this.monopoly.collider(), this.poker.collider(), this.okey.collider(), ...this.club.colliders(), ...this.darts.colliders, this.ropeBox, this.life.postBox];
     this.tables = { monopoly: this.monopoly, poker: this.poker, okey: this.okey, ...this.club.tables };
     // What people wear at their seat: card backs, cues (the locker).
@@ -286,6 +288,7 @@ export class World {
     this.bartender.group.userData.reach = 0.8;
     this.club.addTo(this.byArea);
     this.life.addTo(this.byArea);
+    this.raid.addTo(this.byArea);
     this.poker.dealer.group.userData.reach = 1;
     this.byArea.main.push(this.poker.dealer.group);
     this.trays.forEach((t) => { const p = t.mesh.position; (this.byArea[zoneAt(p.x, p.z)] = this.byArea[zoneAt(p.x, p.z)] || []).push(t.mesh); });
@@ -549,12 +552,13 @@ export class World {
       this.syncSmoke(e, p.smoke);
       e.connected = p.connected;
       e.avatar.setName(p.name);
-      e.avatar.setConfig(p.avatar);
+      e.avatar.setConfig(inStripes(p));
+      e.cuffed = Boolean(p.cuffed);
       if (p.level) { e.avatar.setCard(p.level, p.title || null); e.avatar.look = p.look; e.vip = Boolean(p.vip); }
       e.avatar.seatKind = p.table || null;
       e.avatar.group.visible = p.connected || Boolean(p.table);
       if (p.id === this.localId) {
-        if (p.table && !wasSeated) {
+        if (p.table && p.table !== wasSeated) {
           // Just sat down: face the table.
           const s = this.seatPose(p.table, p.seat);
           this.me.yaw = s.yaw;
@@ -2117,6 +2121,7 @@ export class World {
     this.poker.update(now, dt);
     this.club.update(now, dt);
     this.life.update(now, dt);
+    this.raid.update(now, dt);
     this.updateBartender(dt);
     this.updateCamera(dt, now);
     this.updateVenue(dt, t);
@@ -2576,7 +2581,7 @@ export class World {
   }
 
   updatePrompt() {
-    if (this.mySeat() || !this.mine()) { this.nearSeat = null; this.nearBar = false; this.nearCat = false; this.nearWheel = false; this.nearOche = false; this.nearMachine = false; this.setPrompt(null); return; }
+    if (this.mySeat() || !this.mine()) { this.nearSeat = null; this.nearBar = false; this.nearCat = false; this.nearWheel = false; this.nearLocker = false; this.nearOche = false; this.nearMachine = false; this.setPrompt(null); return; }
     const me = this.me;
     let best = null;
     const occupied = new Set([...this.players.values()].filter((p) => p.table).map((p) => `${p.table}:${p.seat}`));
@@ -2593,6 +2598,8 @@ export class World {
     this.nearMachine = false;
     this.nearCat = !this.stance && !this.nearBar && this.life.nearCat();
     this.nearWheel = !this.stance && !this.nearCat && !this.nearBar && this.life.nearWheel();
+    this.nearLocker = !this.nearCat && this.raid.nearLocker();
+    if (this.nearLocker) { this.nearOche = false; this.setPrompt(C ? '<kbd>E</kbd> – Evidence locker' : '🔒 Press <kbd>E</kbd>: the evidence locker (pay a friend’s bail)'); return; }
     if (this.nearCat) { this.nearOche = false; this.setPrompt(C ? '<kbd>E</kbd> – Pet the cat' : '🐈 Press <kbd>E</kbd> to pet the cat'); return; }
     if (this.nearWheel) { this.nearOche = false; this.setPrompt(C ? '<kbd>E</kbd> – Spin the wheel' : '🎡 Press <kbd>E</kbd> to spin the wheel: free, once a day'); return; }
     this.nearOche = !this.stance && nearOche(me.x, me.z, 2.2);

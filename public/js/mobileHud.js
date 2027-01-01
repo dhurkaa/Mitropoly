@@ -86,6 +86,7 @@ export class MobileHud {
       else if (w.nearOche) act = { label: 'Darts', icon: '🎯', run: this.api.useNearby };
       else if (w.nearCat) act = { label: 'Pet', icon: '🐈', run: this.api.useNearby };
       else if (w.nearWheel) act = { label: 'Spin', icon: '🎡', run: this.api.useNearby };
+      else if (w.nearLocker) act = { label: 'Bail', icon: '🔒', run: this.api.useNearby };
       else if (w.nearMachine) act = { label: 'Cigarettes', icon: '🚬', run: this.api.useNearby };
       else if (w.nearBar) act = me.drink ? { label: 'Put down', icon: '⬇️', run: () => this.api.drink('drop') } : { label: 'Drink', icon: '🍸', run: this.api.useNearby };
     }

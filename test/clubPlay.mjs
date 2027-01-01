@@ -409,3 +409,52 @@ export async function life(D) {
   ok(await P('__app.world.life.darkNow') === 0, 'the lights come back');
   await P(`__app.progress.message({ t: 'ach', id: 'cat100' })`); await P(`__app.progress.message({ t: 'xp', n: 25, why: '♠ Poker', total: 430, level: 4 })`); await sleep(700); await D.shot('toasts');
 }
+
+/** A false alarm, then a real raid: hide with the keys (or a swipe), get caught, the cell, bail by a friend, the Wall of Jail. */
+export async function raid(D) {
+  const { P, ok } = D;
+  const go = (x, z, yaw, pitch = 0) => P(`(() => { const m = __app.world.me; m.x = ${x}; m.z = ${z}; m.yaw = ${yaw}; m.pitch = ${pitch}; })()`);
+  const banner = () => P(`(document.querySelector('.pg-banner') || {}).innerText || ''`);
+  const code = (k) => `Key${k}`;
+  const press = (k) => P(`window.dispatchEvent(new KeyboardEvent('keydown', { code: '${code(k)}', key: '${k}', bubbles: true, cancelable: true }))`);
+  const hide = async () => {
+    await until(D, `Boolean(document.querySelector('.rd-hide'))`, 4000, 'the HIDE prompt');
+    await D.shot('raid-hide'); await D.screen('the HIDE prompt', ['.rd-go']);
+    if (!D.phone) { await press('H'); await press(await P('__app.raid.key') === 'F' ? 'G' : 'F'); ok(await P('__app.raid.step') === 1, 'a wrong key does not hide you'); await sleep(800); await press(await P('__app.raid.key')); return; }
+    await D.press('.rd-go'); await sleep(150);
+    await P(`(() => { const d = document.querySelector('.rd-hide'), r = d.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + 20, [, , dx, dy] = __app.raid.dir; const ev = (t, a, b) => d.dispatchEvent(new PointerEvent(t, { clientX: a, clientY: b, pointerType: 'touch' })); ev('pointerdown', x, y); ev('pointerup', x + dx * 80, y + dy * 80); })()`);
+  };
+  await must(D, 'houseRules', { raidLuck: 0, raidMinutes: 2 });
+  await friends(D, 1, 'blackjack', [3, 0]); await P(`void __b[0].emit('stand', null)`);
+  // Ana sits at the poker table: that is gambling.
+  await must(D, 'sit', { table: 'poker', seat: 0 }); await sleep(900);
+  await must(D, 'test:raid', { real: false }); await hide();
+  ok(await until(D, `document.querySelector('.rd-hide.ok')`, 3000, 'hidden').catch(() => false), 'the right key in time: hidden');
+  const blocked = await emit(D, 'poker', { type: 'start' }); ok(!blocked.ok && /police/.test(blocked.error), 'nobody plays during a raid', blocked.error);
+  ok(await until(D, `/False alarm/.test((document.querySelector('.pg-banner') || {}).innerText || '')`, 9000, 'the false alarm').catch(() => false), 'a false alarm'); await D.shot('raid-false');
+  await until(D, '!__app.world.raid.on', 9000, 'the end of it'); ok(await P(`!document.querySelector('.rd-hide, .rd-note, .rd-lights') && !__app.world.mine().cuffed`), 'everything is as it was');
+  await must(D, 'stand', null);
+  // The real one: Ana smokes in the middle of the hall and does nothing.
+  await go(-6.1, -9.4, 0); await sleep(700); await must(D, 'cigs', null); await must(D, 'smoke', { op: 'light' });
+  await go(-9.5, 15, 2.6, -0.02); await sleep(900);
+  await must(D, 'test:raid', { real: true });
+  ok(await until(D, `/POLICE/.test((document.querySelector('.pg-banner') || {}).innerText || '')`, 12000, 'the police').catch(() => false), 'this one is real', await banner());
+  await sleep(1300); ok(await P(`__app.world.raid.cops.filter((c) => c.group.visible).length`) === 3, 'three officers come in'); await D.shot('raid-police'); await sleep(2200); await D.shot('raid-near');
+  ok(await until(D, `/BUSTED/.test((document.querySelector('.pg-banner') || {}).innerText || '')`, 9000, 'busted').catch(() => false), 'busted', await banner());
+  await until(D, `Boolean(document.querySelector('.rd-mug.mine canvas'))`, 5000, 'the mugshot'); await sleep(500); await D.shot('raid-mugshot');
+  ok(await P(`(() => { const c = document.querySelector('.rd-mug canvas'); const g = c.getContext('2d'); const d = g.getImageData(60, 60, 180, 240).data; const s = new Set(); for (let i = 0; i < d.length; i += 40) s.add(d[i] >> 3); return s.size > 8; })()`), 'there is a face on the mugshot');
+  await until(D, `(__app.room.players.find((p) => p.id === __app.session.clientId) || {}).jail > 0 && __app.raid.cellEnds`, 12000, 'the cell');
+  await sleep(1500); await P(`document.querySelectorAll('.rd-mug').forEach((x) => x.remove())`);
+  const inside = () => P(`(() => { const m = __app.world.me; return m.x > -6.3 && m.z > 21.7; })()`);
+  ok(await inside(), 'she sits in the cell'); await D.shot('raid-cell');
+  await P(`(() => { const w = __app.world; for (let i = 0; i < 90; i++) w.moveWithCollision(-0.06, -0.06); })()`); ok(await inside(), 'there is no way out');
+  ok(await P(`/confiscated/.test(document.querySelector('#wallet').innerText) && __app.world.mine().avatar.cfg.prisoner === true`), 'her Maka is confiscated and she wears stripes', await P(`document.querySelector('#wallet').innerText`));
+  const no = await emit(D, 'sit', { table: 'poker', seat: 0 }); ok(!no.ok, 'and she cannot sit at a table', no.error);
+  ok(await until(D, '__app.world.raid.wall.length === 1 && __app.world.raid.mugs.size === 1', 8000, 'the wall').catch(() => false), 'her picture hangs on the Wall of Jail');
+  // Bail.
+  const r = await P(`new Promise((r) => { const b = __b[0]; b.emit('move', { x: -4.4, y: 0, z: 12.9, ry: 0, rx: 0, m: 0 }); setTimeout(() => b.emit('bail', { id: __app.session.clientId }, r), 300); })`);
+  ok(r.ok && r.price >= 10, `a friend pays the bail (${r.price} Maka)`, r.error); await sleep(700);
+  ok(!(await inside()) && !(await P('__app.wallet.locked')), 'free, and the Maka is back');
+  await go(-6.4, 18.6, -1.75, 0.02); await sleep(1500); await D.shot('raid-wall');
+  await go(-4.6, 13, -1.57, 0); await sleep(900); ok(await P('__app.world.nearLocker'), 'at the evidence locker'); await P('__app.raid.openLocker()'); await sleep(300); await D.shot('raid-locker'); await D.screen('the evidence locker', ['#float-panel [data-close]']);
+}

@@ -2,7 +2,7 @@
  * The newer tables and the map in a real (headless) browser on a desktop: poker and Blackjack with their dealers,
  * Liar's Table, Spy, Werewolf. Each group has its own server and browser, so they run side by side:
  *
- *   node test/browser-club.mjs poker | blackjack | liars | spy | werewolf | pool | map | life | menu | themes
+ *   node test/browser-club.mjs poker | blackjack | liars | spy | werewolf | pool | map | life | raid | menu | themes
  *
  * Without a group, all of them run. SHOTS=<folder> saves screenshots, LEVEL=low|medium|high|ultra.
  */
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { startKit, sleep } from './browserKit.mjs';
 import * as play from './clubPlay.mjs';
 
-const GROUPS = ['werewolf', 'poker', 'liars', 'blackjack', 'pool', 'spy', 'map', 'life', 'menu', 'themes'];
+const GROUPS = ['werewolf', 'poker', 'liars', 'blackjack', 'pool', 'spy', 'map', 'life', 'raid', 'menu', 'themes'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();

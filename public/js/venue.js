@@ -449,16 +449,49 @@ export class Venue {
     this.picture(g, signTexture('COATS', 'and secrets', { bg: '#1a2027' }), -14.98, 2.6, 22.7, Math.PI / 2, 1.3, 0.32);
     this.add(g, TurnedSmooth([[0, 0], [0.06, 0], [0.07, 0.03], [0.05, 0.07], [0.012, 0.085], [0, 0.085]], 18), this.brass, -12.5, 1.11, 21.4);
     // The bouncer's stool.
-    this.stool(g, -6.7, 23.9, 0.8, '#17191d');
+    this.stool(g, -7.3, 24.3, 0.8, '#17191d');
+    this.cell(g);
     // The plan of the club, painted from the real floor plan.
     this.picture(g, floorPlan(), -11.5, 2.1, 11.32, 0, 2.1, 1.52, { frame: '#6b4a1e' });
     // A bench, plants, posters.
     this.add(g, Cushion(2.4, 0.14, 0.52, { r: 0.05, puff: 0.02 }), new THREE.MeshStandardMaterial({ map: TX.leather('#16202b'), roughness: 0.45 }), -11.6, 0.46, 11.75, { cast: true }); this.add(g, Box(2.3, 0.38, 0.42), this.wood, -11.6, 0.19, 11.75); this.collide(-11.6, 11.72, 2.4, 0.6);
-    this.plant(g, -3.7, 24.4); this.plant(g, -14.4, 11.9); this.plant(g, -3.7, 11.9);
-    this.poster(g, moviePoster('Pallm Dekqimi'), -3.17, 2.1, 18.4, -Math.PI / 2, 0.95); this.poster(g, fightPoster('Dhurim Pacovi'), -3.17, 2.1, 20.3, -Math.PI / 2, 0.95); this.poster(g, wantedPoster('Hama Makin'), -14.98, 2.1, 14.6, Math.PI / 2, 0.9);
+    this.plant(g, -14.4, 11.9); this.plant(g, -3.7, 11.9);
+    [[moviePoster('Pallm Dekqimi'), 13.2], [wantedPoster('Hama Makin'), 14.6], [fightPoster('Dhurim Pacovi'), 16]].forEach(([p, z]) => this.poster(g, p, -14.98, 2.1, z, Math.PI / 2, 0.9));
     // A big ring lamp.
     this.add(g, Ring3(0.95, 0.04, 10, 60), glowMat(3.4, 3.7, 4.4), -9, 3.7, 17.5, { rx: Math.PI / 2 }); this.add(g, Ring3(1.0, 0.03, 8, 60), this.iron, -9, 3.74, 17.5, { rx: Math.PI / 2 }); [0, 2.1, 4.2].forEach((a) => this.add(g, Cyl(0.006, 0.006, H - 3.72, 5), this.iron, -9 + Math.cos(a) * 0.97, (H + 3.72) / 2, 17.5 + Math.sin(a) * 0.97));
     this.pool(g, -9, 17.5, 4.6, '#cfdcff', 0.8);
+  }
+
+  /** The holding cell in the corner by the door, the evidence locker, and the frame of the Wall of Jail. */
+  cell(g) {
+    const X = -6.4, Z = 21.6, H2 = 2.5, steel = M('#454b54', 0.4, { metalness: 0.75 });
+    const bars = [];
+    for (let z = Z; z < 24.98; z += 0.15) bars.push([X, z]);
+    for (let x = X + 0.15; x < -3.2; x += 0.15) bars.push([x, Z]);
+    bars.forEach(([x, z]) => this.add(g, Cyl(0.016, 0.016, H2, 8), steel, x, H2 / 2, z));
+    [0.06, 1.15, H2].forEach((y) => { this.add(g, Box(0.06, 0.06, 3.4), steel, X, y, Z + 1.7); this.add(g, Box(3.25, 0.06, 0.06), steel, X + 1.62, y, Z); });
+    [22.3, 23.35].forEach((z) => this.add(g, Box(0.08, H2, 0.07), steel, X, H2 / 2, z)); this.add(g, Box(0.1, 0.24, 0.16), this.brass, X, 1.15, 23.25); this.add(g, Box(0.12, 0.05, 0.02), this.iron, X - 0.01, 1.13, 23.25); // the door and its lock
+    this.collide(X, Z + 1.7, 0.1, 3.4); this.collide(X + 1.62, Z, 3.25, 0.1);
+    this.add(g, Box(0.5, 0.05, 2.4), this.wood, -3.42, 0.46, 23.5, { cast: true }); [22.5, 24.5].forEach((z) => this.add(g, Box(0.4, 0.44, 0.06), this.iron, -3.42, 0.22, z)); // the bench
+    this.add(g, TurnedSmooth([[0, 0], [0.035, 0], [0.04, 0.09], [0.036, 0.09], [0.032, 0.008], [0, 0.008]], 18), steel, -3.42, 0.49, 22.7); // a tin cup
+    this.add(g, TurnedSmooth([[0, 0], [0.12, 0], [0.16, 0.26], [0.15, 0.26], [0.11, 0.015], [0, 0.015]], 22), steel, -6.05, 0, 24.7);
+    for (let i = 0; i < 14; i++) this.add(g, Box(0.008, i % 5 === 4 ? 0.02 : 0.13, 0.012), M('#cfd3da', 1), -3.168, 1.3 + Math.floor(i / 10) * 0.25, 23 + (i % 10) * 0.07, { rx: i % 5 === 4 ? 1.1 : 0 }); // days, scratched into the wall
+    this.picture(g, signTexture('HOLDING CELL', 'no tipping the guard', { bg: '#1b2129', ink: '#e6ebf2' }), X + 1.6, 2.72, Z - 0.02, Math.PI, 1.3, 0.32);
+    // The evidence locker: a barred window in the wall.
+    const p = new THREE.Group(); p.position.set(-3.155, 1.45, 12.9); p.rotation.y = -Math.PI / 2; g.add(p);
+    this.add(p, new THREE.PlaneGeometry(1.1, 0.9), new THREE.MeshStandardMaterial({ map: TX.canvasTex(512, 420, (c, W, HH) => {
+      c.fillStyle = '#0b0c10'; c.fillRect(0, 0, W, HH);
+      [140, 280, 419].forEach((y) => { c.fillStyle = '#3a3f48'; c.fillRect(0, y - 8, W, 10); });
+      const bag = (x, y, s) => { c.fillStyle = '#b79a62'; c.beginPath(); c.ellipse(x, y - 30 * s, 36 * s, 32 * s, 0, 0, 7); c.fill(); c.fillRect(x - 12 * s, y - 74 * s, 24 * s, 22 * s); c.fillStyle = '#3f2f12'; c.font = `800 ${34 * s}px Georgia, serif`; c.textAlign = 'center'; c.fillText('M', x, y - 18 * s); };
+      bag(80, 132, 1); bag(170, 132, 0.8); bag(390, 132, 1.1); bag(300, 272, 1); bag(90, 272, 0.9);
+      [[220, 112], [420, 250], [60, 390], [180, 390], [330, 386], [440, 392]].forEach(([x, y], i) => { c.fillStyle = ['#8a6a45', '#77583a', '#9b7a50'][i % 3]; c.fillRect(x - 34, y - 46, 68, 64); c.fillStyle = '#e8e2cf'; c.fillRect(x - 20, y - 22, 40, 18); });
+    }), roughness: 0.9 }), 0, 0, 0.004);
+    [-0.4, -0.2, 0, 0.2, 0.4].forEach((x) => this.add(p, Cyl(0.014, 0.014, 0.92, 8), steel, x, 0, 0.05));
+    [[1.24, 0.08, 0, 0.48], [1.24, 0.08, 0, -0.48], [0.08, 1.02, -0.59, 0], [0.08, 1.02, 0.59, 0]].forEach(([w, h, x, y]) => this.add(p, Box(w, h, 0.1), steel, x, y, 0.03)); this.add(p, Rounded(1.3, 0.05, 0.24, 2, 0.01), this.wood, 0, -0.53, 0.1);
+    this.picture(g, signTexture('EVIDENCE', 'bail is paid here', { bg: '#1b2129', ink: '#e6ebf2' }), -3.165, 2.25, 12.9, -Math.PI / 2, 1, 0.25);
+    // The Wall of Jail: what is pinned on it comes from raid.js.
+    const f = new THREE.Group(); f.position.set(-3.16, 1.98, 19.25); f.rotation.y = -Math.PI / 2; g.add(f);
+    [[3.36, 0.08, 0, 0.89], [3.36, 0.08, 0, -0.89], [0.08, 1.7, -1.64, 0], [0.08, 1.7, 1.64, 0]].forEach(([w, h, x, y]) => this.add(f, Box(w, h, 0.05), this.wood, x, y, 0.02));
   }
 
   hall(g) {

@@ -2,7 +2,7 @@
  * The whole game with touch only, on emulated phones and an iPad, with a desktop player in the same
  * lobby. Every group is independent (its own server and browser), so they can run side by side:
  *
- *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | pool | map | life
+ *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | pool | map | life | raid
  *
  * Without a group, all of them run, two at a time. SHOTS=<folder> saves screenshots.
  */
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { start, sleep } from './phone.mjs';
 import * as play from './clubPlay.mjs';
 
-const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map', 'life'];
+const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map', 'life', 'raid'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -500,7 +500,7 @@ await T.run(async () => {
   }
 
   // ======================================================================
-  if (['blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map', 'life'].includes(group)) {
+  if (['blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map', 'life', 'raid'].includes(group)) {
     const A = await T.page('Ana', 'android');
     await T.host(A);
     const D = {
