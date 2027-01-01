@@ -14,6 +14,7 @@ const DEFAULTS = {
   look: 1,              // look sensitivity (touch)
   haptics: true,
   easyAim: false,       // darts: hold to fill the meter instead of the flick
+  poolBar: false,       // pool: a power bar (hold, let go) instead of the stroke with the mouse
   faceUp: false,        // poker: your own cards always face up (only on your screen)
   fpsCap: 0,            // 0 = default for this device (30 on phones, 60 on tablets, none on desktop)
   saver: false,         // battery saver

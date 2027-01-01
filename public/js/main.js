@@ -28,6 +28,7 @@ import { LEVELS, ORDER } from './perf.js';
 import { ClubHud, bjHint, setBjHint, autoTip, setAutoTip } from './clubHud.js';
 import { CLUB_RULES } from './clubRules.js';
 import { TABLES, CLUB } from './tableList.js';
+import { PoolControls } from './poolHud.js';
 import { clubFieldsHtml, readClubFields, openMap, walkToPlace, openPlaces, savedPlaces, setupMiniMap } from './clubMenus.js';
 import { Ambience } from './ambience.js';
 import { openFull } from './mobileHud.js';
@@ -357,7 +358,8 @@ function enterRoom(res) {
   // Every frame the listener follows your head; voices follow their speakers.
   app.socket.onAny(() => { if (app.world.stats) app.world.stats.net += 1; });
   if (app.socket.onAnyOutgoing) app.socket.onAnyOutgoing(() => { if (app.world.stats) app.world.stats.net += 1; });
-  app.world.onFrame = () => {
+  app.world.onFrame = (dt) => {
+    if (app.pool) { app.world.poolFollow = app.pool.follow; app.pool.update(performance.now(), dt || 0.016); }
     renderPerfOverlay();
     audio.update(app.world.listenerPose()); app.voice.update(); flushHud(); renderDartMeter();
     app.imm.update();
@@ -422,7 +424,9 @@ function setupMobile() {
     hold: (space, x, y) => app.hud.hover(space, x, y),
     holdEnd: () => app.hud.hover(-1),
     doubleTap: () => toggleView(),
+    drag: (x, y, dx, dy) => Boolean(app.pool && app.pool.active() && app.pool.touchDrag(x, y, dx, dy)),
     seatedTap: (x, y) => {
+      if (myTable() === 'pool') return Boolean(app.pool && app.pool.touchTap(x, y));
       if (myTable() !== 'okey') return false;
       const O = app.world.okey;
       const me = O.mySeat;
@@ -1033,6 +1037,7 @@ function setupClub() {
     tip: tipDealer,
   });
   setupPokerTable();
+  app.pool = new PoolControls(app, { toast, act: (type, data, done) => emit('club', { table: 'pool', type, data }, (r) => { if (!r.ok) toast(`⚠️ ${esc(r.error)}`, 'err'); if (done) done(r); }) });
   app.standUp = () => stand();
   app.openPlaces = showPlaces;
   setupMiniMap(app);
@@ -1268,7 +1273,7 @@ function deviceSettingsHtml() {
       ${sel('fpsCap', 'Frame rate', [[0, `Automatic (${isTablet() ? 60 : 30})`], [30, '30 per second'], [60, '60 per second']])}` : ''}
     </div>
     ${M ? `${check('saver', 'Battery saver (30 frames, half resolution)')}${check('lefty', 'Left-handed (joystick on the right)')}${isIOS() ? '' : check('haptics', 'Vibrate')}${check('easyAim', 'Darts: easy aim (hold to fill the meter, let go to throw)')}` : ''}
-    ${check('faceUp', 'Poker: my cards always face up (only I see them)')}${check('ptt', M ? 'Hold the microphone button to talk' : 'Hold K to talk')}${check('voiceTable', 'Voice: my table only')}`;
+    ${M ? '' : check('poolBar', 'Pool: shoot with a power bar (hold the left button, let go at the strength you want)')}${check('faceUp', 'Poker: my cards always face up (only I see them)')}${check('ptt', M ? 'Hold the microphone button to talk' : 'Hold K to talk')}${check('voiceTable', 'Voice: my table only')}`;
 }
 function bindDeviceSettings(root) {
   root.querySelectorAll('[data-pref]').forEach((el) => {
@@ -1404,6 +1409,8 @@ S.on('drinkFx', (fx) => app.world && app.world.drinkFx(fx));
 onState('darts', onDarts);
 onState('okey', onOkey);
 CLUB.forEach((n) => onState(n, (s) => onClub(n, s)));
+S.on('poolShot', (rec) => app.world && app.world.club.tables.pool.addRec(rec));
+S.on('poolAim', (d) => app.world && app.world.club.tables.pool.aimFrom(d));
 S.on('tip', (t) => app.world && app.world.club.tip(t));
 S.on('wallet', (w) => { app.wallet = w; if (app.hud) renderWallet(); });
 S.on('smokeFx', (fx) => {
@@ -1482,7 +1489,7 @@ async function toggleVoice(sure = false) {
   if (!v.enabled) {
     try {
       const r = await v.enable();
-      toast(r.listenOnly ? '🎧 No microphone access — you can listen but not talk.' : prefs.ptt ? tip('🎙️ Voice on. Hold K to talk.', '🎙️ Voice on. Hold the microphone to talk.') : tip('🎙️ Voice on. Press M to mute.', '🎙️ Voice on. Tap the microphone to mute.'), r.listenOnly ? 'err' : '');
+      toast(r.listenOnly ? '🎧 No microphone access — you can listen but not talk.' : prefs.ptt ? tip('🎙️ Voice on. Hold K to talk.', '🎙️ Voice on. Hold the microphone to talk.') : tip('🎙️ Voice on. Press K to mute.', '🎙️ Voice on. Tap the microphone to mute.'), r.listenOnly ? 'err' : '');
     } catch (err) { toast(`⚠️ Voice failed: ${esc(err.message)}`, 'err'); }
   } else if (v.stream) v.toggleMute();
   else v.disable();
@@ -1556,6 +1563,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'KeyG' && !e.repeat) { if (myDrink()) drink('sip'); else toast('🍸 Walk up to the bar and press <kbd>E</kbd> for a drink.'); return; }
+  if (seated === 'pool' && !e.repeat && app.pool.key(e.code)) return;
   // At the poker table C and F stay check/call and fold while it's your turn.
   const pokerTurn = seated === 'poker' && app.poker.isMyTurn();
   if (e.code === 'KeyC' && !e.repeat && !pokerTurn) { smokeKey(); return; }

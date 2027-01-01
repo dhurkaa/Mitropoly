@@ -773,6 +773,15 @@ export class Avatar {
       set('shR', 1.55 - w * 0.15, 0.05, 0.12); set('elR', 1.5 + w * 0.75, 0, 0); set('handR', -0.3 - w * 0.4, 0, 0);
       set('spine', 0.3 - w * 0.08);
     }
+    // Bent over a pool cue: one arm out along it, the other drawing it back.
+    this.cueW = (this.cueW || 0) + ((this.cueing ? 1 : 0) - (this.cueW || 0)) * 0.12;
+    if (this.cueW > 0.01 && !this.seated) {
+      const w = this.cueW * (1 - Math.min(1, this.speed));
+      const k = this.cuePull || 0;
+      mixW('spine', 0.95, -0.25, 0, w); mixW('neck', -0.55, 0.15, 0, w);
+      mixW('shL', 1.15, 0.2, 0.12, w); mixW('elL', 0.1, 0, 0, w); mixW('handL', -0.3, 0, 0, w);
+      mixW('shR', 0.15 - k * 0.55, 0, 0.1, w); mixW('elR', 1.25 + k * 0.2, 0, 0, w); mixW('handR', -0.2, 0, 0, w);
+    }
     // Peeking at your cards: lean in, one hand cupped over them, the other lifting the corners.
     if (this.seated && this.peekW > 0.001) {
       const w = this.peekW;

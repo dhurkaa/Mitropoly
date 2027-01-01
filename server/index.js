@@ -35,7 +35,7 @@ const AGE = PROD ? 3600 : 0;
  * Rule files shared with the browser (dart scoring, Okey hand checks): the same CommonJS file
  * the server runs, wrapped as an ES module. The server and the players can never disagree.
  */
-const SHARED = { 'dartsBoard.js': 'game/dartsBoard.js', 'okeyRules.js': 'game/okeyRules.js', 'roomSpots.js': 'game/roomSpots.js' };
+const SHARED = { 'dartsBoard.js': 'game/dartsBoard.js', 'okeyRules.js': 'game/okeyRules.js', 'roomSpots.js': 'game/roomSpots.js', 'poolPhysics.js': 'game/poolPhysics.js' };
 /**
  * Bundles of server files that require each other (CommonJS), served as one ES module with a
  * tiny require: the board editor checks boards with exactly the code the server uses.
@@ -375,6 +375,16 @@ io.on('connection', (socket) => {
     throttle(socket, 'club');
     room.clubAct(player.id, String(payload.table || ''), String(payload.type || ''), payload.data || {});
   }));
+
+  /** The shooter's cue while they aim, for the others to see. Only a picture: the server never uses it. */
+  socket.on('poolAim', (d) => {
+    const room = socket.data.roomCode && rooms.get(socket.data.roomCode);
+    if (!room || !d || typeof d !== 'object' || !allow(socket.data, 'move')) return;
+    const pool = room.club.pool;
+    const seat = pool.seatOf(socket.data.clientId);
+    if (seat < 0 || pool.phase !== 'shoot' || pool.game.turn !== seat) return;
+    socket.volatile.to(room.channel).emit('poolAim', { seat, a: finite(d.a, -100, 100), pull: finite(d.pull, 0, 1), x: finite(d.x, -2, 2), z: finite(d.z, -1, 1), lift: finite(d.lift, 0, 1) });
+  });
 
   socket.on('tip', safe((payload = {}) => {
     const { room, player } = ctx(socket);

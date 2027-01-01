@@ -2,7 +2,7 @@
  * The whole game with touch only, on emulated phones and an iPad, with a desktop player in the same
  * lobby. Every group is independent (its own server and browser), so they can run side by side:
  *
- *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | map
+ *   node test/mobile.mjs menus | walk | monopoly | poker | okey | darts | tablet | blackjack | liars | spy | werewolf | pool | map
  *
  * Without a group, all of them run, two at a time. SHOTS=<folder> saves screenshots.
  */
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { start, sleep } from './phone.mjs';
 import * as play from './clubPlay.mjs';
 
-const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'map'];
+const GROUPS = ['menus', 'walk', 'monopoly', 'poker', 'okey', 'darts', 'tablet', 'blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -496,7 +496,7 @@ await T.run(async () => {
   }
 
   // ======================================================================
-  if (['blackjack', 'liars', 'spy', 'werewolf', 'map'].includes(group)) {
+  if (['blackjack', 'liars', 'spy', 'werewolf', 'pool', 'map'].includes(group)) {
     const A = await T.page('Ana', 'android');
     await T.host(A);
     const D = {
@@ -504,6 +504,9 @@ await T.run(async () => {
       press: async (sel) => { await A.tap(sel); },
       peek: async (meanwhile) => { const lift = await A.hold('#club-bar [data-peek]', 150); await meanwhile(); await lift(); await sleep(150); },
       screen: (what, needs) => screenCheck(A, what, { needs, free: [] }),
+      // The cue with a thumb: pull the slider down, let go.
+      stroke: (power) => A(`(async () => { const s = document.querySelector('.pl-slide'); const r = s.getBoundingClientRect(); const wait = (ms) => new Promise((k) => setTimeout(k, ms)); s.setPointerCapture = () => {}; const ev = (t, y) => s.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 7, pointerType: 'touch', clientX: r.left + r.width / 2, clientY: y }));
+        if (!r.width) throw new Error('no slider'); const h = r.height - 58; ev('pointerdown', r.top + 20); for (let i = 1; i <= 8; i++) { ev('pointermove', r.top + 20 + (h * ${power} * i) / 8); await wait(25); } ev('pointerup', r.top + 20 + h * ${power}); })()`),
       shot: (name) => A.shot(`club-${name}`),
     };
     if (group === 'map') await play.map(D, () => menu(A, 'map')); else await play[group](D);

@@ -58,6 +58,7 @@ export const CLUB_TABLES = {
   spy: { x: -19.4, z: 7.4, zone: 'back' },
   werewolf: { x: -29, z: 7.4, zone: 'back' },
   liars: { x: -28.6, z: 19.2, zone: 'liars' },
+  pool: { x: -27.5, z: -4.8, zone: 'games' },
 };
 
 /** Pieces of a wall from…to that are left once the openings are cut out: [[from, to], …]. */

@@ -362,3 +362,19 @@ html.mobile .sp-row :is(small, .btn) { font-size: 14px; } html.mobile .sp-row .b
  html.mobile .map-list { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); } html.mobile .map-go { min-height: 48px; } html.mobile .map-go :is(small, i) { font-size: 14px; }
 html.mobile .rs-row { grid-template-columns: 96px 1fr; }
 html.mobile #overview .ov-row small { font-size: 14px; } html.mobile #overview .ov-row .btn { min-height: 44px; }
+
+/* ---------- pool: the wheel on one side, the slider on the other ---------- */
+html.mobile #pool-ui.aim :is(.pl-fine, .pl-slide) { display: block; position: absolute; pointer-events: auto; top: 50%; transform: translateY(-58%); height: min(46dvh, 260px); border-radius: 16px; border: 1px solid var(--line); background: rgba(12,16,28,.62); }
+html.mobile .pl-slide { right: calc(10px + var(--sr)); width: 52px; } html.mobile .pl-fine { left: calc(10px + var(--sl)); width: 44px; background-image: repeating-linear-gradient(0deg, rgba(255,255,255,.3) 0 2px, transparent 2px 11px) !important; }
+html.mobile .pl-slide i { position: absolute; left: 3px; right: 3px; top: 3px; height: 58px; border-radius: 13px; background: linear-gradient(#ffd667, #d99b1c); box-shadow: 0 3px 10px rgba(0,0,0,.5); }
+html.mobile .pl-slide span { position: absolute; left: 0; right: 0; bottom: 12px; text-align: center; font-size: 20px; opacity: .6; pointer-events: none; }
+html.mobile .pl-spin { right: calc(74px + var(--sr)); bottom: auto; top: 50%; transform: translateY(40%); } html.mobile .pl-ball { width: 66px; height: 66px; } html.mobile .pl-spin small, html.mobile .pl-lift span { font-size: 14px; }
+html.mobile .pl-lift { right: auto; left: calc(66px + var(--sl)); bottom: auto; top: 50%; } html.mobile .pl-lift input { height: 44px; touch-action: none; }
+html.mobile .pb { width: 17px; height: 17px; } html.mobile .ps-team { font-size: 14px; padding: 2px 6px; } html.mobile .ps { gap: 2px 8px; }
+html.mobile #club-bar.pool .cb-clock { width: 46px; height: 46px; min-width: 46px; font-size: 14px; }
+html.mobile #club-bar.pool.mine .cb-status .muted { display: none; } /* the rules sheet says how; the screen is small */
+@media (orientation: landscape) and (max-height: 600px) { /* held sideways: at the top, where only the wall is behind it */
+  html.mobile #club-bar.pool { top: calc(6px + var(--st)); bottom: auto; max-width: calc(100vw - 330px - var(--sl) - var(--sr)); padding: 5px 10px 6px; gap: 3px; }
+  html.mobile #club-bar.pool .btn.big { min-height: 44px; padding: 0 12px; font-size: 14px; }
+  html.mobile #club-bar.pool.mine .ps { display: none; } /* under 📊 while you aim */
+}

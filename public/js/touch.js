@@ -91,6 +91,7 @@ export class TouchControls {
     if (f.kind === 'dart') { this.moveDart(f, dx, dy, e.timeStamp || now); return; } // the finger's own clock: right even when a frame is late
     if (f.kind !== 'look') return;
     if (f.holding) { this.on.hold(this.world.spaceAt(f.x, f.y), f.x, f.y); return; }
+    if (f.moved && this.on.drag && this.on.drag(f.x, f.y, dx, dy)) return;
     const k = LOOK * prefs.look * (this.world.camera.fov / 70);
     if (f.moved) this.world.look(dx * k, dy * k);
   }

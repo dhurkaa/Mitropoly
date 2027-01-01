@@ -29,7 +29,7 @@ async function friends(D, n, table, seats) {
     for (let i = 0; i < ${n}; i++) {
       const s = io({ forceNew: true, transports: ['websocket'] });
       s.id_ = 'bot' + i + Math.random().toString(36).slice(2) + 'xxxxxxxxxx'; s.st = {};
-      ['blackjack', 'spy', 'werewolf', 'liars'].forEach((t) => s.on(t, (x) => { s.st[t] = x; }));
+      ['blackjack', 'spy', 'werewolf', 'liars', 'pool'].forEach((t) => s.on(t, (x) => { s.st[t] = x; }));
       await new Promise((r) => s.on('connect', r));
       const r = await new Promise((r) => s.emit('join', { code: __app.code, clientId: s.id_, secret: s.id_ + 's', name: names[i], avatar: looks[i] }, r));
       if (!r.ok) throw new Error(r.error);
@@ -56,7 +56,7 @@ export async function blackjack(D) {
   await D.press('[data-c="deal"]');
   // The settled round is kept as it is shown: it is only on the table for a moment.
   await P(`window.__done = null; (() => { const t = __app.world.club.tables.blackjack; const f = t.onView; t.onView = (v) => { if (v.phase === 'settling' && v.round.hands.every((h) => h.result)) __done = __done || v.round; f(v); }; })()`);
-  let cut = false; let saw = false; let hit = 0;
+  let cut = false; let saw = false; let hit = 0; let stood = false;
   for (let i = 0; i < 260; i++) {
     const s = await view(D, 'blackjack', `({ p: v.phase, ready: __app.clubHud.table.ready(), cut: v.cut, can: Boolean(v.me && v.me.can), hole: v.round && v.round.dealer.length > 1 ? v.round.dealer[1] : null, up: v.round && v.round.dealerTotal !== null })`);
     if (await P('Boolean(__done)')) break;
@@ -65,13 +65,15 @@ export async function blackjack(D) {
       if (s.p === 'cut') { cut = true; if (await has(D, '[data-c=cut]')) await D.press('[data-c=cut]'); else await each(D, 'blackjack', `st.seats[st.cut] && st.seats[st.cut].id === s.id_ ? go('cut', { at: 0.5 }) : r()`); } else if (s.p === 'insurance') { if (await has(D, '[data-c="insurance:0"]')) await D.press('[data-c="insurance:0"]'); await each(D, 'blackjack', `st.me && st.me.needInsurance ? go('insurance', { yes: false }) : r()`); } else if (s.can) {
         if (!saw) { saw = true; await D.screen('Blackjack: your turn', ['[data-c=hit]', '[data-c=stand]']); await D.shot('blackjack-turn'); }
         const soft = await view(D, 'blackjack', 'v.round && v.round.turn >= 0 ? v.round.hands[v.round.turn].total : 99');
-        if (soft < 12 || !hit) { const n = await view(D, 'blackjack', 'v.round.hands[v.round.turn].cards.length'); hit += 1; await D.press('[data-c=hit]'); await until(D, `(() => { const v = __app.world.club.tables.blackjack.view; const h = v.round && v.round.hands.find((x) => x.id === __app.session.clientId); return h && h.cards.length > ${n}; })()`, 6000, 'the next card'); } else await D.press('[data-c=stand]');
+        if (soft < 12 || !hit) { const n = await view(D, 'blackjack', 'v.round.hands[v.round.turn].cards.length'); hit += 1; await D.press('[data-c=hit]'); await until(D, `(() => { const v = __app.world.club.tables.blackjack.view; const h = v.round && v.round.hands.find((x) => x.id === __app.session.clientId); return h && h.cards.length > ${n}; })()`, 6000, 'the next card'); } else { await D.press('[data-c=stand]'); await sleep(400); if (!(await P(`__app.clubHud.active === 'blackjack'`))) throw new Error('Stand took her off her chair'); stood = true; }
       } else if (s.p === 'playing') await each(D, 'blackjack', `st.me && st.me.can ? go('stand') : r()`);
     }
     await sleep(150);
   }
   ok(cut, 'somebody cuts the cards of a new shoe');
   ok(saw ? hit > 0 : await P(`__done.hands.find((h) => h.id === __app.session.clientId).call === 'Blackjack' || __done.dealerTotal === 21`), saw ? 'Hit brings another card' : 'nobody had to decide: Blackjack');
+  // (She doesn't stand in every game: cards are luck. The button itself is checked in any case.)
+  ok(stood || await P(`(() => { const h = __app.clubHud; const a = h.act; const u = __app.standUp; const did = []; h.act = (t, type) => did.push(type); __app.standUp = () => did.push('up'); const r = h.table.ready; h.table.ready = () => true; const b = document.createElement('button'); b.dataset.c = 'stand'; h.el.bar.appendChild(b); b.click(); b.remove(); h.act = a; __app.standUp = u; h.table.ready = r; return did.join() === 'stand'; })()`), 'Stand keeps your cards, and your chair');
   ok(true, 'the dealer’s second card stays secret until it is turned over');
   const h = await P('__done.hands.filter((x) => x.id === __app.session.clientId).map((x) => [x.bet, x.pay, x.result])');
   const net = h.reduce((a, [b, p]) => a + p - b, 0);
@@ -282,4 +284,78 @@ export async function poker(D) {
   const chips = await P(`${T}.state.seats.reduce((n, s) => n + (s ? s.chips : 0), 0)`);
   ok(chips === 4000 - 10, `no Maka lost: ${chips} on the table after the tip`);
   ok((await P('JSON.stringify(__err)')) === '[]', 'the friends could do everything they tried', await P('JSON.stringify(__err)'));
+}
+
+export async function pool(D) {
+  const { P, ok } = D;
+  const T = '__app.world.club.tables.pool';
+  await must(D, 'houseRules', { poolFee: 50, poolClock: 60, poolHelp: 'short', poolLift: false });
+  const before = await P('__app.wallet.maka');
+  await friends(D, 1, 'pool', [0, 1]);
+  await D.screen('Pool: before the game', ['[data-c="start:1v1"]']);
+  ok(await P(`(() => { const a = __app.world.mine().avatar; return !a.seated; })()`), 'you stand at the pool table, nobody sits');
+  await D.press('[data-c="start:1v1"]');
+  await until(D, `${T}.view.phase === 'shoot' && ${T}.ready()`, 15000, 'the rack');
+  ok(await until(D, `__app.wallet.maka === ${before - 50}`, 4000, 'the stake').catch(() => false), 'both put in the stake');
+  ok(await P(`${T}.balls.filter((b) => b.on).length === 16`), 'sixteen balls are on the table');
+  await D.shot('pool-rack');
+
+  const mine = () => P(`${T}.myShot()`);
+  const settled = () => until(D, `['shoot', 'choose', 'between', 'over'].includes(${T}.view.phase) && ${T}.ready() && !${T}.shot`, 45000, 'the balls to stop');
+  const where = () => P(`JSON.stringify(${T}.balls.filter((b) => b.on).map((b) => [b.n, +b.x.toFixed(4), +b.z.toFixed(4)]))`);
+  const server = () => P(`JSON.stringify(${T}.state.game.balls.slice().sort((a, b) => a[0] - b[0]).map(([n, x, z]) => [n, +x.toFixed(4), +z.toFixed(4)]))`);
+  const botShot = (power) => each(D, 'pool', `(() => { const g = st.game; const c = g.balls.find((b) => b[0] === 0); const m = g.teams[g.team].group; const b = g.balls.filter((x) => x[0] && (g.onEight ? x[0] === 8 : !m ? x[0] !== 8 : (x[0] < 8 ? 'solid' : x[0] > 8 ? 'stripe' : '') === m))[0]; if (g.onEight && g.called === null) go('call', { pocket: 2 }); go('shoot', { ax: b[1] - c[1], az: b[2] - c[2], power: ${power} }); })()`);
+  let shots = 0; let placed = false; let broke = false; let same = true; let moved = false;
+  for (let i = 0; i < 16 && shots < 3; i++) {
+    await settled();
+    const s = await view(D, 'pool', '({ p: v.phase, mine: v.game.turn === 0, hand: v.game.inHand, brk: v.game.isBreak, eight: v.game.onEight && v.game.called === null })');
+    if (s.p === 'over') break;
+    if (s.p === 'between') { await sleep(800); continue; }
+    if (s.p === 'choose') { if (s.mine) await D.press('[data-c="choose:play"]'); else await each(D, 'pool', "go('choose', { what: 'play' })"); await sleep(300); continue; }
+    if (!s.mine) { await botShot(s.brk ? 1 : 0.35); await until(D, `Boolean(${T}.shot)`, 6000, 'the shot to be played'); broke = broke || s.brk; await sleep(900); if (!moved) { moved = true; await D.shot('pool-watching'); } continue; }
+    if (s.hand && await P(`${T}.placing()`)) {
+      await sleep(900);
+      if (!placed) { await D.screen('Pool: ball in hand', ['[data-c="putDown"]']); await D.shot('pool-in-hand'); }
+      ok(await P('__app.pool.above'), 'the cue ball is put down from above');
+      await D.press('[data-c="putDown"]');
+      placed = true;
+      await until(D, `!${T}.placing()`, 3000, 'the cue ball');
+    }
+    await sleep(900);
+    if (s.eight) await P('__app.pool.callLikely()');
+    if (!shots) { await D.screen('Pool: your shot', ['.pl-ball']); await D.shot('pool-aim'); }
+    await D.stroke(s.brk ? 1 : 0.5);
+    shots += 1;
+    await until(D, `Boolean(${T}.shot)`, 3000, 'the balls to move at once');
+    await sleep(700); await D.shot(`pool-shot-${shots}`);
+    await settled();
+    same = same && (await where()) === (await server());
+  }
+  ok(shots > 0, `she plays (${shots} shots)`);
+  ok(same, 'the balls lie exactly where the server says');
+  await until(D, `${T}.view.phase !== 'moving'`, 1000, '');
+  // The friend walks away: she wins both stakes.
+  await settled();
+  if (await view(D, 'pool', "v.phase !== 'over'")) await P("new Promise((r) => __b[0].emit('stand', null, r))");
+  ok(await until(D, `${T}.view.phase === 'over' && __app.wallet.maka === ${before + 50}`, 15000, 'the pot').catch(() => false), 'whoever stays takes the pot');
+  await D.shot('pool-won');
+  // Practice: no rules; the view from above; rack again.
+  await until(D, `${T}.ready()`, 15000, 'the end');
+  await until(D, "Boolean(document.querySelector('[data-c=\"start:practice\"]'))", 20000, 'the practice button');
+  await D.press('[data-c="start:practice"]');
+  await until(D, `${T}.myShot()`, 15000, 'practice');
+  ok(await P(`${T}.placing() && __app.pool.above`), 'practice starts with the cue ball in her hand, seen from above');
+  await D.press('[data-c="putDown"]');
+  ok(await until(D, `!${T}.placing() && !__app.pool.above`, 3000, 'the cue ball').catch(() => false), 'she puts it down and bends over the cue');
+  await sleep(1200);
+  await P(`${T}.mine.yaw = -Math.PI / 2 + 0.02; ${T}.mine.top = -0.8`);
+  await D.stroke(0.9);
+  await until(D, `Boolean(${T}.shot)`, 3000, 'the practice shot');
+  await settled();
+  ok(await mine() && await view(D, 'pool', "v.game.inHand === 'any'"), 'practice: it is always your turn, and the cue ball is yours to move');
+  await D.press('[data-c="rerack"]');
+  ok(await until(D, `${T}.view.game.balls.length === 16 && ${T}.ready()`, 12000, 'a new rack').catch(() => false), 'rack again');
+  await must(D, 'stand', null);
+  ok(await until(D, '!__app.world.mySeat()', 4000, 'her to leave').catch(() => false), 'and she walks away');
+  await noErrors(D);
 }

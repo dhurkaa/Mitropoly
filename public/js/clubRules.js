@@ -76,4 +76,23 @@ export const CLUB_RULES = {
         <p class="muted small">Always one detective and one doctor. The host can change the number of werewolves, the time to talk, and let the player who starts be the narrator, in 🏠 House rules.</p>` },
     ],
   },
+  pool: {
+    title: '🎱 8-ball pool',
+    tabs: [
+      { label: 'The game', html: `
+        ${row(big('🔺'), 'One side gets the <b>solids</b> (1–7), the other the <b>stripes</b> (9–15). Pot all of yours, then the <b>8</b>.')}
+        ${row(big('💥'), 'The break has to pot a ball or send <b>four balls to a rail</b>. If not, your opponent racks again and breaks, or plays on. After the break the table is open: the first ball anybody pots decides who has which.')}
+        ${row(big('🔁'), 'You go on as long as you pot your own. A miss or a foul ends your turn. 2 against 2: partners take turns at the table.')}
+        ${row(big('🎱'), 'Only the 8 left? <b>Call its pocket</b> first: aim and press <kbd>E</kbd>, or click / tap the pocket from above.')}` },
+      { label: 'Shooting', html: `
+        ${row(big('🖱️'), '<b>Mouse</b>: move to aim, <kbd>A</kbd> <kbd>D</kbd> for a hair. Hold the left button, pull back, push forward: the speed of the push is the strength. Right button: from above. Settings has a power bar instead.')}
+        ${row(big('👆'), '<b>Touch</b>: drag to aim, the wheel at the side for a hair. Pull the slider down and let go. Double-tap: from above. Pinch: closer.')}
+        ${row(big('🌀'), '<b>Spin</b>: drag the red dot on the cue ball (or hold <kbd>Space</kbd> and move the mouse). High: it follows. Low: it comes back. Left or right: it turns off the cushions.')}
+        ${row(big('✋'), '<b>Ball in hand</b>: put the cue ball where you like, green is fine, red is not. <kbd>R</kbd> picks it up again.')}` },
+      { label: 'Fouls', html: `
+        <table class="rs-table"><tr><td>The cue ball in a pocket, or off the table</td></tr><tr><td>Nothing hit, or the wrong ball first</td></tr><tr><td>After the hit, nothing potted and no ball touched a rail</td></tr><tr><td>A ball off the table</td></tr><tr><td>Out of time</td></tr></table>
+        <p class="muted small">After a foul the other side has the ball in hand.</p>
+        ${row(big('☠️'), '<b>You lose the frame</b> if the 8 goes down too early, in a pocket you didn’t call, on a foul, or off the table.')}` },
+    ],
+  },
 };

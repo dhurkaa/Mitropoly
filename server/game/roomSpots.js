@@ -37,6 +37,7 @@ const UNDER_TABLES = [
   { x: -19.4, y: 0.01, z: 7.4, name: 'the Spy table' },
   { x: -29, y: 0.01, z: 7.4, name: 'the Werewolf table' },
   { x: -28.6, y: 0.01, z: 19.2, name: "the Liar's Table" },
+  { x: -27.5, y: 0.01, z: -4.8, name: 'the pool table' },
 ];
 /** The areas of the club: the same boxes as in public/js/venueLayout.js (test/venue.mjs compares them). */
 const AREAS = {

@@ -8,6 +8,7 @@ const { BlackjackTable, BLACKJACK_SEATS, SPEEDS } = require('./game/blackjack');
 const { SpyTable, SPY_SEATS } = require('./game/spy');
 const { WerewolfTable, WEREWOLF_SEATS } = require('./game/werewolf');
 const { LiarsTable, LIARS_SEATS } = require('./game/liars');
+const { PoolTable, POOL_SEATS } = require('./game/pool');
 const DB = require('./game/dartsBoard');
 const SPOTS = require('./game/roomSpots');
 const { sendState } = require('./diff');
@@ -33,10 +34,10 @@ const SIP_GAP_MS = 1100;
 /** Where you can order at the bar (room coordinates, a little generous). See room.js. */
 const BAR_ZONE = { minX: -4.6, maxX: 4.6, minZ: -9.6, maxZ: -6.2 };
 const VOICE_LINES = ['check', 'call', 'raise', 'allin', 'fold', 'win', 'okey', 'liar', 'survived'];
-const TABLES = { monopoly: MONOPOLY_SEATS, poker: POKER_SEATS, okey: OKEY_SEATS, blackjack: BLACKJACK_SEATS, spy: SPY_SEATS, werewolf: WEREWOLF_SEATS, liars: LIARS_SEATS };
+const TABLES = { monopoly: MONOPOLY_SEATS, poker: POKER_SEATS, okey: OKEY_SEATS, blackjack: BLACKJACK_SEATS, spy: SPY_SEATS, werewolf: WEREWOLF_SEATS, liars: LIARS_SEATS, pool: POOL_SEATS };
 /** The tables built on tableGame.js: they share seating, timers, snapshots and one socket event. */
-const CLUB = ['blackjack', 'spy', 'werewolf', 'liars'];
-const CLUB_NAMES = { blackjack: 'Blackjack', spy: 'the Spy table', werewolf: 'Werewolf', liars: "Liar's Table" };
+const CLUB = ['blackjack', 'spy', 'werewolf', 'liars', 'pool'];
+const CLUB_NAMES = { blackjack: 'Blackjack', spy: 'the Spy table', werewolf: 'Werewolf', liars: "Liar's Table", pool: 'the pool table' };
 const TIPS = [5, 10, 25];
 /** The cigarette machine stands against the north wall, left of the bar. See room.js. */
 const CIG_ZONE = { minX: -7.3, maxX: -5.0, minZ: -10.9, maxZ: -8.9 };
@@ -138,6 +139,16 @@ function clubSettings(s = {}) {
     wolves: int(s.wolves, 0, 5, 0), // 0: by the number of players
     wolfMinutes: int(s.wolfMinutes, 1, 15, 4),
     humanNarrator: s.humanNarrator === true,
+    poolFee: int(s.poolFee, 0, 10000, 0),
+    poolClock: [0, 30, 60].includes(Number(s.poolClock)) && s.poolClock !== '' && s.poolClock !== null ? Number(s.poolClock) : 30,
+    poolRace: [1, 3, 5].includes(Number(s.poolRace)) ? Number(s.poolRace) : 1,
+    poolHelp: ['full', 'short', 'off'].includes(s.poolHelp) ? s.poolHelp : 'short',
+    poolOpening: s.poolOpening === 'lag' ? 'lag' : 'coin',
+    poolBreaks: s.poolBreaks === 'winner' ? 'winner' : 'alternate',
+    poolEight: s.poolEight === 'win' ? 'win' : 'rerack',
+    poolKitchen: s.poolKitchen !== false,
+    poolSwerve: s.poolSwerve !== false,
+    poolLift: s.poolLift === true,
   };
 }
 
@@ -239,7 +250,10 @@ class Room {
       spy: new SpyTable({ now }),
       werewolf: new WerewolfTable({ now }),
       liars: new LiarsTable({ now, bank: bank('the buy-in') }),
+      pool: new PoolTable({ now, bank: bank('the stake') }),
     };
+    // The recording of a shot goes out once, on its own: it is far bigger than a snapshot.
+    this.club.pool.onShot = (rec) => this.broadcastShot(rec);
     this.tips = {}; // table -> Maka in the dealer's tip box tonight
     this.applyClubSettings();
   }
@@ -251,12 +265,14 @@ class Room {
     this.club.spy.configure({ minutes: s.spyMinutes });
     this.club.werewolf.configure({ wolves: s.wolves, minutes: s.wolfMinutes, human: s.humanNarrator });
     this.club.liars.buyIn = s.liarsFee;
+    this.club.pool.configure({ fee: s.poolFee, clock: s.poolClock, race: s.poolRace, help: s.poolHelp, opening: s.poolOpening, nextBreak: s.poolBreaks, eight: s.poolEight, kitchen: s.poolKitchen, swerve: s.poolSwerve, lift: s.poolLift });
   }
 
   /** What this player has Maka riding on at the newer tables, or null. Counts after standing up too: the hand is played out. */
   clubStake(id) {
     if (this.club.blackjack.atStake(id)) return 'Blackjack';
     if (this.club.liars.atStake(id)) return "Liar's Table";
+    if (this.club.pool.atStake(id)) return 'the pool table';
     return null;
   }
 
@@ -283,6 +299,14 @@ class Room {
     return view;
   }
 
+  /** Everybody in the room plays this back. The tracks go out as one block of 16-bit numbers (Socket.IO refuses a message with more than 10 blocks); `parts` says whose is whose. */
+  broadcastShot(rec) {
+    const list = Object.entries(rec.tracks);
+    const parts = list.map(([n, t]) => [Number(n), t.length]);
+    const tracks = Buffer.from(Int16Array.from(list.flatMap(([, t]) => t)).buffer);
+    this.io.to(this.channel).emit('poolShot', { ...rec, parts, tracks }); // not through broadcast(): phones would get a diff
+  }
+
   /** One snapshot per player: hands, roles and the spy's secret only go to their owner. */
   broadcastClub(name) {
     this.players.forEach((p) => { if (p.connected) this.push(p, name, this.clubView(name, p.id)); });
@@ -300,7 +324,7 @@ class Room {
   }
 
   afterClub(name) {
-    if (name === 'blackjack' || name === 'liars') this.players.forEach((p) => { if (this.store.activeLobby(p.id) === this.code) this.syncActive(p.id); });
+    if (name === 'blackjack' || name === 'liars' || name === 'pool') this.players.forEach((p) => { if (this.store.activeLobby(p.id) === this.code) this.syncActive(p.id); });
     this.broadcastClub(name);
   }
 
@@ -1137,6 +1161,7 @@ class Room {
   refundPots() {
     this.club.blackjack.refund();
     this.club.liars.refund();
+    this.club.pool.refund();
     const ok = this.okey;
     const r = ok.round;
     if (r && ok.phase === 'playing' && ok.game && ok.game.mode === 'maka' && r.pot > 0) {

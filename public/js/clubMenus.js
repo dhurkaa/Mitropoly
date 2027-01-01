@@ -29,6 +29,18 @@ export function clubFieldsHtml(s = {}) {
       ${sel('wolves', 'Werewolves', [0, 1, 2, 3, 4], 0, (v) => v || 'By number of players')}
       ${sel('wolfMinutes', 'Werewolf: minutes to talk', [1, 2, 3, 4, 6, 8], 4)}
       <label class="check-row"><input type="checkbox" data-club="humanNarrator" ${s.humanNarrator ? 'checked' : ''}> The player who starts is the narrator</label>
+    </div>
+    <div class="host-card p"><div class="hc-title">🎱 Pool</div>
+      ${sel('poolFee', 'Stake', [0, 25, 50, 100, 250, 500], 0, maka)}
+      ${sel('poolRace', 'Race to', [1, 3, 5], 1, (v) => `${v} frame${v > 1 ? 's' : ''}`)}
+      ${sel('poolClock', 'Shot clock', [0, 30, 60], 30, (v) => (v ? `${v} seconds` : 'Off'))}
+      ${sel('poolHelp', 'Aiming lines', ['full', 'short', 'off'], 'short', (v) => v[0].toUpperCase() + v.slice(1))}
+      ${sel('poolOpening', 'Who breaks first', ['coin', 'lag'], 'coin', (v) => (v === 'lag' ? 'Lag for the break' : 'Coin flip'))}
+      ${sel('poolBreaks', 'Next frames', ['alternate', 'winner'], 'alternate', (v) => (v === 'winner' ? 'The winner breaks' : 'Breaks alternate'))}
+      ${sel('poolEight', 'The 8 on the break', ['rerack', 'win'], 'rerack', (v) => (v === 'win' ? 'Wins the frame' : 'Rack again'))}
+      <label class="check-row"><input type="checkbox" data-club="poolKitchen" ${s.poolKitchen === false ? '' : 'checked'}> After a foul on the break: only behind the line</label>
+      <label class="check-row"><input type="checkbox" data-club="poolSwerve" ${s.poolSwerve === false ? '' : 'checked'}> Strong side spin bends the path</label>
+      <label class="check-row"><input type="checkbox" data-club="poolLift" ${s.poolLift ? 'checked' : ''}> Jump and massé shots (raise the cue)</label>
     </div>`;
 }
 export function readClubFields(root) {

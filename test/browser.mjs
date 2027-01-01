@@ -258,7 +258,8 @@ try {
   await until(B, `__app.world.lastLine && __app.world.lastLine.id === '${aId}' && __app.world.lastLine.line === 'raise'`, 5000, 'Bo hears the raise line');
   ok(true, 'Enter submits the raise, and Bo hears her recorded line from her character');
   ok(await B(`__app.world.avatarOf('${aId}').isTalking()`), 'her mouth moves while it plays');
-  await until(A, `__app.world.poker.ready()`, 5000, 'the dealer').catch(() => {});
+  // Bo can hear it a moment before Ana's own table state arrives, so wait for the line itself.
+  await until(A, `__app.poker.state.log.some((l) => /^Ana (raises to|bets) ${amount} /.test(l.text))`, 5000, 'the raise in the log').catch(() => {});
   ok(await A(`__app.poker.state.log.some((l) => /^Ana (raises to|bets) ${amount} /.test(l.text))`), `the server took the raise to ${amount}`, await A(`JSON.stringify(__app.poker.state.log.slice(-5).map((l) => l.text))`));
 
   // Bo never received her hole cards (before the showdown, where cards are shown to everyone).

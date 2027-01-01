@@ -363,7 +363,7 @@ export class World {
       if (!this.mySeat() && !this.locked() && !this.inputBlocked) c.requestPointerLock();
     });
     c.addEventListener('contextmenu', (e) => e.preventDefault());
-    c.addEventListener('mousedown', (e) => { if (this.mySeat() && (e.button === 2 || e.button === 1)) this.dragging = true; });
+    c.addEventListener('mousedown', (e) => { const s = this.mySeat(); if (s && (e.button === 2 || e.button === 1) && !(s.table === 'pool' && e.button === 2)) this.dragging = true; }); // at the pool table: the view from above
     // Darts at the oche: hold left to wind up, release to throw; right steadies your hand.
     c.addEventListener('mousedown', (e) => {
       if (!this.stance || !this.locked() || this.inputBlocked) return;
@@ -439,7 +439,7 @@ export class World {
    * brass. Low graphics, phones and "Reflections" off use a plain studio light instead.
    */
   applyReflections(again = false) {
-    if (!this.ready) return;
+    if (!this.stats) return; // not running yet: warmUp() does it
     const size = this.low || this.mobile ? 0 : this.Q.envSize;
     if (!size) { this.scene.environment = this.studio; this.scene.environmentIntensity = 0.28; return; }
     if (again || this.atmo.envSize !== size) {
@@ -501,7 +501,8 @@ export class World {
   setLocal(id) { this.localId = id; }
   mine() { return this.players.get(this.localId); }
   mySeat() { const m = this.mine(); return m && m.table ? { table: m.table, seat: m.seat } : null; }
-  seatPose(table, seat) { return this.tables[table].seats[seat]; }
+  /** Where somebody at a table is. At the pool table they walk around it. */
+  seatPose(table, seat) { const t = this.tables[table]; return t.pose ? t.pose(seat) : t.seats[seat]; }
 
   setRoomPlayers(list) {
     const ids = new Set(list.map((p) => p.id));
@@ -526,7 +527,7 @@ export class World {
       }
       const wasSeated = e.table;
       // Chair creaks when someone sits down or stands up (not for people already seated when we arrive).
-      if (!e.fresh && (p.table !== e.table || (p.table && p.seat !== e.seat))) {
+      if (!e.fresh && p.table !== 'pool' && e.table !== 'pool' && (p.table !== e.table || (p.table && p.seat !== e.seat))) {
         const s = p.table ? this.seatPose(p.table, p.seat) : this.seatPose(e.table, e.seat);
         sfx.play('chair', { at: { x: s.x, y: 0.45, z: s.z }, up: !p.table, ref: 1.4 });
       }
@@ -2019,8 +2020,18 @@ export class World {
    */
   warmUp() {
     const r = this.renderer;
+    // Twice: the room's own reflections take the place of the studio light, and with them every shiny
+    // material needs another program. Compiled at the first frame instead, they froze the page for so
+    // long (17 s on a first visit) that the server took the player for gone.
+    let again = true;
     const done = () => {
       if (this.ready) return;
+      if (again) {
+        again = false;
+        const before = this.scene.environment;
+        this.applyReflections();
+        if (this.scene.environment !== before) { compile(); return; }
+      }
       const seen = new Set();
       this.scene.traverse((o) => {
         [].concat(o.material || []).forEach((m) => {
@@ -2028,30 +2039,32 @@ export class World {
         });
       });
       this.ready = true;
-      this.applyReflections();
     };
-    // Shaders depend on where they draw to: compile them for the HDR target the frames use.
-    if (this.post.level.post) r.setRenderTarget(this.post.sceneRT);
-    try {
-      // On the driver's own threads where possible. Nothing is drawn until they're done (or 15 s have passed).
-      const waiting = r.compile(this.scene, this.camera);
-      if (r.extensions.has('KHR_parallel_shader_compile')) {
-        // (Not compileAsync: it breaks when something it waits for is removed meanwhile, like a character
-        // being rebuilt with simpler shapes.)
-        const giveUp = performance.now() + 15000;
-        const check = () => {
-          waiting.forEach((m) => { const p = r.properties.get(m).currentProgram; if (!p || p.isReady()) waiting.delete(m); });
-          if (!waiting.size || performance.now() > giveUp) done(); else setTimeout(check, 10);
-        };
-        setTimeout(check, 10);
-      } else done();
-    } catch { done(); }
-    r.setRenderTarget(null);
+    const compile = () => {
+      // Shaders depend on where they draw to: compile them for the HDR target the frames use.
+      if (this.post.level.post) r.setRenderTarget(this.post.sceneRT);
+      try {
+        // On the driver's own threads where possible. Nothing is drawn until they're done (or 15 s have passed).
+        const waiting = r.compile(this.scene, this.camera);
+        if (r.extensions.has('KHR_parallel_shader_compile')) {
+          // (Not compileAsync: it breaks when something it waits for is removed meanwhile, like a character
+          // being rebuilt with simpler shapes.)
+          const giveUp = performance.now() + 15000;
+          const check = () => {
+            waiting.forEach((m) => { const p = r.properties.get(m).currentProgram; if (!p || p.isReady()) waiting.delete(m); });
+            if (!waiting.size || performance.now() > giveUp) done(); else setTimeout(check, 10);
+          };
+          setTimeout(check, 10);
+        } else done();
+      } catch { done(); }
+      r.setRenderTarget(null);
+    };
+    compile();
   }
 
   start() {
-    this.warmUp();
     this.stats = new FrameStats();
+    this.warmUp();
     let last = performance.now();
     const loop = () => {
       requestAnimationFrame(loop);
@@ -2170,6 +2183,15 @@ export class World {
     });
   }
 
+  /** In a chair, or (pool) on your feet: walking, or bent over the cue. */
+  posture(av, table, s) {
+    const stands = Boolean(this.tables[table].stands);
+    av.seated = !stands;
+    av.speed = stands ? s.speed : 0;
+    av.cueing = stands && s.cueing ? 1 : 0;
+    av.cuePull = stands ? s.pull || 0 : 0;
+  }
+
   updateLocal(dt) {
     const me = this.me;
     const e = this.mine();
@@ -2246,8 +2268,7 @@ export class World {
       me.x = s.x; me.z = s.z; me.y = 0; me.speed = 0;
       av.group.position.set(s.x, 0, s.z);
       av.group.rotation.y = s.yaw;
-      av.seated = true;
-      av.speed = 0;
+      this.posture(av, seat.table, s);
       av.grounded = true;
       av.lookYaw = THREE.MathUtils.clamp(wrap(me.yaw - s.yaw), -1.3, 1.3);
       av.lookPitch = me.pitch;
@@ -2255,8 +2276,8 @@ export class World {
     const overview = this.isOverview(performance.now());
     // First person: hide your own head (and everything while walking).
     // At the Okey seat view the camera sits over your rack, so your own body is left out entirely.
-    av.group.visible = overview || (Boolean(seat) && seat.table !== 'okey');
-    av.j.neck.visible = overview && !seat;
+    av.group.visible = (overview && !(seat && this.tables[seat.table].stands)) || (Boolean(seat) && seat.table !== 'okey' && !this.tables[seat.table].stands);
+    av.j.neck.visible = overview && (!seat || Boolean(this.tables[seat.table].stands));
     const okeyArms = !(seat && seat.table === 'okey');
     av.j.shL.visible = okeyArms;
     av.j.shR.visible = okeyArms;
@@ -2452,8 +2473,7 @@ export class World {
         const s = this.seatPose(e.table, e.seat);
         g.position.set(s.x, 0, s.z);
         g.rotation.y = s.yaw;
-        av.seated = true;
-        av.speed = 0;
+        this.posture(av, e.table, s);
         av.grounded = true;
         av.lookYaw += (THREE.MathUtils.clamp(wrap((e.target.ry || 0) - s.yaw), -1.3, 1.3) - av.lookYaw) * a;
         av.lookPitch += ((e.target.rx || 0) - av.lookPitch) * a;
@@ -2485,9 +2505,18 @@ export class World {
     const seat = this.mySeat();
     let pos;
     let quat;
+    let special = null;
+    let quick = false; // the cue follows the hand closely
     if (this.isOverview(now)) {
       const s = this.seatPose(seat.table, seat.seat);
-      ({ pos, quat } = seat.table === 'monopoly' ? this.monopoly.boardCamera(s.yaw) : this.tables[seat.table].tableCamera(s.yaw));
+      ({ pos, quat } = seat.table === 'monopoly' ? this.monopoly.boardCamera(s.yaw) : this.tables[seat.table].tableCamera(seat.table === 'pool' ? this.tables.pool.seats[seat.seat].yaw : s.yaw, this.camera));
+    } else if (seat && seat.table === 'pool' && (special = this.club.tables.pool.shotCamera(me, this.poolFollow))) {
+      ({ pos, quat } = special);
+      quick = true;
+      if (!this.club.tables.pool.myShot()) { // look around from here once it lets go of you
+        const e3 = new THREE.Euler().setFromQuaternion(quat, 'YXZ');
+        me.yaw = e3.y; me.pitch = e3.x;
+      }
     } else {
       const e = this.mine();
       if (seat && seat.table === 'okey') {
@@ -2523,7 +2552,7 @@ export class World {
       }
     }
     const snap = !seat && !this.wasOverview;
-    const k = snap ? 1 : 1 - Math.exp(-dt * (this.isOverview(now) || this.wasOverview ? 4.5 : 14));
+    const k = snap ? 1 : 1 - Math.exp(-dt * (this.isOverview(now) || this.wasOverview ? 4.5 : quick ? 20 : 14));
     cam.position.lerp(pos, k);
     cam.quaternion.slerp(quat, k);
     // Keep easing back after an overview ends.
@@ -2545,7 +2574,7 @@ export class World {
     this.nearSeat = best;
     this.nearBar = !best && this.inBarZone(me.x, me.z);
     const C = this.compactPrompts;
-    if (best) { this.setPrompt(C ? `<kbd>E</kbd> – Sit <span class="ph">${TABLE_NAMES[best.table]}</span>` : `Press <kbd>E</kbd> to sit at the ${TABLE_NAMES[best.table]} table`); return; }
+    if (best) { this.setPrompt(C ? `<kbd>E</kbd> – ${best.table === 'pool' ? 'Play' : 'Sit'} <span class="ph">${TABLE_NAMES[best.table]}</span>` : best.table === 'pool' ? 'Press <kbd>E</kbd> to take a cue' : `Press <kbd>E</kbd> to sit at the ${TABLE_NAMES[best.table]} table`); return; }
     this.nearMachine = false;
     this.nearOche = !this.stance && nearOche(me.x, me.z, 2.2);
     if (this.stance) {

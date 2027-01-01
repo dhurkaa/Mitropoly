@@ -105,7 +105,7 @@ const SIGNS = { main: ['MAIN HALL', 'bar · Monopoly · poker · Blackjack'], ga
 const STYLE = {
   games: {
     floor: () => planks([92, 62, 40], 2.4), floorRough: 0.5, reflect: true, wall: () => plaster('#3f6f54'), lower: '#2a4d38', trim: '#23150b', ceiling: '#2c1d12',
-    lamps: [[-27.5, 2.5, -4.8, '#fff0cf', 20, 11], [-19.2, 2.9, -7.6, '#ffcf96', 12, 10], [-32.6, 2.9, -8.6, '#ffcf96', 10, 9], [-20, 2.9, -0.6, '#ffcf96', 11, 9]],
+    lamps: [[-27.5, 2.5, -4.8, '#fff0cf', 11, 11], [-19.2, 2.9, -7.6, '#ffcf96', 12, 10], [-32.6, 2.9, -8.6, '#ffcf96', 10, 9], [-20, 2.9, -0.6, '#ffcf96', 11, 9]],
   },
   back: {
     floor: () => slabs([84, 76, 68], 2.6), floorRough: 0.85, wall: () => damask('#4a1116', 'rgba(214,150,90,.16)'), lower: '#2a1410', trim: '#1a0d08', ceiling: '#1a100b', low: true,

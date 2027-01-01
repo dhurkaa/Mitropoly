@@ -2,7 +2,7 @@
  * The newer tables and the map in a real (headless) browser on a desktop: poker and Blackjack with their dealers,
  * Liar's Table, Spy, Werewolf. Each group has its own server and browser, so they run side by side:
  *
- *   node test/browser-club.mjs poker | blackjack | liars | spy | werewolf | map
+ *   node test/browser-club.mjs poker | blackjack | liars | spy | werewolf | pool | map
  *
  * Without a group, all of them run. SHOTS=<folder> saves screenshots, LEVEL=low|medium|high|ultra.
  */
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { startKit, sleep } from './browserKit.mjs';
 import * as play from './clubPlay.mjs';
 
-const GROUPS = ['werewolf', 'poker', 'liars', 'blackjack', 'spy', 'map'];
+const GROUPS = ['werewolf', 'poker', 'liars', 'blackjack', 'pool', 'spy', 'map'];
 const group = process.argv[2];
 if (!group) {
   const left = GROUPS.slice();
@@ -40,13 +40,17 @@ const D = {
   press: (sel) => A(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b) throw new Error('not there: ' + ${JSON.stringify(sel)}); if (b.disabled) throw new Error('switched off: ' + ${JSON.stringify(sel)}); b.click(); })()`),
   peek: async (meanwhile) => { await key('keydown', 'Space', ' '); await meanwhile(); await key('keyup', 'Space', ' '); },
   screen: async () => {},
+  // The cue with the mouse: hold, pull back, push forward.
+  stroke: (power) => A(`(async () => { const c = __app.world.canvas; const ev = (t, o) => (t === 'mousedown' ? c : window).dispatchEvent(new MouseEvent(t, { bubbles: true, button: 0, ...o })); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    __app.pool.lockedOnce = true; c.requestPointerLock = () => {}; ev('mousedown'); for (let i = 0; i < 12; i++) { c.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementX: 0, movementY: 20 * ${power} })); await wait(16); }
+    for (let i = 0; i < 9; i++) { c.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementX: 0, movementY: -34 })); await wait(8); } ev('mouseup'); })()`),
   shot: (name) => kit.shot(A, `club-${name}`),
 };
 try {
   await A(`(() => { const i = document.querySelector('#cz-name'); i.value = 'Ana'; i.dispatchEvent(new Event('input')); document.querySelector('#btn-create').click(); })()`);
   await kit.until(A, `Boolean(document.querySelector('#h-go'))`, 5000);
   await A(`document.querySelector('#h-go').click()`);
-  await kit.until(A, 'Boolean(__app.code && __app.world && __app.world.ready && __app.room)', 60000, 'the room');
+  await kit.until(A, 'Boolean(__app.code && __app.world && __app.world.ready && __app.room && __app.socket.connected)', 60000, 'the room');
   if (group === 'map') {
     await play.map(D, () => key('keydown', 'KeyM', 'm'));
     await key('keydown', 'KeyM', 'm'); await kit.until(A, `Boolean(document.querySelector('#mini-on'))`, 4000);

@@ -325,6 +325,51 @@ const SOUNDS = {
     return 1.6;
   },
 
+  // ---- pool ----
+  /** The tip on the cue ball: a dull tock, harder with a strong shot. */
+  poolTip(c, d, t, o) {
+    const k = 0.25 + (o.strength ?? 0.5) * 0.75;
+    tone(c, d, t, { f: 520, f2: 260, type: 'triangle', dur: 0.045, gain: 0.3 * k });
+    hiss(c, d, t, { type: 'bandpass', f: 1500 + 1500 * k, q: 1.2, dur: 0.018, gain: 0.3 * k });
+    return 0.1;
+  },
+  /** Two balls: a bright, short click. */
+  poolClick(c, d, t, o) {
+    const k = Math.max(0.03, o.strength ?? 0.4);
+    const f = rnd(2350, 2750);
+    tone(c, d, t, { f, dur: 0.022 + k * 0.03, gain: 0.05 + 0.3 * k, attack: 0.0006 });
+    tone(c, d, t, { f: f * 2.71, dur: 0.012, gain: 0.02 + 0.12 * k, attack: 0.0006 });
+    hiss(c, d, t, { type: 'highpass', f: 5200, dur: 0.006, gain: 0.03 + 0.14 * k });
+    return 0.1;
+  },
+  /** Into a cushion. */
+  poolRail(c, d, t, o) {
+    const k = Math.max(0.05, o.strength ?? 0.4);
+    tone(c, d, t, { f: 150, f2: 82, dur: 0.09, gain: 0.34 * k });
+    hiss(c, d, t, { type: 'lowpass', f: 620, dur: 0.05, gain: 0.3 * k });
+    return 0.15;
+  },
+  /** Against the back of a pocket, down into the leather, and away along the return. */
+  poolPocket(c, d, t, o) {
+    const k = 0.45 + (o.strength ?? 0.4) * 0.55;
+    tone(c, d, t + 0.03, { f: 210, f2: 95, dur: 0.11, gain: 0.36 * k });
+    hiss(c, d, t + 0.03, { type: 'lowpass', f: 900, dur: 0.08, gain: 0.26 * k });
+    tone(c, d, t + 0.16, { f: rnd(700, 900), dur: 0.03, gain: 0.1 * k });
+    hiss(c, d, t + 0.26, { type: 'bandpass', f: 420, f2: 300, q: 2.5, attack: 0.1, dur: 0.75, gain: 0.07 });
+    return 1.2;
+  },
+  /** A whole set of balls rolling home. */
+  poolReturn(c, d, t) {
+    hiss(c, d, t, { type: 'bandpass', f: 380, f2: 520, q: 1.6, attack: 0.15, dur: 0.9, gain: 0.1 });
+    for (let i = 0; i < 9; i++) tone(c, d, t + rnd(0.1, 1), { f: rnd(1600, 2400), dur: 0.02, gain: rnd(0.02, 0.05) });
+    return 1.2;
+  },
+  /** Chalk on the tip: three squeaky twists. */
+  poolChalk(c, d, t) {
+    [0, 0.2, 0.4].forEach((k) => hiss(c, d, t + k, { type: 'bandpass', f: 2600, f2: 3400, q: 3, attack: 0.03, dur: 0.1, gain: 0.07 }));
+    return 0.6;
+  },
+
   // ---- cigarettes ----
   /** Lighter: flint click, then the gas catching. */
   lighter(c, d, t) {

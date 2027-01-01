@@ -3,6 +3,7 @@ import { isMobile, haptic } from './device.js';
 import { TABLES } from './tableList.js';
 import { ROLES } from './backRoomTables.js';
 import { RANK } from './liarsTable.js';
+import { poolBar, poolScore } from './poolHud.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -21,6 +22,7 @@ export function clubLine(name, s) {
   if (!s) return '';
   if (name === 'blackjack') return s.phase === 'idle' ? `Bets ${fmt(s.min)}–${fmt(s.max)} Maka` : s.phase === 'betting' ? 'Placing bets' : 'Playing a hand';
   if (name === 'liars') return s.game && s.phase !== 'idle' ? `${s.game.mode === 'deck' ? "Liar's Deck" : "Liar's Dice"} · round ${s.game.round}` : s.buyIn ? `Buy-in ${fmt(s.buyIn)} Maka` : '2–4 players, no buy-in';
+  if (name === 'pool') return s.game && s.phase !== 'idle' ? (s.game.mode === 'practice' ? 'Practice' : `${s.game.mode === '2v2' ? '2 against 2' : '1 against 1'} · ${s.game.teams.map((t) => t.wins).join('–')}`) : s.fee ? `Stake ${fmt(s.fee)} Maka` : '1–4 players';
   if (name === 'spy') return s.round && s.phase !== 'idle' ? `Round ${s.round.no}` : '3–8 players';
   return s.game && s.phase !== 'idle' ? (s.night ? `Night ${s.game.n}` : `Day ${s.game.n}`) : '5–16 players';
 }
@@ -88,6 +90,7 @@ export class ClubHud {
     const seat = v.seats.findIndex((s) => s && s.id === this.me);
     if (this.active === 'blackjack') return Boolean(v.me && (v.me.can || v.me.needInsurance || (v.phase === 'cut' && v.cut === seat)));
     if (this.active === 'liars') return Boolean(v.game && ((v.phase === 'turn' && v.game.turn === seat) || (v.phase === 'roulette' && v.game.shooter === seat)));
+    if (this.active === 'pool') return Boolean(v.game && ['shoot', 'choose'].includes(v.phase) && v.game.turn === seat);
     if (this.active === 'spy') return Boolean(v.round && ((v.phase === 'playing' && v.round.asker === this.me) || (v.phase === 'vote' && v.me && v.round.vote.target !== this.me && v.round.vote.votes[this.me] === undefined) || (v.phase === 'final' && v.me && !v.round.final.includes(this.me))));
     return Boolean(v.me && (v.me.yourTurn || (v.phase === 'vote' && v.me.alive && v.me.role !== 'narrator' && v.game.votes[this.me] === undefined)));
   }
@@ -100,7 +103,7 @@ export class ClubHud {
     const v = this.v;
     haptic('tap');
     // Buttons wait until the dealer's or narrator's hands are done; looking things up never waits.
-    if (!this.table.ready() && !['sub', 'card', 'count', 'face', 'place', 'tip', 'rules', 'stand', 'ownPlaces'].includes(what)) return;
+    if (!this.table.ready() && !['sub', 'card', 'count', 'face', 'place', 'tip', 'rules', 'getUp', 'ownPlaces', 'follow', 'above'].includes(what)) return;
     const go = (type, data) => this.act(this.active, type, data);
     switch (what) {
       case 'sub': this.sub = this.sub === arg ? null : arg; this.render(); break;
@@ -116,8 +119,14 @@ export class ClubHud {
       case 'place': if (this.sub === 'guess') { this.app.hud.confirm('🎯 Name the place?', `You stop the round and say it's <b>${esc(b.dataset.name)}</b>. If you're wrong, the others win.`, () => go('guess', { location: b.dataset.name }), { ok: 'That’s the place', kind: 'primary' }); } else { const n = b.dataset.name; if (this.crossed.has(n)) this.crossed.delete(n); else this.crossed.add(n); b.classList.toggle('off'); } break;
       case 'tip': this.tip(Number(arg)); this.sub = null; this.render(); break;
       case 'rules': this.rules(this.active); break;
-      case 'stand': this.app.standUp(); break;
+      case 'getUp': this.app.standUp(); break; // ('stand' is a move in Blackjack)
       case 'ownPlaces': this.app.openPlaces(); break;
+      case 'follow': this.app.pool.setFollow(!this.app.pool.follow); this.render(); break;
+      case 'above': this.app.pool.toggleAbove(); break;
+      case 'putDown': this.app.pool.putDown(); this.render(); break;
+      case 'liftBall': this.app.pool.lift(); break;
+      case 'callNow': this.app.pool.callLikely(); break;
+      case 'choose': go('choose', { what: arg }); break;
       default: go(what, arg === undefined ? {} : { [what === 'start' ? 'mode' : 'yes']: what === 'start' ? arg : arg === '1' });
     }
   }
@@ -137,7 +146,7 @@ export class ClubHud {
   // ---------------- words ----------------
   caption(name, text, ev = {}) {
     if (this.active ? this.active !== name : false) return;
-    const who = { poker: '🎩 Dealer', blackjack: '🎩 Dealer', werewolf: '📖 Narrator', spy: '🕵️ Spy table', liars: '🔫' }[name];
+    const who = { poker: '🎩 Dealer', blackjack: '🎩 Dealer', werewolf: '📖 Narrator', spy: '🕵️ Spy table', liars: '🔫', pool: '🎱' }[name];
     const seat = name === 'liars' && ev.seat !== undefined && this.tables[name].state.seats[ev.seat];
     const speaker = name === 'liars' && seat && ['play', 'bid', 'liar'].includes(ev.t) ? esc(seat.name) : who;
     this.el.cap.innerHTML = `<b>${speaker}</b> ${esc(text)}`;
@@ -173,6 +182,7 @@ export class ClubHud {
       bar.style.width = `${left ? Math.min(100, (left / this.timeMax) * 100) : 0}%`;
       bar.parentElement.classList.toggle('low', left > 0 && left < 6000);
     }
+    if (this.active === 'pool') this.el.bar.style.setProperty('--ring', `${left && this.timeMax ? Math.round((left / this.timeMax) * 360) : 0}deg`);
     const txt = $('.cb-clock', this.el.bar);
     if (txt) txt.textContent = left && ready ? clock(left) : '';
     if (ready !== this.wasReady) { this.wasReady = ready; if (ready) this.render(); }
@@ -183,6 +193,7 @@ export class ClubHud {
     if (!this.active || !v) { this.el.bar.innerHTML = ''; this.html = ''; return; }
     if (this.active === 'werewolf') this.dark(v); else this.dark(null);
     const { status, main = '', extra = '' } = this[this.active](v);
+    this.el.bar.classList.toggle('pool', this.active === 'pool');
     const html = `<div class="cb-timer"><i></i></div><div class="cb-status"><span>${status}</span><b class="cb-clock"></b></div>${main ? `<div class="cb-main">${main}</div>` : ''}${extra}`;
     // While a finger holds the "look" button it has to stay where it is.
     if (html !== this.html && !this.touchPeek) { this.html = html; this.el.bar.innerHTML = html; }
@@ -280,6 +291,8 @@ export class ClubHud {
     };
   }
 
+  pool(v) { return poolBar(this, v); }
+
   peekButton(label) { return `<button class="btn peek" data-peek="1">${label}${isMobile() ? '' : ' <kbd>Space</kbd>'}</button>`; }
 
   spy(v) {
@@ -356,6 +369,11 @@ export class ClubHud {
     const v = this.tables[name].view;
     if (!v) return '';
     const here = v.seats.filter(Boolean);
+    if (name === 'pool') {
+      if (v.game && v.game.mode !== 'practice') return `<div class="ps col">${poolScore(v.game)}</div>`;
+      const won = new Map(v.session.map((s) => [s.name, s.wins]));
+      return `<table class="score-table"><thead><tr><th>Player</th><th class="num">Wins</th></tr></thead><tbody>${here.map((p) => `<tr class="${p.id === this.me ? 'me' : ''}"><td>${esc(p.name)}</td><td class="num">${won.get(p.name) || 0}</td></tr>`).join('')}</tbody></table>`;
+    }
     if (name === 'blackjack') {
       const net = new Map(v.session.map((s) => [s.name, s.net]));
       return `<table class="score-table"><thead><tr><th>Player</th><th class="num">Bet</th><th class="num">Tonight</th></tr></thead><tbody>${here.map((p) => { const h = v.round && v.round.hands.filter((x) => x.id === p.id); const bet = h && h.length ? h.reduce((a, x) => a + x.bet, 0) : v.bets[p.seat] || 0; const n = net.get(p.name) || 0; return `<tr class="${p.id === this.me ? 'me' : ''}"><td>${esc(p.name)}</td><td class="num">${bet || ''}</td><td class="num">${n > 0 ? '+' : n < 0 ? '−' : ''}${fmt(Math.abs(n))}</td></tr>`; }).join('')}</tbody></table><p class="muted small">🎩 Dealer tips tonight: <b>${fmt(v.tips)} Maka</b></p>`;
@@ -368,10 +386,10 @@ export class ClubHud {
   renderPanel(v) {
     const name = this.active;
     const S = v;
-    const info = name === 'blackjack' ? `Bets ${fmt(S.min)}–${fmt(S.max)} Maka · Blackjack pays 3 to 2` : name === 'liars' ? (S.buyIn ? `Buy-in ${fmt(S.buyIn)} Maka` : 'No buy-in') : name === 'spy' ? `${S.minutes} minutes a round` : `${S.minutes} minutes to talk`;
+    const info = name === 'blackjack' ? `Bets ${fmt(S.min)}–${fmt(S.max)} Maka · Blackjack pays 3 to 2` : name === 'liars' ? (S.buyIn ? `Buy-in ${fmt(S.buyIn)} Maka` : 'No buy-in') : name === 'pool' ? `${S.fee ? `Stake ${fmt(S.fee)} Maka · ` : ''}${S.clock ? `${S.clock} s a shot` : 'No shot clock'}` : name === 'spy' ? `${S.minutes} minutes a round` : `${S.minutes} minutes to talk`;
     const html = `<h3>${TABLES[name].icon} ${TABLES[name].name}</h3><p class="muted small">${info}</p>${this.scores(name)}
       ${name === 'blackjack' ? `<label class="check-row"><input type="checkbox" id="bj-hint" ${bjHint() ? 'checked' : ''}> Show the basic strategy</label><label class="check-row"><input type="checkbox" id="bj-tip" ${autoTip() ? 'checked' : ''}> Tip the dealer on big wins</label>` : ''}
-      <div class="lp-btns"><button class="btn small" data-c="rules">📜 Rules</button><button class="btn small ghost" data-c="stand">🚶 Stand up</button></div>`;
+      <div class="lp-btns"><button class="btn small" data-c="rules">📜 Rules</button><button class="btn small ghost" data-c="getUp">🚶 Stand up</button></div>`;
     if (html === this.panelHtml) return;
     this.panelHtml = html;
     this.el.panel.innerHTML = html;

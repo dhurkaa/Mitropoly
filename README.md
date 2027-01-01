@@ -1,6 +1,6 @@
 # MAK PUB
 
-MAK PUB (formerly MITROPOLY) is a 3D first-person club for friends, played in the browser. It is a building of 50 × 36 m with a Main Hall, Games Room, Back Room, Liar's Corner, VIP Lounge, entrance and restroom. In it stand a **Monopoly table** (2–8 players), a **Texas Hold'em table** (2–8), a **Blackjack table** with a live dealer (1–7), an **Okey table** (2–4), a **dartboard** (1–8), and tables for **Spy** (3–8), **Werewolf** (5–16) and **Liar's Table** (2–4). You walk around as a caricature character (big nose, bushy beard, floppy gnome hood, chunky sneakers), sit down at any table, and talk using proximity voice chat.
+MAK PUB (formerly MITROPOLY) is a 3D first-person club for friends, played in the browser. It is a building of 50 × 36 m with a Main Hall, Games Room, Back Room, Liar's Corner, VIP Lounge, entrance and restroom. In it stand a **Monopoly table** (2–8 players), a **Texas Hold'em table** (2–8), a **Blackjack table** with a live dealer (1–7), an **Okey table** (2–4), a **dartboard** (1–8), a **pool table** (1–4), and tables for **Spy** (3–8), **Werewolf** (5–16) and **Liar's Table** (2–4). You walk around as a caricature character (big nose, bushy beard, floppy gnome hood, chunky sneakers), sit down at any table, and talk using proximity voice chat.
 
 Features:
 - Character editor with tabs for body, face, outfit and token, a randomize button, and your own picture on the hoodie. **🎨 Match my colours** (Outfit tab) takes the skin, hair and clothes colours from a picture; the picture never leaves your device.
@@ -104,6 +104,7 @@ Prefer panels? **⚙️ Settings → Immersive HUD** off brings back the classic
 | Poker | **F** fold, **C** check or call (while it's your turn). Type an amount in the bet box and press **Enter** to bet or raise. Min, ½ Pot, Pot and Max fill in the box |
 | Peeking | Hold **Space** to look at your cards. On a touch screen, press and hold the cards |
 | The bar | Walk up to the counter and press **E** to order. **G** sip, **X** put it down (on the bar) or throw it away |
+| Pool | Move the mouse to aim. Hold **left mouse**, pull back and push forward to shoot; or choose the power bar in Settings. Click the small ball for spin, **V** the view from above. With the cue ball in hand, click where it goes |
 | Blackjack, Spy, Werewolf, Liar's Table | Buttons at the bottom of the screen for everything you can do, and 📜 for the rules. Blackjack: **H** hit, **S** stand, **D** double, **P** split, **U** surrender. Liar's Table: **P** play the picked cards, **L** call LIAR! Hold **Space** to look at your folder, role card, cards or dice |
 | Cigarettes | **E** at the machine (or the bar) to buy a pack. **C** light up, **C** again for a drag, **C C** quickly to finish it (put it out or flick it). **F** offers the player you're looking at a cigarette, a pack or a light |
 | Darts | **E** at the throw line opens the darts panel. At the line: aim with the mouse, hold **left mouse** to wind up, release to throw, hold **right mouse** to steady your hand. **WASD** steps back |
@@ -141,6 +142,7 @@ It then opens fullscreen and starts faster. The menus and the character editor w
 | Giving | Tap a player and pick what to give |
 | Map | ☰ → 🗺️ Map: tap **Go** and you walk there |
 | Blackjack, Spy, Werewolf, Liar's Table | Big buttons at the bottom. Press and hold 👀 to look at your folder, role card, cards or dice |
+| Pool | Drag to aim; the wheel at the side aims finely. Pull the power slider down and let go to shoot. Tap the small ball for spin. With the cue ball in hand, drag it into place |
 | Any table | Drag to look, pinch to zoom, double-tap for the view from above |
 | Monopoly | The buttons at the bottom show what you can do now. Hold a space to see its card. 🏠 your properties, 🤝 trade |
 | Poker | Hold your cards to peek. Fold, Call and Raise at the bottom right; Raise opens a number pad |
@@ -227,13 +229,22 @@ Up to 7 players against a live dealer, with your Maka. Six decks; the dealer sta
 
 Both are played by talking. Nobody else ever receives your secret: the server only sends you your own.
 
-**Spy** (3–8 players). Everybody knows the secret place, except the spy. Ask each other questions, out loud; accuse when you think you know. The spy wins by naming the place, or by staying hidden. The host can add **up to 40 places of their own** (**➕ Own places** at the table, or in House rules); they are kept in the host's browser.
+**Spy** (3–8 players). Everybody knows the secret place, except the spy. Ask each other questions, out loud; accuse when you think you know. The spy wins by naming the place, or by staying hidden. The host can add **up to 20 places of their own** (**➕ Own places** at the table, or in House rules); they are kept in the host's browser.
 
 **Werewolf** (5–16 players). At night the werewolves choose a victim, the detective checks a player and the doctor protects one. By day you talk and vote. The dead become ghosts who only hear each other. The narrator is a voice, or the host.
 
 ## Liar's Corner
 
 2–4 players with cards (**Liar's Deck**) or dice under cups (**Liar's Dice**). Claim, believe, or call **LIAR!** Whoever was wrong pulls the trigger of a toy revolver: six chambers, one flag that says BANG. The last one sitting wins, and takes the pot if the host set a buy-in.
+
+## Pool
+
+8-ball in the Games Room: **1 v 1**, **2 v 2**, or **practice** alone. The balls roll, spin and bounce with real physics, worked out once on the server, so everybody sees the same shot.
+
+- The opening is a lag or a coin flip. After a legal break the first ball potted on purpose decides who has solids and who has stripes. Clear your group, call a pocket for the 8 and pot it.
+- **Fouls** (the wrong ball first, no ball to a cushion, the cue ball in a pocket or off the table, out of time) give the other side the cue ball in hand. The 8 potted early, in the wrong pocket or together with the cue ball loses the frame.
+- You walk round the table and play with the cue: aim, spin, raised cue for jumps and curves, and a shot clock. A guide line shows where the ball goes, as long as the host allows it.
+- The slate on the wall shows the frames. **House rules** has the stake, the clock, the length of the match, the guide lines, the opening, who breaks next, and how strict the 8 is.
 
 ## Darts
 
@@ -344,6 +355,7 @@ server/
   game/okeyRules.js Okey tiles, run/set/pair checks, auto-arrange (shared with the browser)
   game/tableGame.js What the newer tables share: seats, timers, timed events, reconnecting
   game/blackjack.js / liars.js / spy.js / werewolf.js   Their rules; spyLocations.js has the built-in places
+  game/pool.js      8-ball rules; game/poolPhysics.js the balls (shared with the browser)
   game/roomSpots.js Ashtrays, fireplace, smoke alarm, tables: where butts can go (shared with the browser)
 prisma/
   schema.prisma     The PokerPlayer table
@@ -368,6 +380,7 @@ public/
   js/ambience.js    Music and sounds of each area
   js/clubWorld.js   The newer tables in the 3D room; js/clubKit.js is their common base (ClubTable)
   js/blackjackTable.js / js/liarsTable.js / js/backRoomTables.js   Those tables and their animations
+  js/poolTable.js   The pool table in 3D, cues and shots; js/poolHud.js aiming, power and spin
   js/dealer.js      The live dealer
   js/held.js        Cards, folders and dice you look at in your hands
   js/clubHud.js     Their buttons; js/clubRules.js the rules sheets; js/clubMenus.js host options, own places, map
@@ -418,8 +431,9 @@ test/
   security.js       A saved wallet only answers to its own key (also from another lobby); rate limits
   diff.mjs          Phone state patches rebuild the exact state (20,000 random changes)
   blackjack.js / social.js / club.js   Rules of the newer tables, and how they behave in a lobby
+  pool.js           Pool: the physics, every rule, 25 simulated matches
   venue.mjs         The floor plan: every area can be reached, nothing blocks a door, sound through walls
-  browser-club.mjs  Poker and Blackjack with their dealers, Spy, Werewolf, Liar's Table and the map, played in Chrome (clubPlay.mjs has the
+  browser-club.mjs  Poker and Blackjack with their dealers, Spy, Werewolf, Liar's Table, Pool and the map, played in Chrome (clubPlay.mjs has the
                     play-throughs, shared with the phone tests)
   mobile.mjs        The whole game by touch on an emulated phone and iPad, with a desktop player in the lobby;
                     checks every screen for covered, tiny or cut-off controls

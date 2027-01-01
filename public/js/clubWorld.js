@@ -4,6 +4,7 @@ import { CLUB_TABLES, zoneAt } from './venueLayout.js';
 import { BlackjackTable } from './blackjackTable.js';
 import { LiarsTable, RANK } from './liarsTable.js';
 import { SpyTable, WerewolfTable, ROLES } from './backRoomTables.js';
+import { PoolTable3D } from './poolTable.js';
 import { Held } from './held.js';
 import { mergeStatic } from './perf.js';
 import { upgrade } from './materials.js';
@@ -18,11 +19,12 @@ const SLATES = {
   blackjack: { x: 12.6, y: 2, z: 10.98, yaw: Math.PI, zone: 'main' },
   back: { x: -18.4, y: 2.05, z: 12.83, yaw: Math.PI, zone: 'back' },
   liars: { x: -30, y: 2.15, z: 13.17, yaw: 0, zone: 'liars' },
+  pool: { x: -34.97, y: 2, z: -5.9, yaw: Math.PI / 2, zone: 'games' },
 };
 /** [name, number] of everybody with a score, best first. */
 const ranked = (list, key) => (list || []).filter((s) => s.name).map((s) => [s.name, s[key] || 0]).sort((a, b) => b[1] - a[1]);
 
-/** The four newer tables in the 3D room: what world.js and main.js need to know about them. */
+/** The newer tables in the 3D room: what world.js and main.js need to know about them. */
 export class ClubWorld {
   constructor(world) {
     this.world = world;
@@ -32,7 +34,9 @@ export class ClubWorld {
       spy: new SpyTable(world.scene, at('spy')),
       werewolf: new WerewolfTable(world.scene, at('werewolf')),
       liars: new LiarsTable(world.scene, at('liars')),
+      pool: new PoolTable3D(world.scene, at('pool')),
     };
+    this.tables.pool.setHands([world.buildFpHand(), world.buildFpHand()]);
     this.onCaption = () => {};  // (table, text, ev) for the screens
     this.onView = () => {};     // (table, view)
     this.onEvent = () => {};
@@ -68,6 +72,12 @@ export class ClubWorld {
     });
     this.slates.back.set({ title: 'The Back Room', lists: [{ head: 'Spy', unit: 'points', rows: ranked(v('spy').scores, 'points') }, { head: 'Werewolf', unit: 'wins', rows: ranked(v('werewolf').session, 'wins') }] });
     this.slates.liars.set({ title: 'Last one sitting', lists: [{ head: 'Liar', unit: 'wins', rows: ranked(v('liars').session, 'wins') }] });
+    const g = v('pool').game;
+    const side = (i) => g.teams[i].players.map((p) => p.name).join(' & ');
+    this.slates.pool.set({
+      title: g && g.mode !== 'practice' ? `Frame ${g.frame}, race to ${g.raceTo}` : '8-ball',
+      lists: [...(g && g.mode !== 'practice' ? [{ head: 'Playing now', unit: 'frames', rows: [0, 1].map((i) => [side(i), g.teams[i].wins]) }] : []), { head: 'Matches', unit: 'wins', rows: ranked(v('pool').session, 'wins') }],
+    });
   }
 
   colliders() { return [...Object.values(this.tables).map((t) => t.collider()), this.tables.werewolf.lectern]; }
